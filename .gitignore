@@ -1,0 +1,10 @@
+scripts/hpc.env
+.env
+server/.venv/
+**/__pycache__/
+.pytest_cache/
+android/.gradle/
+android/local.properties
+**/build/
+*.apk
+.superpowers/

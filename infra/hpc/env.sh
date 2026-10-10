@@ -1,0 +1,14 @@
+# Sourced on the HPC. SAM_LARGE holds everything big (SDKs, caches, venvs, model weights).
+# /home is 99% full and shared; /data/research_1 is used once the admin creates it.
+if [ -d /data/research_1 ] && [ -w /data/research_1 ]; then
+  export SAM_LARGE=/data/research_1
+else
+  export SAM_LARGE=/tmp/research_1
+fi
+export JAVA_HOME="$SAM_LARGE/jdk-17"
+export ANDROID_HOME="$SAM_LARGE/android-sdk"
+export GRADLE_USER_HOME="$SAM_LARGE/gradle-home"
+export UV_CACHE_DIR="$SAM_LARGE/uv-cache"
+export HF_HOME="$SAM_LARGE/hf"
+export SAM_DATABASE_URL="postgresql://sam@/sam?host=$SAM_LARGE&port=5433"
+export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
