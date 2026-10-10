@@ -4,6 +4,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from sam.adapters.fake import EchoLlm, FakeStt, FakeTts
 from sam.app import Deps, create_app
+from sam.config import Settings
 from sam.store import MemoryTripStore
 
 
@@ -24,15 +25,35 @@ def client() -> TestClient:
     return TestClient(create_app(deps=deps))
 
 
+AUTH = {"Authorization": "Bearer secret"}
+
+
 def test_rejects_wrong_token():
     with client() as c:
         with pytest.raises(WebSocketDisconnect):
-            with c.websocket_connect("/ws?token=wrong") as ws:
-                ws.receive_json()
+            with c.websocket_connect("/ws", headers={"Authorization": "Bearer wrong"}) as ws:
+                ws.send_json({"type": "trip.start", "user_id": "intruder"})
+                ws.receive_json()  # an accepted connection would answer mode.changed here
+
+
+def test_rejects_token_in_query_string():
+    """Query strings end up in access logs and tunnel inspectors; only the header counts."""
+    with client() as c:
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/ws?token=secret") as ws:
+                ws.send_json({"type": "trip.start", "user_id": "intruder"})
+                ws.receive_json()  # an accepted connection would answer mode.changed here
+
+
+def test_refuses_to_start_without_a_strong_token():
+    app = create_app(settings=Settings(_env_file=None, access_token="dev-token"))
+    with pytest.raises(RuntimeError, match="SAM_ACCESS_TOKEN"):
+        with TestClient(app):
+            pass
 
 
 def test_typed_question_gets_spoken_reply():
-    with client() as c, c.websocket_connect("/ws?token=secret") as ws:
+    with client() as c, c.websocket_connect("/ws", headers=AUTH) as ws:
         ws.send_json({"type": "trip.start", "user_id": "u1"})
         assert ws.receive_json() == {"type": "mode.changed", "mode": "simple"}
         ws.send_json({"type": "debug.text", "text": "chai"})

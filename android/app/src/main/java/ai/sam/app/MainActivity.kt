@@ -21,6 +21,7 @@ class MainActivity : AppCompatActivity() {
     private val modes = listOf("simple", "trip", "date")
     private val prefs by lazy { getSharedPreferences("sam", MODE_PRIVATE) }
     private lateinit var url: EditText
+    private lateinit var token: EditText
     private lateinit var user: EditText
     private lateinit var mode: Spinner
 
@@ -32,9 +33,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         url = findViewById(R.id.serverUrl)
+        token = findViewById(R.id.accessToken)
         user = findViewById(R.id.userId)
         mode = findViewById(R.id.mode)
         url.setText(prefs.getString("url", ""))
+        token.setText(prefs.getString("token", ""))
         user.setText(prefs.getString("user", "driver"))
         mode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
         mode.setSelection(modes.indexOf(prefs.getString("mode", "simple")).coerceAtLeast(0))
@@ -65,7 +68,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestAndStart() {
-        prefs.edit().putString("url", url.text.toString()).putString("user", user.text.toString())
+        prefs.edit().putString("url", url.text.toString()).putString("token", token.text.toString())
+            .putString("user", user.text.toString())
             .putString("mode", modes[mode.selectedItemPosition]).apply()
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) needed += Manifest.permission.POST_NOTIFICATIONS
@@ -85,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         }
         val intent = Intent(this, SamService::class.java)
             .putExtra(SamService.EXTRA_URL, url.text.toString().trim())
+            .putExtra(SamService.EXTRA_TOKEN, token.text.toString().trim())
             .putExtra(SamService.EXTRA_USER, user.text.toString().trim().ifBlank { "driver" })
             .putExtra(SamService.EXTRA_MODE, modes[mode.selectedItemPosition])
         ContextCompat.startForegroundService(this, intent)

@@ -3179,7 +3179,7 @@ Expected: all pass (health, modes, protocol, fakes, geo, google clients, navigat
 ```bash
 scripts/hpc.sh "grep -q SAM_ACCESS_TOKEN server/.env || echo \"SAM_ACCESS_TOKEN=\$(openssl rand -hex 16)\" >> server/.env"
 scripts/hpc.sh "grep -q SAM_DATABASE_URL server/.env || echo 'SAM_DATABASE_URL=postgresql://sam:sam@localhost:5433/sam' >> server/.env"
-scripts/hpc.sh "tmux new-session -d -s sam-server 'cd server && SAM_USE_ECHO_LLM=true uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 2>&1 | tee -a ../server.log'"
+scripts/hpc.sh "tmux new-session -d -s sam-server 'cd server && SAM_USE_ECHO_LLM=true uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 --no-access-log 2>&1 | tee -a ../server.log'"
 scripts/hpc.sh "sleep 3; curl -s localhost:8080/health"
 ```
 Expected: `{"ok":true}`. (Echo LLM until Evon is up in Task 14.)
@@ -3326,7 +3326,7 @@ Expected: two lines of medians. Target for `thinking=False`: first output median
 - [ ] **Step 8: Point the server at Evon and restart**
 
 ```bash
-scripts/hpc.sh "tmux kill-session -t sam-server; tmux new-session -d -s sam-server 'cd server && uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 2>&1 | tee -a ../server.log'"
+scripts/hpc.sh "tmux kill-session -t sam-server; tmux new-session -d -s sam-server 'cd server && uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 --no-access-log 2>&1 | tee -a ../server.log'"
 scripts/hpc.sh "sleep 3; curl -s localhost:8080/health"
 ```
 Expected: `{"ok":true}` (now using `OpenAICompatLlm` at the default `http://localhost:8000/v1`).
@@ -4730,16 +4730,16 @@ Manual verification against the real server (Evon on the H100) with the phone on
 
 - [ ] **Step 1: Expose the server to the phone**
 
-If the phone's Wi-Fi can reach the HPC LAN, use `ws://172.16.0.77:8080/ws?token=<SAM_ACCESS_TOKEN>`. Otherwise start a tunnel on the HPC (ngrok is installed there):
+If the phone's Wi-Fi can reach the HPC LAN, use `ws://172.16.0.77:8080/ws` (token in the app's access-token field). Otherwise start a tunnel on the HPC (ngrok is installed there):
 ```bash
-scripts/hpc.sh "tmux new-session -d -s sam-tunnel 'ngrok http 8080 --log stdout'"
+scripts/hpc.sh "tmux new-session -d -s sam-tunnel 'ngrok http 8080 --inspect=false --log stdout'"
 scripts/hpc.sh "sleep 5; curl -s localhost:4040/api/tunnels | grep -o 'https://[^\"]*'"
 ```
-URL for the app: `wss://<printed-host>/ws?token=<SAM_ACCESS_TOKEN>` (read the token with `scripts/hpc.sh "grep SAM_ACCESS_TOKEN server/.env"`).
+URL for the app: `wss://<printed-host>/ws`; paste the token into the app's **access token** field (read it with `scripts/hpc.sh "grep SAM_ACCESS_TOKEN server/.env"`).
 
 - [ ] **Step 2: Install and start**
 
-Connect the phone over USB with USB debugging on, then `scripts/install-apk.sh`. In the app: paste the URL, user id `rajvansh`, mode `simple`, tap **Start trip**, grant microphone, location, notifications and "Display over other apps", allow ignoring battery optimisation, then tap **Start trip** again.
+Connect the phone over USB with USB debugging on, then `scripts/install-apk.sh`. In the app: paste the URL and access token, user id `rajvansh`, mode `simple`, tap **Start trip**, grant microphone, location, notifications and "Display over other apps", allow ignoring battery optimisation, then tap **Start trip** again.
 Expected log: `service started`, `connected`.
 
 - [ ] **Step 3: Typed turn** — type `Agla petrol pump kitni door hai?` and tap **Send**.
@@ -4752,7 +4752,7 @@ Expected: Google Maps opens in navigation to Mysuru; the server log shows a trip
 
 - [ ] **Step 6: Voice path with the screen off** — restart the server with a dev transcript so voice turns work before Prisma:
 ```bash
-scripts/hpc.sh "tmux kill-session -t sam-server; tmux new-session -d -s sam-server 'cd server && SAM_FAKE_TRANSCRIPT=\"Agla petrol pump kitni door hai?\" uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 2>&1 | tee -a ../server.log'"
+scripts/hpc.sh "tmux kill-session -t sam-server; tmux new-session -d -s sam-server 'cd server && SAM_FAKE_TRANSCRIPT=\"Agla petrol pump kitni door hai?\" uv run uvicorn sam.app:app --host 0.0.0.0 --port 8080 --no-access-log 2>&1 | tee -a ../server.log'"
 ```
 Lock the phone. Say "Hey Sam", then any sentence, then stay quiet.
 Expected: earcon beep, then reply beeps within ~1–2 s; the log (after unlocking) shows `Hey Sam heard` and a `latency ms` line containing `stt_final`.

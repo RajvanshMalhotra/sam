@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SAM_", env_file=".env", extra="ignore")
 
-    access_token: str = "dev-token"
+    access_token: str = ""  # required: 16+ chars; the server refuses to start without it
     database_url: str = ""  # empty → in-memory trip store (dev/tests)
     google_maps_api_key: str = ""
     llm_base_url: str = "http://localhost:8000/v1"

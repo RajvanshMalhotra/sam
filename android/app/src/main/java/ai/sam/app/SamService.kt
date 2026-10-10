@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit
 class SamService : Service(), SamSocket.Listener {
     companion object {
         const val EXTRA_URL = "url"
+        const val EXTRA_TOKEN = "token"
         const val EXTRA_USER = "user"
         const val EXTRA_MODE = "mode"
         private const val CHANNEL = "sam"
@@ -73,7 +74,7 @@ class SamService : Service(), SamSocket.Listener {
             null
         }
         socket = SamSocket(OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build(), this)
-        socket.connect(url)
+        socket.connect(url, intent.getStringExtra(EXTRA_TOKEN) ?: "")
         mic = MicLoop(512, ::onFrame).also { it.start() }
         startLocation()
         scope.launch { SamState.debugText.collect { socket.send(DebugText(it)) } }

@@ -4,7 +4,9 @@
     android:orientation="vertical" android:padding="16dp">
 
     <EditText android:id="@+id/serverUrl" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="wss://…/ws?token=…" android:inputType="textUri" />
+        android:hint="wss://…/ws" android:inputType="textUri" />
+    <EditText android:id="@+id/accessToken" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="access token" android:inputType="textPassword" />
     <EditText android:id="@+id/userId" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="user id" android:inputType="text" />
     <Spinner android:id="@+id/mode" android:layout_width="match_parent" android:layout_height="wrap_content" />

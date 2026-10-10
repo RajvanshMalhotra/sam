@@ -40,6 +40,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             app.state.deps = deps
             yield
             return
+        if len(settings.access_token) < 16 or settings.access_token == "dev-token":
+            raise RuntimeError("Set SAM_ACCESS_TOKEN (16+ random characters) before starting the server")
         async with httpx.AsyncClient() as http:
             store = await PgTripStore.connect(settings.database_url) if settings.database_url else MemoryTripStore()
             llm = EchoLlm() if settings.use_echo_llm else OpenAICompatLlm(
@@ -67,8 +69,10 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         return {"ok": True}
 
     @app.websocket("/ws")
-    async def ws(websocket: WebSocket, token: str = "") -> None:
+    async def ws(websocket: WebSocket) -> None:
         d: Deps = websocket.app.state.deps
+        # Header only: query strings leak into access logs and tunnel inspectors.
+        token = websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not secrets.compare_digest(token, d.access_token):
             await websocket.close(code=4401)
             return

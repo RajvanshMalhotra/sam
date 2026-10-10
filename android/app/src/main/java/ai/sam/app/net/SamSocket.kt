@@ -26,17 +26,21 @@ class SamSocket(
     @Volatile private var ws: WebSocket? = null
     @Volatile private var wanted = false
     @Volatile private var url = ""
+    @Volatile private var token = ""
     private var attempt = 0
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
 
-    fun connect(url: String) {
+    /** [token] travels in the Authorization header, never the URL (URLs leak into logs and tunnel inspectors). */
+    fun connect(url: String, token: String) {
         this.url = url
+        this.token = token
         wanted = true
         open()
     }
 
     private fun open() {
-        ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+        ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 attempt = 0
                 listener.onOpen()
