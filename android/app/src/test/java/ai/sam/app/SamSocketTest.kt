@@ -32,6 +32,8 @@ class SamSocketTest {
         override fun onOpen(webSocket: WebSocket, response: Response) = onOpen(webSocket)
         override fun onMessage(webSocket: WebSocket, text: String) { fromPhone.add(text) }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) { fromPhone.add(bytes.toByteArray().toList()) }
+        // Complete the close handshake like a real server, or MockWebServer.shutdown() hangs.
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
     })
 
     private fun next(q: LinkedBlockingQueue<Any>) = q.poll(5, TimeUnit.SECONDS)

@@ -1,0 +1,174 @@
+package ai.sam.app
+
+import ai.sam.app.audio.EndpointDetector
+import ai.sam.app.audio.MicLoop
+import ai.sam.app.audio.Player
+import ai.sam.app.audio.UtteranceGate
+import ai.sam.app.core.Command
+import ai.sam.app.core.ListenController
+import ai.sam.app.core.SamState
+import ai.sam.app.nav.MapsLauncher
+import ai.sam.app.net.*
+import ai.sam.app.wake.WakeWord
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+class SamService : Service(), SamSocket.Listener {
+    companion object {
+        const val EXTRA_URL = "url"
+        const val EXTRA_USER = "user"
+        const val EXTRA_MODE = "mode"
+        private const val CHANNEL = "sam"
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var socket: SamSocket
+    private lateinit var player: Player
+    private lateinit var mic: MicLoop
+    private var wake: WakeWord? = null
+    private val controller = ListenController(EndpointDetector())
+    private val gate = UtteranceGate { System.currentTimeMillis() / 1000.0 }
+    private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+    private var locationManager: LocationManager? = null
+    @Volatile private var lastLocation: Location? = null
+    private val locationListener = LocationListener { lastLocation = it }
+    private var userId = "driver"
+    @Volatile private var mode = "simple"
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(1, notification(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        val url = intent?.getStringExtra(EXTRA_URL)
+        if (SamState.running.value) return START_NOT_STICKY
+        if (url.isNullOrBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        userId = intent.getStringExtra(EXTRA_USER) ?: userId
+        mode = intent.getStringExtra(EXTRA_MODE) ?: mode
+
+        player = Player(this)
+        wake = try {
+            WakeWord(this, BuildConfig.PICOVOICE_ACCESS_KEY)
+        } catch (e: Exception) {
+            SamState.log("wake word unavailable: ${e.message}")
+            null
+        }
+        socket = SamSocket(OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build(), this)
+        socket.connect(url)
+        mic = MicLoop(512, ::onFrame).also { it.start() }
+        startLocation()
+        scope.launch { SamState.debugText.collect { socket.send(DebugText(it)) } }
+        scope.launch { SamState.modeRequests.collect { socket.send(SetMode(it)) } }
+        scope.launch {
+            while (isActive) {
+                delay(2000)
+                sendContext()
+            }
+        }
+        SamState.running.value = true
+        SamState.log("service started")
+        return START_REDELIVER_INTENT
+    }
+
+    /** Mic thread. */
+    private fun onFrame(frame: ShortArray) {
+        val heard = controller.state == ListenController.State.IDLE && (wake?.detected(frame) ?: false)
+        for (cmd in controller.onFrame(frame, heard, player.isBusy)) when (cmd) {
+            Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            Command.SendWake -> { socket.send(Wake); SamState.log("Hey Sam heard") }
+            is Command.SendAudio -> socket.sendAudio(cmd.pcm)
+            Command.SendAudioEnd -> socket.send(AudioEnd)
+        }
+    }
+
+    override fun onOpen() {
+        socket.send(TripStart(userId = userId, mode = mode))
+        SamState.log("connected")
+    }
+
+    override fun onMessage(msg: ServerMsg) {
+        when (msg) {
+            is UtteranceStart -> if (gate.onStart(msg)) {
+                player.begin(msg.sampleRate)
+                SamState.log("Sam: ${msg.text}")
+            } else {
+                SamState.log("dropped stale: ${msg.text}")
+            }
+            is UtteranceEnd -> gate.onEnd(msg.id)
+            is Navigate -> MapsLauncher.launch(this, msg)
+            is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
+            is ErrorMsg -> SamState.log("server error: ${msg.message}")
+            is Latency -> SamState.log("latency ms ${msg.stages}")
+        }
+    }
+
+    override fun onAudio(pcm: ByteArray) {
+        if (gate.shouldPlayAudio()) player.write(pcm)
+    }
+
+    override fun onClosed() = SamState.log("disconnected — retrying")
+
+    @SuppressLint("MissingPermission") // location permission is granted before the service starts
+    private fun startLocation() {
+        val lm = getSystemService(LocationManager::class.java)
+        locationManager = lm
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, locationListener, Looper.getMainLooper())
+        } catch (e: Exception) {
+            SamState.log("GPS unavailable: ${e.message}")
+        }
+    }
+
+    private fun sendContext() {
+        val loc = lastLocation ?: return
+        val speedKmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
+        socket.send(Context(lat = loc.latitude, lng = loc.longitude, speedKmh = speedKmh,
+            heading = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0, isParked = speedKmh < 2.0))
+    }
+
+    private fun notification(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sam", NotificationManager.IMPORTANCE_LOW))
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Sam is riding with you")
+            .setContentText("Say \"Hey Sam\"")
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        if (SamState.running.value) {
+            socket.send(TripEnd)
+            socket.close()
+            mic.stop()
+            wake?.close()
+            player.release()
+            locationManager?.removeUpdates(locationListener)
+        }
+        scope.cancel()
+        tone.release()
+        SamState.running.value = false
+        SamState.log("service stopped")
+        super.onDestroy()
+    }
+}
