@@ -39,6 +39,8 @@ It is a phone app; nothing is installed in the vehicle.
 
 **In:** Android phone app (Kotlin) + Python server; cars only; Bluetooth or Android Auto / CarPlay
 audio routing; Hindi, English, Hinglish first, plus Kannada / Marathi where Timbre supports them.
+v1 listens through the phone's own mic (dash-mounted) and speaks through the car speakers; the car's
+Bluetooth hands-free mic is a later option because it puts the car into call mode and mutes music.
 
 **Out (v1):** two-wheelers / bike mode; iOS; Android Auto / CarPlay screen tiles; any payment
 handled by Sam; vehicle data (OBD); avatar or screen UI while moving.
@@ -92,11 +94,12 @@ Phone → server:
 - `trip.start {mode, destination?}` / `trip.end`
 - `audio.chunk` (binary, 16 kHz mono PCM) — only after a wake or trigger event
 - `event.wake` / `event.trigger {phrase, buffered_audio}` (rolling ~15 s buffer)
-- `context {lat, lng, speed_kmh, heading, next_turn_m, is_parked, passengers}` — every ~2 s
+- `context {lat, lng, speed_kmh, heading, is_parked}` — every ~2 s (Guardian adds turn data in sub-project 3)
+- `mode.set {mode}`; `debug.text {text}` (dev only: typed input instead of speech)
 
 Server → phone:
 - `utterance {id, priority: safety|answer|suggestion|commentary, expires_at, expires_at_location?, audio_stream}`
-- `action {type: add_waypoint|start_navigation|open_url_when_parked|place_call|send_sms, params}`
+- `navigate {destination, waypoints}` (opens Google Maps; later sub-projects add `open_url_when_parked`, `place_call`, `send_sms`)
 - `memory.saved {summary}` (for the in-app memory list; never spoken in Date mode)
 
 ## 5. Listening pipeline
@@ -131,7 +134,8 @@ Server → phone:
 - **Not a maps app.** Google Maps keeps doing turn-by-turn directions. Sam is the entry point for the
   destination: "Hey Sam, Hubli chalna hai" → Navigator computes the route via a routing API and
   launches Google Maps navigation to the same destination (Android intent with waypoints).
-- Keeps a **route corridor cache** on the phone: places within the next ~50 km (fuel, food, washrooms,
+- Keeps a **route corridor cache** (computed on the server for answers; copied to the phone for offline
+  answers when the offline phrase clips land): places within the next ~50 km (fuel, food, washrooms,
   cafés, tolls, ghat sections, opening hours), refreshed as the car moves.
 - Answers road questions from the cache ("next clean washroom?" → "6 km, HP pump, left side").
 - **Adding a stop** (from a request or a proactive suggestion) relaunches Google Maps with the
