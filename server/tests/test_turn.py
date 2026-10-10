@@ -1,3 +1,5 @@
+import asyncio
+
 from sam.adapters.base import LlmEvent, ToolCall
 from sam.adapters.fake import FakeLlm
 from sam.modes import Mode
@@ -113,3 +115,32 @@ def test_trim_history_starts_at_a_user_message():
     ]
     assert trim_history(history, max_messages=4) == history[4:]
     assert trim_history(history, max_messages=10) == history
+
+
+class SlowLlm:
+    """First output arrives after `delay` seconds; later rounds answer instantly."""
+    def __init__(self, delay, first):
+        self.delay, self.first, self.rounds = delay, first, 0
+
+    async def stream(self, messages, tools):
+        self.rounds += 1
+        if self.rounds == 1:
+            await asyncio.sleep(self.delay)
+            yield self.first
+        else:
+            yield LlmEvent(text="HP pump 6 km par hai.")
+
+
+async def test_slow_first_token_speaks_filler_while_waiting():
+    llm = SlowLlm(0.2, LlmEvent(text="Petrol pump 6 km par hai."))
+    sink = RecordingSink()
+    await TurnRunner(llm, StubToolBox({}), TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
+    assert sink.spoken == [FILLER, "Petrol pump 6 km par hai."]
+
+
+async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
+    llm = SlowLlm(0.2, LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "fuel"})]))
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": []})})
+    sink = RecordingSink()
+    await TurnRunner(llm, tools, TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
+    assert sink.spoken == [FILLER, "HP pump 6 km par hai."]

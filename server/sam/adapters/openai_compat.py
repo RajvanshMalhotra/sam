@@ -14,7 +14,7 @@ class OpenAICompatLlm:
     def __init__(self, base_url: str, api_key: str, model: str,
                  enable_thinking: bool = False, max_tokens: int = 300,
                  http_client: httpx2.AsyncClient | None = None):
-        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=20.0, max_retries=1,
+        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=10.0, max_retries=1,
                                    http_client=http_client)
         self._model = model
         self._enable_thinking = enable_thinking

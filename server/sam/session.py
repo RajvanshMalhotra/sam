@@ -31,10 +31,12 @@ class Session:
 
     def __init__(self, send_text: Callable[[str], Awaitable[None]], send_bytes: Callable[[bytes], Awaitable[None]],
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
-                 clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now):
+                 clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
+                 stt_timeout: float = 20.0, turn_timeout: float = 15.0):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
         self._clock, self._now = clock, now
+        self._stt_timeout, self._turn_timeout = stt_timeout, turn_timeout
         self.trip: Trip | None = None
         self.mode = Mode.SIMPLE
         self.history: list[dict] = []
@@ -114,7 +116,14 @@ class Session:
             while (chunk := await queue.get()) is not None:
                 yield chunk
 
-        text = await self._stt.transcribe(chunks())
+        try:
+            async with asyncio.timeout(self._stt_timeout):
+                text = await self._stt.transcribe(chunks())
+        except Exception:
+            log.exception("speech-to-text failed")
+            await self.speak(GIVE_UP, Priority.ANSWER)
+            await self._speech.put(_LATENCY_REPORT)
+            return
         self.timer.mark("stt_final")
         if text.strip():
             await self._run_turn(text)
@@ -122,7 +131,8 @@ class Session:
     async def _run_turn(self, text: str) -> None:
         try:
             system = system_prompt(self.mode, self._now(), self._trip_summary())
-            new = await self._runner.run(system, trim_history(self.history), text, self)
+            async with asyncio.timeout(self._turn_timeout):
+                new = await self._runner.run(system, trim_history(self.history), text, self)
             self.history = trim_history(self.history + new)
         except asyncio.CancelledError:
             raise

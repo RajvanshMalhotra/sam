@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from sam.adapters.base import LlmEvent, ToolCall
@@ -7,6 +8,7 @@ from sam.modes import Mode
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore
+from sam.turn import GIVE_UP
 
 ROAD = [(i / 10, 0.0) for i in range(11)]
 ROUTE = Route("Hubli", (1.0, 0.0), 111_195, 5400, ROAD)
@@ -43,15 +45,38 @@ class Wire:
         return [f["type"] if isinstance(f, dict) else "<pcm>" for f in self.frames]
 
 
-def make(llm=None, stt=None, store=None, routes=None):
+def make(llm=None, stt=None, store=None, routes=None, **kw):
     wire = Wire()
+    kw.setdefault("clock", lambda: 1000.0)
     session = Session(
         wire.text, wire.binary,
         stt=stt or FakeStt(), llm=llm or FakeLlm([]), tts=FakeTts(),
         store=store or MemoryTripStore(), navigator=Navigator(routes or StubRoutes(), StubPlaces()),
-        clock=lambda: 1000.0,
+        **kw,
     )
     return session, wire
+
+
+def spoken(wire):
+    return [f["text"] for f in wire.frames if isinstance(f, dict) and f["type"] == "utterance.start"]
+
+
+class BrokenStt:
+    async def transcribe(self, audio, language_hint="hi-IN"):
+        async for _ in audio:
+            pass
+        raise RuntimeError("prisma down")
+
+
+class HangingStt:
+    async def transcribe(self, audio, language_hint="hi-IN"):
+        await asyncio.sleep(3600)
+
+
+class HangingLlm:
+    async def stream(self, messages, tools):
+        await asyncio.sleep(3600)
+        yield None
 
 
 async def test_trip_start_announces_mode():
@@ -146,4 +171,33 @@ async def test_resumed_trip_rebuilds_route_on_first_gps_fix():
     await session.handle_text('{"type": "context", "lat": 0.3, "lng": 0.0, "speed_kmh": 60}')
     await session.idle()
     assert routes.calls == ["Hubli"]
+    await session.close()
+
+
+async def test_stt_failure_says_give_up_instead_of_silence():
+    session, wire = make(stt=BrokenStt())
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert spoken(wire) == [GIVE_UP]
+    await session.close()
+
+
+async def test_stt_timeout_says_give_up():
+    session, wire = make(stt=HangingStt(), stt_timeout=0.05)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert spoken(wire) == [GIVE_UP]
+    await session.close()
+
+
+async def test_hung_llm_turn_times_out_with_give_up():
+    session, wire = make(llm=HangingLlm(), turn_timeout=0.1)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "petrol?"}')
+    await session.idle()
+    assert spoken(wire) == [GIVE_UP]
     await session.close()

@@ -40,18 +40,22 @@ def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
 
 
 class TurnRunner:
-    def __init__(self, llm: LlmAdapter, toolbox: ToolBox, timer: TurnTimer, max_tool_rounds: int = 3):
+    def __init__(self, llm: LlmAdapter, toolbox: ToolBox, timer: TurnTimer, max_tool_rounds: int = 3,
+                 first_output_deadline_s: float = 1.5):
         self._llm = llm
         self._toolbox = toolbox
         self._timer = timer
         self._max_rounds = max_tool_rounds
+        self._deadline = first_output_deadline_s
+        self._filler_spoken = False
 
     async def run(self, system: str, history: list[dict[str, Any]], user_text: str,
                   sink: TurnSink) -> list[dict[str, Any]]:
         messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         new: list[dict[str, Any]] = [messages[-1]]
+        self._filler_spoken = False
         for round_no in range(self._max_rounds + 1):
-            text, calls = await self._stream_round(messages, sink)
+            text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0)
             if calls and round_no == self._max_rounds:
                 calls = []  # out of tool budget: drop the calls so history stays valid
                 assistant = _assistant_message(text, calls)
@@ -64,7 +68,8 @@ class TurnRunner:
             new.append(assistant)
             if not calls:
                 return new
-            if round_no == 0 and not text and any(c.name in SLOW_TOOLS for c in calls):
+            if round_no == 0 and not text and not self._filler_spoken and any(c.name in SLOW_TOOLS for c in calls):
+                self._filler_spoken = True
                 await sink.speak(FILLER, Priority.ANSWER)
             outcomes = await asyncio.gather(*(self._toolbox.run(c) for c in calls))
             for call, outcome in zip(calls, outcomes):
@@ -78,11 +83,36 @@ class TurnRunner:
                 new.append(tool_message)
         return new  # unreachable: the last round always returns above
 
-    async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink) -> tuple[str, list[ToolCall]]:
+    async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
+                            watch_deadline: bool) -> tuple[str, list[ToolCall]]:
         splitter = SentenceSplitter()
         parts: list[str] = []
         calls: list[ToolCall] = []
+        first_output = asyncio.Event()
+
+        async def filler_if_slow() -> None:
+            await asyncio.sleep(self._deadline)
+            if not first_output.is_set():
+                self._filler_spoken = True
+                await sink.speak(FILLER, Priority.ANSWER)
+
+        watchdog = asyncio.create_task(filler_if_slow()) if watch_deadline else None
+        try:
+            await self._consume(messages, sink, splitter, parts, calls, first_output)
+        finally:
+            if watchdog:
+                watchdog.cancel()
+        rest = splitter.flush()
+        if rest:
+            self._timer.mark("first_sentence")
+            await sink.speak(rest, Priority.ANSWER)
+        return "".join(parts), calls
+
+    async def _consume(self, messages: list[dict[str, Any]], sink: TurnSink, splitter: SentenceSplitter,
+                       parts: list[str], calls: list[ToolCall], first_output: asyncio.Event) -> None:
         async for event in self._llm.stream(messages, TOOLS):
+            if event.text or event.tool_calls:
+                first_output.set()
             if event.text:
                 self._timer.mark("llm_first_text")
                 parts.append(event.text)
@@ -90,8 +120,3 @@ class TurnRunner:
                     self._timer.mark("first_sentence")
                     await sink.speak(sentence, Priority.ANSWER)
             calls.extend(event.tool_calls)
-        rest = splitter.flush()
-        if rest:
-            self._timer.mark("first_sentence")
-            await sink.speak(rest, Priority.ANSWER)
-        return "".join(parts), calls
