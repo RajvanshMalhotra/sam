@@ -1,0 +1,115 @@
+from sam.adapters.base import LlmEvent, ToolCall
+from sam.adapters.fake import FakeLlm
+from sam.modes import Mode
+from sam.protocol import Navigate, NavPoint, Priority
+from sam.speech import TurnTimer
+from sam.tools import ToolBox, ToolOutcome
+from sam.turn import FILLER, GIVE_UP, TurnRunner, trim_history
+
+NAV = Navigate(destination=NavPoint(lat=15.36, lng=75.12, label="Hubli"), waypoints=[])
+
+
+class RecordingSink:
+    def __init__(self):
+        self.spoken, self.navs, self.modes = [], [], []
+
+    async def speak(self, text, priority):
+        assert priority is Priority.ANSWER
+        self.spoken.append(text)
+
+    async def navigate(self, action):
+        self.navs.append(action)
+
+    async def mode_changed(self, mode):
+        self.modes.append(mode)
+
+
+class StubToolBox:
+    def __init__(self, outcomes):
+        self.outcomes, self.calls = outcomes, []
+
+    async def run(self, call):
+        self.calls.append(call.name)
+        return self.outcomes[call.name]
+
+
+def runner(llm, toolbox=None, rounds=3):
+    return TurnRunner(llm, toolbox or StubToolBox({}), TurnTimer(), max_tool_rounds=rounds)
+
+
+async def test_plain_answer_is_spoken_sentence_by_sentence():
+    llm = FakeLlm([[LlmEvent(text="Haan, petrol pump 6 km "), LlmEvent(text="par hai. Left side mein.")]])
+    sink = RecordingSink()
+    new = await runner(llm).run("SYS", [], "petrol pump?", sink)
+    assert sink.spoken == ["Haan, petrol pump 6 km par hai.", "Left side mein."]
+    assert [m["role"] for m in new] == ["user", "assistant"]
+    assert llm.received[0][0] == {"role": "system", "content": "SYS"}
+
+
+async def test_tool_round_speaks_filler_runs_tool_and_answers():
+    llm = FakeLlm([
+        [LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "fuel"})])],
+        [LlmEvent(text="HP pump 6 km par hai.")],
+    ])
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP"}]})})
+    sink = RecordingSink()
+    new = await runner(llm, tools).run("SYS", [], "petrol?", sink)
+    assert sink.spoken == [FILLER, "HP pump 6 km par hai."]
+    assert [m["role"] for m in new] == ["user", "assistant", "tool", "assistant"]
+    assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
+    assert new[2] == {"role": "tool", "tool_call_id": "c1", "content": '{"places": [{"name": "HP"}]}'}
+    assert llm.received[1][-1]["role"] == "tool"
+
+
+async def test_navigate_and_mode_changes_reach_the_sink():
+    llm = FakeLlm([
+        [LlmEvent(text="Chalo. "), LlmEvent(tool_calls=[ToolCall("a", "start_navigation", {"destination": "Hubli"}),
+                                                        ToolCall("b", "set_mode", {"mode": "trip"})])],
+        [LlmEvent(text="Hubli 6 ghante.")],
+    ])
+    tools = StubToolBox({"start_navigation": ToolOutcome({"ok": 1}, navigate=NAV),
+                         "set_mode": ToolOutcome({"mode": "trip"}, mode=Mode.TRIP)})
+    sink = RecordingSink()
+    await runner(llm, tools).run("SYS", [], "Hubli chalo, trip mode", sink)
+    assert sink.navs == [NAV] and sink.modes == [Mode.TRIP]
+    assert FILLER not in sink.spoken            # model already said something
+    assert sorted(tools.calls) == ["set_mode", "start_navigation"]
+
+
+async def test_malformed_tool_json_continues_with_error_result():
+    llm = FakeLlm([
+        [LlmEvent(tool_calls=[ToolCall("c1", "trip_status", {"_invalid_json": "{oops"})])],
+        [LlmEvent(text="Maaf kijiye, phir se boliye.")],
+    ])
+    sink = RecordingSink()
+    new = await runner(llm, ToolBox(navigator=None)).run("SYS", [], "kitna door?", sink)
+    assert '"invalid_arguments"' in new[2]["content"]
+    assert sink.spoken[-1] == "Maaf kijiye, phir se boliye."
+
+
+async def test_gives_up_after_max_rounds_without_dangling_tool_calls():
+    looping = [[LlmEvent(tool_calls=[ToolCall(f"c{i}", "trip_status", {})])] for i in range(3)]
+    tools = StubToolBox({"trip_status": ToolOutcome({"remaining_km": 5})})
+    sink = RecordingSink()
+    new = await runner(FakeLlm(looping), tools, rounds=2).run("SYS", [], "?", sink)
+    assert sink.spoken[-1] == GIVE_UP
+    assert "tool_calls" not in new[-1]
+    assert len(tools.calls) == 2
+
+
+async def test_timer_marks_llm_and_sentence_stages():
+    timer = TurnTimer()
+    timer.start()
+    await TurnRunner(FakeLlm([[LlmEvent(text="Theek hai, chalte hain.")]]), StubToolBox({}), timer).run(
+        "SYS", [], "chalo", RecordingSink())
+    assert {"llm_first_text", "first_sentence"} <= set(timer.marks)
+
+
+def test_trim_history_starts_at_a_user_message():
+    history = [
+        {"role": "user", "content": "1"}, {"role": "assistant", "content": "", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "x", "content": "{}"}, {"role": "assistant", "content": "a"},
+        {"role": "user", "content": "2"}, {"role": "assistant", "content": "b"},
+    ]
+    assert trim_history(history, max_messages=4) == history[4:]
+    assert trim_history(history, max_messages=10) == history
