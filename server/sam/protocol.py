@@ -1,0 +1,107 @@
+from enum import StrEnum
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field, TypeAdapter
+
+from sam.modes import Mode
+
+
+# ---- phone → server -------------------------------------------------------
+
+class TripStart(BaseModel):
+    type: Literal["trip.start"] = "trip.start"
+    user_id: str = Field(min_length=1, max_length=64)
+    mode: Mode = Mode.SIMPLE
+    destination: str | None = None
+
+
+class TripEnd(BaseModel):
+    type: Literal["trip.end"] = "trip.end"
+
+
+class Wake(BaseModel):
+    type: Literal["event.wake"] = "event.wake"
+
+
+class AudioEnd(BaseModel):
+    type: Literal["audio.end"] = "audio.end"
+
+
+class Context(BaseModel):
+    type: Literal["context"] = "context"
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    speed_kmh: float = Field(ge=0)
+    heading: float = 0.0
+    is_parked: bool = False
+
+
+class DebugText(BaseModel):
+    type: Literal["debug.text"] = "debug.text"
+    text: str = Field(min_length=1, max_length=500)
+
+
+class SetMode(BaseModel):
+    type: Literal["mode.set"] = "mode.set"
+    mode: Mode
+
+
+PhoneMessage = Annotated[
+    Union[TripStart, TripEnd, Wake, AudioEnd, Context, DebugText, SetMode],
+    Field(discriminator="type"),
+]
+_phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
+
+
+def parse_phone_message(raw: str) -> PhoneMessage:
+    return _phone_adapter.validate_json(raw)
+
+
+# ---- server → phone -------------------------------------------------------
+
+class Priority(StrEnum):
+    SAFETY = "safety"
+    ANSWER = "answer"
+    SUGGESTION = "suggestion"
+    COMMENTARY = "commentary"
+
+
+class NavPoint(BaseModel):
+    lat: float
+    lng: float
+    label: str
+
+
+class UtteranceStart(BaseModel):
+    type: Literal["utterance.start"] = "utterance.start"
+    id: str
+    priority: Priority
+    expires_at: float | None  # unix seconds; phone drops the utterance after this
+    text: str
+    sample_rate: int
+
+
+class UtteranceEnd(BaseModel):
+    type: Literal["utterance.end"] = "utterance.end"
+    id: str
+
+
+class Navigate(BaseModel):
+    type: Literal["navigate"] = "navigate"
+    destination: NavPoint
+    waypoints: list[NavPoint]
+
+
+class ModeChanged(BaseModel):
+    type: Literal["mode.changed"] = "mode.changed"
+    mode: Mode
+
+
+class ErrorMsg(BaseModel):
+    type: Literal["error"] = "error"
+    message: str
+
+
+class Latency(BaseModel):
+    type: Literal["debug.latency"] = "debug.latency"
+    stages: dict[str, int]  # milliseconds since end of user speech
