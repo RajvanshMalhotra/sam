@@ -1,0 +1,121 @@
+import pytest
+
+from sam.google_places import Place
+from sam.google_routes import Route, RouteNotFound
+from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
+
+ROAD = [(i / 10, 0.0) for i in range(11)]          # ~111 km straight north
+ROUTE = Route(label="Testpur", destination=ROAD[-1], distance_m=111_195, duration_s=5400, points=ROAD)
+AHEAD = Place("ahead", "Far Pump", (0.5, 0.0), 4.0, True)
+NEAR = Place("near", "Near Pump", (0.3, 0.0), None, None)
+BEHIND = Place("behind", "Old Pump", (0.1, 0.0), 3.5, True)
+
+
+class StubRoutes:
+    def __init__(self, route=ROUTE, error=None):
+        self.route, self.error, self.calls = route, error, []
+
+    async def compute(self, origin, destination_text):
+        self.calls.append(destination_text)
+        if self.error:
+            raise self.error
+        return self.route
+
+
+class StubPlaces:
+    def __init__(self, places=(AHEAD, NEAR, BEHIND), fail_query=None):
+        self.places, self.fail_query = list(places), fail_query
+        self.along_calls, self.near_calls = [], []
+
+    async def search_along(self, query, route_points, limit=10):
+        self.along_calls.append(query)
+        if query == self.fail_query:
+            raise RuntimeError("boom")
+        return self.places
+
+    async def search_near(self, query, center, radius_m=10_000, limit=10):
+        self.near_calls.append(query)
+        return self.places
+
+
+async def started(places=None) -> tuple[Navigator, StubPlaces]:
+    stub = places or StubPlaces()
+    nav = Navigator(StubRoutes(), stub)
+    nav.update_position((0.2, 0.0), 70.0)
+    await nav.start("Testpur")
+    return nav, stub
+
+
+async def test_start_without_gps_raises():
+    with pytest.raises(NoGpsFix):
+        await Navigator(StubRoutes(), StubPlaces()).start("Testpur")
+
+
+async def test_start_propagates_route_not_found():
+    nav = Navigator(StubRoutes(error=RouteNotFound("x")), StubPlaces())
+    nav.update_position((0.2, 0.0), 0.0)
+    with pytest.raises(RouteNotFound):
+        await nav.start("x")
+
+
+async def test_find_ahead_returns_only_places_ahead_sorted_with_eta():
+    nav, _ = await started()
+    result = await nav.find_ahead("fuel")
+    assert [r.place.id for r in result] == ["near", "ahead"]
+    assert (result[0].km_ahead, result[0].minutes) == (11.1, 9)
+    assert (result[1].km_ahead, result[1].minutes) == (33.4, 27)
+
+
+async def test_find_ahead_reuses_cache_until_moved_20_km():
+    nav, stub = await started()
+    await nav.find_ahead("fuel")
+    nav.update_position((0.33, 0.0), 70.0)      # snaps to the next vertex, ~11 km further
+    await nav.find_ahead("fuel")
+    assert stub.along_calls == ["petrol pump"]
+    nav.update_position((0.5, 0.0), 70.0)       # ~33 km from the fetch point
+    await nav.find_ahead("fuel")
+    assert stub.along_calls == ["petrol pump", "petrol pump"]
+
+
+async def test_specific_query_always_searches():
+    nav, stub = await started()
+    await nav.find_ahead("food", query="Kamat")
+    await nav.find_ahead("food", query="Kamat")
+    assert stub.along_calls == ["Kamat", "Kamat"]
+
+
+async def test_without_route_searches_near_by_straight_line():
+    stub = StubPlaces()
+    nav = Navigator(StubRoutes(), stub)
+    nav.update_position((0.22, 0.0), 0.0)       # near is 0.08°, behind 0.12°, ahead 0.28° away
+    result = await nav.find_ahead("fuel")
+    assert stub.near_calls == ["petrol pump"]
+    assert [r.place.id for r in result] == ["near", "behind", "ahead"]
+
+
+async def test_prefetch_fills_four_categories_even_if_one_fails():
+    nav, stub = await started(StubPlaces(fail_query="cafe"))
+    await nav.prefetch()
+    assert sorted(stub.along_calls) == sorted(["petrol pump", "restaurant dhaba", "cafe", "public toilet"])
+    await nav.find_ahead("fuel")
+    assert stub.along_calls.count("petrol pump") == 1   # served from cache
+
+
+async def test_add_stop_requires_known_place_and_route():
+    nav = Navigator(StubRoutes(), StubPlaces())
+    with pytest.raises(NoRoute):
+        nav.add_stop("ahead")
+    nav, _ = await started()
+    with pytest.raises(UnknownPlace):
+        nav.add_stop("ahead")                # not seen in any search yet
+    await nav.find_ahead("fuel")
+    assert nav.add_stop("ahead").name == "Far Pump"
+    nav.add_stop("ahead")
+    assert [s.id for s in nav.stops] == ["ahead"]   # no duplicates
+
+
+async def test_status_reports_remaining_distance():
+    with pytest.raises(NoRoute):
+        Navigator(StubRoutes(), StubPlaces()).status()
+    nav, _ = await started()
+    assert nav.status() == {"destination": "Testpur", "remaining_km": 89, "eta_minutes": 72, "stops": []}

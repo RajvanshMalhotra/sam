@@ -1,0 +1,142 @@
+import asyncio
+import logging
+from dataclasses import dataclass
+
+from sam.geo import (
+    LatLng, cumulative_m, distance_along_m, haversine_m, nearest_index, slice_ahead,
+)
+from sam.google_places import CATEGORY_QUERIES, Place, PlacesClient
+from sam.google_routes import Route, RoutesClient
+
+log = logging.getLogger(__name__)
+
+PREFETCH_CATEGORIES = ("fuel", "food", "coffee", "washroom")
+REFRESH_AFTER_M = 20_000
+DEFAULT_SPEED_KMH = 40.0
+
+
+class NoGpsFix(Exception):
+    pass
+
+
+class NoRoute(Exception):
+    pass
+
+
+class UnknownPlace(KeyError):
+    pass
+
+
+@dataclass(frozen=True)
+class PlaceAhead:
+    place: Place
+    km_ahead: float
+    minutes: int
+
+
+class Navigator:
+    def __init__(self, routes: RoutesClient, places: PlacesClient, corridor_km: float = 50.0):
+        self._routes = routes
+        self._places = places
+        self._corridor_m = corridor_km * 1000
+        self.route: Route | None = None
+        self.position: LatLng | None = None
+        self.speed_kmh = 0.0
+        self.stops: list[Place] = []
+        self._cum: list[float] = []
+        self._cache: dict[str, tuple[float, list[Place]]] = {}  # category → (route metre mark at fetch, places)
+        self._known: dict[str, Place] = {}
+
+    def update_position(self, pos: LatLng, speed_kmh: float) -> None:
+        self.position = pos
+        self.speed_kmh = speed_kmh
+
+    def _require_position(self) -> LatLng:
+        if self.position is None:
+            raise NoGpsFix()
+        return self.position
+
+    async def start(self, destination_text: str) -> Route:
+        origin = self._require_position()
+        route = await self._routes.compute(origin, destination_text)
+        self.route = route
+        self._cum = cumulative_m(route.points)
+        self._cache.clear()
+        self.stops.clear()
+        return route
+
+    def _route_idx(self) -> int:
+        return nearest_index(self.route.points, self._require_position())
+
+    def _avg_speed_kmh(self) -> float:
+        if self.route and self.route.duration_s > 0:
+            return max(20.0, self.route.distance_m / self.route.duration_s * 3.6)
+        return DEFAULT_SPEED_KMH
+
+    async def prefetch(self) -> None:
+        results = await asyncio.gather(*(self._fetch(c) for c in PREFETCH_CATEGORIES), return_exceptions=True)
+        for category, result in zip(PREFETCH_CATEGORIES, results):
+            if isinstance(result, Exception):
+                log.warning("prefetch %s failed: %s", category, result)
+
+    async def _fetch(self, category: str, query: str | None = None) -> list[Place]:
+        pos = self._require_position()
+        text = query or CATEGORY_QUERIES[category]
+        if self.route:
+            idx = self._route_idx()
+            ahead = slice_ahead(self.route.points, self._cum, idx, self._corridor_m)
+            places = await self._places.search_along(text, ahead)
+            mark = self._cum[idx]
+        else:
+            places = await self._places.search_near(text, pos)
+            mark = 0.0
+        if query is None:
+            self._cache[category] = (mark, places)
+        for p in places:
+            self._known[p.id] = p
+        return places
+
+    async def find_ahead(self, category: str, query: str | None = None, limit: int = 3) -> list[PlaceAhead]:
+        self._require_position()
+        cached = self._cache.get(category) if query is None else None
+        if cached and self.route and self._cum[self._route_idx()] - cached[0] < REFRESH_AFTER_M:
+            places = cached[1]
+        else:
+            places = await self._fetch(category, query)
+        return self._rank(places, limit)
+
+    def _rank(self, places: list[Place], limit: int) -> list[PlaceAhead]:
+        if self.route:
+            idx = self._route_idx()
+            scored = [(distance_along_m(self.route.points, self._cum, idx, p.location), p) for p in places]
+            scored = [(d, p) for d, p in scored if d >= 0]
+        else:
+            pos = self._require_position()
+            scored = [(haversine_m(pos, p.location), p) for p in places]
+        scored.sort(key=lambda dp: dp[0])
+        speed = self._avg_speed_kmh()
+        return [
+            PlaceAhead(place=p, km_ahead=round(d / 1000, 1), minutes=max(1, round(d / 1000 / speed * 60)))
+            for d, p in scored[:limit]
+        ]
+
+    def add_stop(self, place_id: str) -> Place:
+        if self.route is None:
+            raise NoRoute()
+        if place_id not in self._known:
+            raise UnknownPlace(place_id)
+        place = self._known[place_id]
+        if place not in self.stops:
+            self.stops.append(place)
+        return place
+
+    def status(self) -> dict:
+        if self.route is None:
+            raise NoRoute()
+        remaining_m = self._cum[-1] - self._cum[self._route_idx()]
+        return {
+            "destination": self.route.label,
+            "remaining_km": round(remaining_m / 1000),
+            "eta_minutes": round(remaining_m / 1000 / self._avg_speed_kmh() * 60),
+            "stops": [s.name for s in self.stops],
+        }
