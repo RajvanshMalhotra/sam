@@ -1,0 +1,63 @@
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx2
+from openai import AsyncOpenAI
+
+from sam.adapters.base import LlmEvent, ToolCall
+
+
+class OpenAICompatLlm:
+    """Evon v3.3 behind vLLM/SGLang (or Gnani's hosted endpoint) via the OpenAI chat API."""
+
+    def __init__(self, base_url: str, api_key: str, model: str,
+                 enable_thinking: bool = False, max_tokens: int = 300,
+                 http_client: httpx2.AsyncClient | None = None):
+        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=20.0, max_retries=1,
+                                   http_client=http_client)
+        self._model = model
+        self._enable_thinking = enable_thinking
+        self._max_tokens = max_tokens
+
+    async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AsyncIterator[LlmEvent]:
+        kwargs: dict[str, Any] = {}
+        if tools:
+            kwargs["tools"] = tools
+        stream = await self._client.chat.completions.create(
+            model=self._model,
+            messages=messages,
+            stream=True,
+            temperature=0.6,
+            top_p=0.95,
+            max_tokens=self._max_tokens,
+            extra_body={"chat_template_kwargs": {"enable_thinking": self._enable_thinking}},
+            **kwargs,
+        )
+        partial: dict[int, dict[str, str]] = {}
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                yield LlmEvent(text=delta.content)
+            for tc in delta.tool_calls or []:
+                slot = partial.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                if tc.function and tc.function.name:
+                    slot["name"] += tc.function.name
+                if tc.function and tc.function.arguments:
+                    slot["args"] += tc.function.arguments
+        if partial:
+            calls = []
+            for index in sorted(partial):
+                slot = partial[index]
+                try:
+                    args = json.loads(slot["args"] or "{}")
+                    if not isinstance(args, dict):
+                        args = {"_invalid_json": slot["args"]}
+                except json.JSONDecodeError:
+                    args = {"_invalid_json": slot["args"]}
+                calls.append(ToolCall(id=slot["id"] or f"call_{index}", name=slot["name"], arguments=args))
+            yield LlmEvent(tool_calls=calls)
