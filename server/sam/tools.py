@@ -93,11 +93,11 @@ class ToolBox:
     async def _start_navigation(self, destination: str) -> ToolOutcome:
         route = await self._nav.start(destination)
         self._spawn(self._nav.prefetch())
-        return ToolOutcome(
-            {"destination": route.label, "distance_km": round(route.distance_m / 1000),
-             "duration_minutes": round(route.duration_s / 60)},
-            navigate=self._navigate(),
-        )
+        result = {"destination": route.label, "distance_km": round(route.distance_m / 1000),
+                  "duration_minutes": round(route.duration_s / 60)}
+        if route.address:
+            result["address"] = route.address
+        return ToolOutcome(result, navigate=self._navigate())
 
     async def _find_places_ahead(self, category: str, query: str | None = None) -> ToolOutcome:
         if category not in CATEGORY_QUERIES:

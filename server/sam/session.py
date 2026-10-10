@@ -23,6 +23,7 @@ from sam.turn import GIVE_UP, TurnRunner, trim_history
 log = logging.getLogger(__name__)
 
 ANSWER_TTL_S = 30.0
+RESUME_RETRY_S = 30.0
 _LATENCY_REPORT = object()
 
 
@@ -45,7 +46,7 @@ class Session:
         self._audio: asyncio.Queue | None = None
         self._turn: asyncio.Task | None = None
         self._resume: asyncio.Task | None = None
-        self._resume_tried = False
+        self._last_resume_at = float("-inf")
         self._speech: asyncio.Queue = asyncio.Queue()
         self._speaker = asyncio.create_task(self._speaker_loop())
 
@@ -91,8 +92,10 @@ class Session:
 
     def _on_context(self, msg: Context) -> None:
         self._nav.update_position((msg.lat, msg.lng), msg.speed_kmh)
-        if self.trip.destination and self._nav.route is None and not self._resume_tried:
-            self._resume_tried = True
+        if (self.trip.destination and self._nav.route is None
+                and (self._resume is None or self._resume.done())
+                and self._clock() - self._last_resume_at >= RESUME_RETRY_S):
+            self._last_resume_at = self._clock()
             self._resume = asyncio.create_task(self._resume_route(self.trip.destination))
 
     async def _resume_route(self, destination: str) -> None:

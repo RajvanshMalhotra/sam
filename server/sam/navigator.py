@@ -1,12 +1,12 @@
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sam.geo import (
     LatLng, cumulative_m, distance_along_m, haversine_m, nearest_index, slice_ahead,
 )
 from sam.google_places import CATEGORY_QUERIES, Place, PlacesClient
-from sam.google_routes import Route, RoutesClient
+from sam.google_routes import Route, RouteNotFound, RoutesClient
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ class Navigator:
         self._cum: list[float] = []
         self._cache: dict[str, tuple[float, list[Place]]] = {}  # category → (route metre mark at fetch, places)
         self._known: dict[str, Place] = {}
+        self._generation = 0  # bumps on every start(); a slower, older start() never overwrites a newer route
 
     def update_position(self, pos: LatLng, speed_kmh: float) -> None:
         self.position = pos
@@ -57,8 +58,17 @@ class Navigator:
         return self.position
 
     async def start(self, destination_text: str) -> Route:
+        """Resolve the spoken destination to a real place first, so Sam can name where it's going."""
         origin = self._require_position()
-        route = await self._routes.compute(origin, destination_text)
+        self._generation += 1
+        generation = self._generation
+        matches = await self._places.search_near(destination_text, origin, radius_m=50_000, limit=1)
+        if not matches:
+            raise RouteNotFound(destination_text)
+        place = matches[0]
+        route = replace(await self._routes.compute(origin, place.location, place.name), address=place.address)
+        if generation != self._generation:
+            return route
         self.route = route
         self._cum = cumulative_m(route.points)
         self._cache.clear()

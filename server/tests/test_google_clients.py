@@ -19,13 +19,14 @@ async def test_compute_route_parses_first_route():
         "legs": [{"endLocation": {"latLng": {"latitude": 12.30, "longitude": 76.64}}}],
     }]}))
     async with httpx.AsyncClient() as http:
-        result = await RoutesClient(http, "KEY").compute((12.97, 77.59), "Mysuru")
+        result = await RoutesClient(http, "KEY").compute((12.97, 77.59), (12.30, 76.64), "Mysuru Palace")
     sent = route.calls.last.request
     assert sent.headers["X-Goog-Api-Key"] == "KEY"
     assert "routes.polyline.encodedPolyline" in sent.headers["X-Goog-FieldMask"]
     body = json.loads(sent.content)
-    assert body["destination"] == {"address": "Mysuru"} and body["travelMode"] == "DRIVE"
-    assert (result.label, result.distance_m, result.duration_s) == ("Mysuru", 145000, 10800)
+    assert body["destination"] == {"location": {"latLng": {"latitude": 12.30, "longitude": 76.64}}}
+    assert body["travelMode"] == "DRIVE"
+    assert (result.label, result.distance_m, result.duration_s) == ("Mysuru Palace", 145000, 10800)
     assert result.destination == (12.30, 76.64)
     assert result.points == pytest.approx(ROUTE_PTS)
 
@@ -35,7 +36,7 @@ async def test_compute_route_with_no_routes_raises_route_not_found():
     respx.post(ROUTES_URL).mock(return_value=httpx.Response(200, json={}))
     async with httpx.AsyncClient() as http:
         with pytest.raises(RouteNotFound):
-            await RoutesClient(http, "KEY").compute((12.97, 77.59), "asdfgh")
+            await RoutesClient(http, "KEY").compute((12.97, 77.59), (0.0, 0.0), "Middle of the sea")
 
 
 @respx.mock
@@ -43,12 +44,13 @@ async def test_compute_route_bad_address_400_raises_route_not_found():
     respx.post(ROUTES_URL).mock(return_value=httpx.Response(400, json={"error": {"status": "INVALID_ARGUMENT"}}))
     async with httpx.AsyncClient() as http:
         with pytest.raises(RouteNotFound):
-            await RoutesClient(http, "KEY").compute((12.97, 77.59), "asdfgh")
+            await RoutesClient(http, "KEY").compute((12.97, 77.59), (0.0, 0.0), "Nowhere")
 
 
 PLACES_RESPONSE = {"places": [
     {"id": "p1", "displayName": {"text": "HP Petrol Pump"},
      "location": {"latitude": 12.85, "longitude": 77.45}, "rating": 4.1,
+     "formattedAddress": "NH 275, Bidadi, Karnataka",
      "currentOpeningHours": {"openNow": True}},
     {"id": "p2", "displayName": {"text": "IOCL"}, "location": {"latitude": 12.5, "longitude": 77.0}},
 ]}
@@ -64,6 +66,8 @@ async def test_search_along_sends_route_polyline_and_parses_places():
     assert body["searchAlongRouteParameters"]["polyline"]["encodedPolyline"] == encode_polyline(ROUTE_PTS)
     assert [p.name for p in places] == ["HP Petrol Pump", "IOCL"]
     assert places[0].open_now is True and places[1].rating is None and places[1].open_now is None
+    assert places[0].address == "NH 275, Bidadi, Karnataka" and places[1].address is None
+    assert "places.formattedAddress" in call.calls.last.request.headers["X-Goog-FieldMask"]
 
 
 @respx.mock

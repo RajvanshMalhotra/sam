@@ -6,7 +6,8 @@ import httpx
 from sam.geo import LatLng, encode_polyline
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
-_FIELD_MASK = "places.id,places.displayName,places.location,places.rating,places.currentOpeningHours.openNow"
+_FIELD_MASK = ("places.id,places.displayName,places.location,places.rating,"
+               "places.currentOpeningHours.openNow,places.formattedAddress")
 
 CATEGORY_QUERIES: dict[str, str] = {
     "fuel": "petrol pump",
@@ -27,6 +28,7 @@ class Place:
     location: LatLng
     rating: float | None
     open_now: bool | None
+    address: str | None = None
 
 
 class PlacesClient:
@@ -64,6 +66,7 @@ class PlacesClient:
                 location=(p["location"]["latitude"], p["location"]["longitude"]),
                 rating=p.get("rating"),
                 open_now=p.get("currentOpeningHours", {}).get("openNow"),
+                address=p.get("formattedAddress"),
             )
             for p in resp.json().get("places", [])
         ]

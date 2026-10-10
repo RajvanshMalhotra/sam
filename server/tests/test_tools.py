@@ -1,5 +1,7 @@
 import httpx
 
+from dataclasses import replace
+
 from sam.adapters.base import ToolCall
 from sam.google_places import Place
 from sam.google_routes import Route, RouteNotFound
@@ -130,3 +132,18 @@ async def test_bad_arguments_and_unknown_tools_do_not_raise():
     assert (await toolbox.run(call("start_navigation", wrong="x"))).result["error"] == "invalid_arguments"
     assert (await toolbox.run(call("launch_rockets"))).result["error"] == "unknown_tool"
     assert (await toolbox.run(call("__init__"))).result["error"] == "unknown_tool"
+
+
+async def test_start_navigation_names_the_resolved_address():
+    nav = StubNavigator()
+
+    async def start(destination_text):
+        nav.route = replace(ROUTE, label="Hubballi", address="Hubballi, Karnataka")
+        return nav.route
+
+    nav.start = start
+    toolbox, spawned = box(nav)
+    out = await toolbox.run(call("start_navigation", destination="hubli"))
+    assert out.result["destination"] == "Hubballi" and out.result["address"] == "Hubballi, Karnataka"
+    for coro in spawned:
+        coro.close()

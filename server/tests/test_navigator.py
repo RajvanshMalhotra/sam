@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from sam.google_places import Place
@@ -11,20 +13,24 @@ NEAR = Place("near", "Near Pump", (0.3, 0.0), None, None)
 BEHIND = Place("behind", "Old Pump", (0.1, 0.0), 3.5, True)
 
 
+DESTINATIONS = {"Testpur": Place("dest", "Testpur", (1.0, 0.0), None, None, "Testpur, Test State")}
+
+
 class StubRoutes:
     def __init__(self, route=ROUTE, error=None):
         self.route, self.error, self.calls = route, error, []
 
-    async def compute(self, origin, destination_text):
-        self.calls.append(destination_text)
+    async def compute(self, origin, destination, label):
+        self.calls.append((destination, label))
         if self.error:
             raise self.error
         return self.route
 
 
 class StubPlaces:
-    def __init__(self, places=(AHEAD, NEAR, BEHIND), fail_query=None):
+    def __init__(self, places=(AHEAD, NEAR, BEHIND), fail_query=None, destinations=None):
         self.places, self.fail_query = list(places), fail_query
+        self.destinations = DESTINATIONS if destinations is None else destinations
         self.along_calls, self.near_calls = [], []
 
     async def search_along(self, query, route_points, limit=10):
@@ -35,6 +41,8 @@ class StubPlaces:
 
     async def search_near(self, query, center, radius_m=10_000, limit=10):
         self.near_calls.append(query)
+        if query in self.destinations:
+            return [self.destinations[query]]
         return self.places
 
 
@@ -119,3 +127,43 @@ async def test_status_reports_remaining_distance():
         Navigator(StubRoutes(), StubPlaces()).status()
     nav, _ = await started()
     assert nav.status() == {"destination": "Testpur", "remaining_km": 89, "eta_minutes": 72, "stops": []}
+
+
+async def test_start_resolves_spoken_destination_to_a_named_place():
+    hubballi = Place("h", "Hubballi", (15.36, 75.12), None, None, "Hubballi, Karnataka")
+    routes = StubRoutes()
+    nav = Navigator(routes, StubPlaces(destinations={"hubli": hubballi}))
+    nav.update_position((0.2, 0.0), 0.0)
+    route = await nav.start("hubli")
+    assert routes.calls == [((15.36, 75.12), "Hubballi")]
+    assert route.address == "Hubballi, Karnataka"
+
+
+async def test_start_with_unresolvable_destination_raises_without_routing():
+    routes = StubRoutes()
+    nav = Navigator(routes, StubPlaces(places=[], destinations={}))
+    nav.update_position((0.2, 0.0), 0.0)
+    with pytest.raises(RouteNotFound):
+        await nav.start("asdfgh")
+    assert routes.calls == []
+
+
+async def test_newer_start_wins_over_a_slower_earlier_start():
+    release_old = asyncio.Event()
+
+    class SlowOldRoutes:
+        async def compute(self, origin, destination, label):
+            if label == "Old":
+                await release_old.wait()
+            return Route(label, destination, 1000, 60, ROAD)
+
+    places = StubPlaces(destinations={"Old": Place("o", "Old", (1.0, 0.0), None, None),
+                                      "New": Place("n", "New", (0.9, 0.0), None, None)})
+    nav = Navigator(SlowOldRoutes(), places)
+    nav.update_position((0.2, 0.0), 0.0)
+    old = asyncio.create_task(nav.start("Old"))
+    await asyncio.sleep(0)
+    await nav.start("New")
+    release_old.set()
+    await old
+    assert nav.route.label == "New"

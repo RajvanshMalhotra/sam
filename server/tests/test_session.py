@@ -3,6 +3,9 @@ import json
 
 from sam.adapters.base import LlmEvent, ToolCall
 from sam.adapters.fake import FakeLlm, FakeStt, FakeTts
+import httpx
+
+from sam.google_places import Place
 from sam.google_routes import Route
 from sam.modes import Mode
 from sam.navigator import Navigator
@@ -18,8 +21,22 @@ class StubRoutes:
     def __init__(self):
         self.calls = []
 
-    async def compute(self, origin, destination_text):
-        self.calls.append(destination_text)
+    async def compute(self, origin, destination, label):
+        self.calls.append(label)
+        return ROUTE
+
+
+class FlakyRoutes(StubRoutes):
+    """Fails the first `failures` calls (e.g. right after a tunnel drop)."""
+    def __init__(self, failures=1):
+        super().__init__()
+        self.failures = failures
+
+    async def compute(self, origin, destination, label):
+        self.calls.append(label)
+        if self.failures:
+            self.failures -= 1
+            raise httpx.ConnectError("network down")
         return ROUTE
 
 
@@ -28,7 +45,7 @@ class StubPlaces:
         return []
 
     async def search_near(self, query, center, radius_m=10_000, limit=10):
-        return []
+        return [Place("h", query, (1.0, 0.0), None, None)]
 
 
 class Wire:
@@ -200,4 +217,19 @@ async def test_hung_llm_turn_times_out_with_give_up():
     await session.handle_text('{"type": "debug.text", "text": "petrol?"}')
     await session.idle()
     assert spoken(wire) == [GIVE_UP]
+    await session.close()
+
+
+async def test_failed_route_rebuild_is_retried_after_30_seconds():
+    now = [1000.0]
+    store, routes = MemoryTripStore(), FlakyRoutes(failures=1)
+    await store.open_trip("u1", Mode.SIMPLE, "Hubli")
+    session, _ = make(store=store, routes=routes, clock=lambda: now[0])
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    for t in (1000.0, 1010.0, 1040.0):
+        now[0] = t
+        await session.handle_text('{"type": "context", "lat": 0.2, "lng": 0.0, "speed_kmh": 60}')
+        await session.idle()
+    assert routes.calls == ["Hubli", "Hubli"]
+    assert session._nav.route is not None
     await session.close()
