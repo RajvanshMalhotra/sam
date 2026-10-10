@@ -1,0 +1,199 @@
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from datetime import datetime
+
+from pydantic import BaseModel, ValidationError
+
+from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
+from sam.modes import Mode
+from sam.navigator import Navigator
+from sam.persona import system_prompt
+from sam.protocol import (
+    AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Priority, SetMode,
+    TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+)
+from sam.speech import TurnTimer
+from sam.store import Trip, TripStore
+from sam.tools import ToolBox
+from sam.turn import GIVE_UP, TurnRunner, trim_history
+
+log = logging.getLogger(__name__)
+
+ANSWER_TTL_S = 30.0
+_LATENCY_REPORT = object()
+
+
+class Session:
+    """One phone connection. Holds only in-memory turn state; the trip lives in the TripStore."""
+
+    def __init__(self, send_text: Callable[[str], Awaitable[None]], send_bytes: Callable[[bytes], Awaitable[None]],
+                 *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
+                 clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now):
+        self._send_text, self._send_bytes = send_text, send_bytes
+        self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
+        self._clock, self._now = clock, now
+        self.trip: Trip | None = None
+        self.mode = Mode.SIMPLE
+        self.history: list[dict] = []
+        self.timer = TurnTimer()
+        self._runner = TurnRunner(llm, ToolBox(navigator), self.timer)
+        self._audio: asyncio.Queue | None = None
+        self._turn: asyncio.Task | None = None
+        self._resume: asyncio.Task | None = None
+        self._resume_tried = False
+        self._speech: asyncio.Queue = asyncio.Queue()
+        self._speaker = asyncio.create_task(self._speaker_loop())
+
+    # ---- inbound -------------------------------------------------------------
+
+    async def handle_text(self, raw: str) -> None:
+        try:
+            msg = parse_phone_message(raw)
+        except ValidationError:
+            await self._send(ErrorMsg(message="bad_message"))
+            return
+        if isinstance(msg, TripStart):
+            await self._on_trip_start(msg)
+        elif self.trip is None:
+            await self._send(ErrorMsg(message="send trip.start first"))
+        elif isinstance(msg, Wake):
+            self._audio = asyncio.Queue()
+            self._start_turn(self._listen(self._audio))
+        elif isinstance(msg, AudioEnd):
+            if self._audio is not None:
+                self.timer.start()
+                self._audio.put_nowait(None)
+                self._audio = None
+        elif isinstance(msg, DebugText):
+            self.timer.start()
+            self._start_turn(self._run_turn(msg.text))
+        elif isinstance(msg, Context):
+            self._on_context(msg)
+        elif isinstance(msg, SetMode):
+            await self.mode_changed(msg.mode)
+        elif isinstance(msg, TripEnd):
+            await self._store.end_trip(self.trip.id)
+            self.trip = None
+
+    async def handle_audio(self, chunk: bytes) -> None:
+        if self._audio is not None:
+            self._audio.put_nowait(chunk)  # streamed to STT, never stored
+
+    async def _on_trip_start(self, msg: TripStart) -> None:
+        self.trip = await self._store.open_trip(msg.user_id, msg.mode, msg.destination)
+        self.mode = self.trip.mode
+        await self._send(ModeChanged(mode=self.mode))
+
+    def _on_context(self, msg: Context) -> None:
+        self._nav.update_position((msg.lat, msg.lng), msg.speed_kmh)
+        if self.trip.destination and self._nav.route is None and not self._resume_tried:
+            self._resume_tried = True
+            self._resume = asyncio.create_task(self._resume_route(self.trip.destination))
+
+    async def _resume_route(self, destination: str) -> None:
+        try:
+            await self._nav.start(destination)
+        except Exception:
+            log.exception("could not rebuild route to %s", destination)
+
+    # ---- turns ---------------------------------------------------------------
+
+    def _start_turn(self, coro: Coroutine) -> None:
+        if self._turn and not self._turn.done():
+            self._turn.cancel()           # a new wake interrupts the old turn
+            while not self._speech.empty():
+                self._speech.get_nowait()
+                self._speech.task_done()
+        self._turn = asyncio.create_task(coro)
+
+    async def _listen(self, queue: asyncio.Queue) -> None:
+        async def chunks() -> AsyncIterator[bytes]:
+            while (chunk := await queue.get()) is not None:
+                yield chunk
+
+        text = await self._stt.transcribe(chunks())
+        self.timer.mark("stt_final")
+        if text.strip():
+            await self._run_turn(text)
+
+    async def _run_turn(self, text: str) -> None:
+        try:
+            system = system_prompt(self.mode, self._now(), self._trip_summary())
+            new = await self._runner.run(system, trim_history(self.history), text, self)
+            self.history = trim_history(self.history + new)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("turn failed")
+            await self.speak(GIVE_UP, Priority.ANSWER)
+        await self._speech.put(_LATENCY_REPORT)
+
+    def _trip_summary(self) -> str | None:
+        if self._nav.route is None:
+            return None
+        s = self._nav.status()
+        stops = f" Stops: {', '.join(s['stops'])}." if s["stops"] else ""
+        return f"Going to {s['destination']}, {s['remaining_km']} km and about {s['eta_minutes']} minutes left.{stops}"
+
+    # ---- TurnSink ------------------------------------------------------------
+
+    async def speak(self, text: str, priority: Priority) -> None:
+        await self._speech.put((text, priority))
+
+    async def navigate(self, action: Navigate) -> None:
+        await self._send(action)
+        if self.trip:
+            await self._store.set_destination(self.trip.id, action.destination.label)
+
+    async def mode_changed(self, mode: Mode) -> None:
+        self.mode = mode
+        if self.trip:
+            await self._store.set_mode(self.trip.id, mode)
+        await self._send(ModeChanged(mode=mode))
+
+    # ---- outbound ------------------------------------------------------------
+
+    async def _speaker_loop(self) -> None:
+        while True:
+            item = await self._speech.get()
+            try:
+                if item is _LATENCY_REPORT:
+                    if self.timer.marks:
+                        log.info("turn latency ms: %s", self.timer.marks)
+                        await self._send(Latency(stages=dict(self.timer.marks)))
+                    continue
+                text, priority = item
+                uid = uuid.uuid4().hex[:8]
+                await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
+                                                text=text, sample_rate=self._tts.sample_rate))
+                try:
+                    async for chunk in self._tts.synthesize(text):
+                        self.timer.mark("first_audio")
+                        await self._send_bytes(chunk)
+                except Exception:
+                    log.exception("tts failed for %r", text)
+                await self._send(UtteranceEnd(id=uid))
+            except Exception:
+                log.exception("speaker failed")  # e.g. socket closed mid-send; keep the loop alive
+            finally:
+                self._speech.task_done()
+
+    async def _send(self, message: BaseModel) -> None:
+        await self._send_text(message.model_dump_json())
+
+    # ---- lifecycle -----------------------------------------------------------
+
+    async def idle(self) -> None:
+        for task in (self._turn, self._resume):
+            if task:
+                await asyncio.gather(task, return_exceptions=True)
+        await self._speech.join()
+
+    async def close(self) -> None:
+        tasks = [t for t in (self._turn, self._resume, self._speaker) if t]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

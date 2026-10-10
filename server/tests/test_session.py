@@ -1,0 +1,149 @@
+import json
+
+from sam.adapters.base import LlmEvent, ToolCall
+from sam.adapters.fake import FakeLlm, FakeStt, FakeTts
+from sam.google_routes import Route
+from sam.modes import Mode
+from sam.navigator import Navigator
+from sam.session import Session
+from sam.store import MemoryTripStore
+
+ROAD = [(i / 10, 0.0) for i in range(11)]
+ROUTE = Route("Hubli", (1.0, 0.0), 111_195, 5400, ROAD)
+
+
+class StubRoutes:
+    def __init__(self):
+        self.calls = []
+
+    async def compute(self, origin, destination_text):
+        self.calls.append(destination_text)
+        return ROUTE
+
+
+class StubPlaces:
+    async def search_along(self, query, route_points, limit=10):
+        return []
+
+    async def search_near(self, query, center, radius_m=10_000, limit=10):
+        return []
+
+
+class Wire:
+    def __init__(self):
+        self.frames: list[dict | bytes] = []
+
+    async def text(self, raw: str):
+        self.frames.append(json.loads(raw))
+
+    async def binary(self, data: bytes):
+        self.frames.append(data)
+
+    def types(self):
+        return [f["type"] if isinstance(f, dict) else "<pcm>" for f in self.frames]
+
+
+def make(llm=None, stt=None, store=None, routes=None):
+    wire = Wire()
+    session = Session(
+        wire.text, wire.binary,
+        stt=stt or FakeStt(), llm=llm or FakeLlm([]), tts=FakeTts(),
+        store=store or MemoryTripStore(), navigator=Navigator(routes or StubRoutes(), StubPlaces()),
+        clock=lambda: 1000.0,
+    )
+    return session, wire
+
+
+async def test_trip_start_announces_mode():
+    session, wire = make()
+    await session.handle_text('{"type": "trip.start", "user_id": "u1", "mode": "trip"}')
+    assert wire.frames == [{"type": "mode.changed", "mode": "trip"}]
+    await session.close()
+
+
+async def test_messages_before_trip_start_are_rejected():
+    session, wire = make()
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text("not json")
+    assert [f["message"] for f in wire.frames] == ["send trip.start first", "bad_message"]
+    await session.close()
+
+
+async def test_reconnect_resumes_the_same_trip():
+    store = MemoryTripStore()
+    first, _ = make(store=store)
+    await first.handle_text('{"type": "trip.start", "user_id": "u1", "destination": "Hubli"}')
+    await first.close()
+    second, _ = make(store=store)
+    await second.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    assert second.trip.id == first.trip.id and second.trip.destination == "Hubli"
+    await second.close()
+
+
+async def test_debug_text_turn_streams_utterance_then_latency():
+    session, wire = make(llm=FakeLlm([[LlmEvent(text="Petrol pump 6 km par hai.")]]))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "petrol pump?"}')
+    await session.idle()
+    assert wire.types() == ["mode.changed", "utterance.start", "<pcm>", "utterance.end", "debug.latency"]
+    start = wire.frames[1]
+    assert (start["text"], start["priority"], start["expires_at"], start["sample_rate"]) == (
+        "Petrol pump 6 km par hai.", "answer", 1030.0, 16000)
+    assert {"llm_first_text", "first_sentence", "first_audio"} <= set(wire.frames[-1]["stages"])
+    assert [m["role"] for m in session.history] == ["user", "assistant"]
+    await session.close()
+
+
+async def test_voice_turn_uses_transcript_and_never_keeps_audio():
+    llm = FakeLlm([[LlmEvent(text="Theek hai.")]])
+    session, wire = make(llm=llm, stt=FakeStt("chai kahan milegi"))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_audio(b"\x01\x00" * 512)
+    await session.handle_audio(b"\x01\x00" * 512)
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert llm.received[0][-1] == {"role": "user", "content": "chai kahan milegi"}
+    assert "stt_final" in wire.frames[-1]["stages"]
+    assert not any(isinstance(v, (bytes, bytearray)) for v in vars(session).values())
+    await session.close()
+
+
+async def test_empty_transcript_after_wake_stays_silent():
+    session, wire = make(stt=FakeStt(""))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert wire.types() == ["mode.changed"]
+    await session.close()
+
+
+async def test_navigation_is_sent_and_destination_saved():
+    store = MemoryTripStore()
+    llm = FakeLlm([
+        [LlmEvent(text="Chalo, Hubli. "), LlmEvent(tool_calls=[ToolCall("c1", "start_navigation", {"destination": "Hubli"})])],
+        [LlmEvent(text="111 km hai.")],
+    ])
+    session, wire = make(llm=llm, store=store)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 0.2, "lng": 0.0, "speed_kmh": 0}')
+    await session.handle_text('{"type": "debug.text", "text": "Hubli chalo"}')
+    await session.idle()
+    nav = next(f for f in wire.frames if isinstance(f, dict) and f["type"] == "navigate")
+    assert nav["destination"]["label"] == "Hubli"
+    assert (await store.open_trip("u1", Mode.SIMPLE, None)).destination == "Hubli"
+    await session.close()
+
+
+async def test_resumed_trip_rebuilds_route_on_first_gps_fix():
+    store, routes = MemoryTripStore(), StubRoutes()
+    await store.open_trip("u1", Mode.SIMPLE, "Hubli")
+    session, _ = make(store=store, routes=routes)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 0.2, "lng": 0.0, "speed_kmh": 60}')
+    await session.idle()
+    await session.handle_text('{"type": "context", "lat": 0.3, "lng": 0.0, "speed_kmh": 60}')
+    await session.idle()
+    assert routes.calls == ["Hubli"]
+    await session.close()
