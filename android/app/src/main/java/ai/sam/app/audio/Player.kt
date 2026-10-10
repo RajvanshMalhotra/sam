@@ -19,15 +19,14 @@ class Player(context: Context) {
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(attrs).build()
     private val main = Handler(Looper.getMainLooper())
-    private var track: AudioTrack? = null
+    @Volatile private var track: AudioTrack? = null
     private var rate = 0
     @Volatile private var framesWritten = 0L
 
-    val isBusy: Boolean
-        get() = track?.let { framesWritten > (it.playbackHeadPosition.toLong() and 0xFFFFFFFFL) } ?: false
-
-    fun begin(sampleRate: Int) {
-        if (track == null || rate != sampleRate) {
+    /** Runs on the pump thread only: AudioTrack.write blocks while the buffer is full. */
+    private val speaker = object : PcmSink {
+        override fun configure(sampleRate: Int) {
+            if (track != null && rate == sampleRate) return
             track?.release()
             rate = sampleRate
             framesWritten = 0
@@ -39,15 +38,27 @@ class Player(context: Context) {
                 .build()
                 .also { it.play() }
         }
+
+        override fun write(pcm: ByteArray) {
+            val t = track ?: return
+            t.write(pcm, 0, pcm.size)
+            framesWritten += pcm.size / 2
+        }
+    }
+    private val pump = AudioPump(speaker)
+
+    val isBusy: Boolean
+        get() = pump.pendingBytes > 0 ||
+            (track?.let { framesWritten > (it.playbackHeadPosition.toLong() and 0xFFFFFFFFL) } ?: false)
+
+    /** Called from the WebSocket reader thread; never blocks on audio. */
+    fun begin(sampleRate: Int) {
+        pump.configure(sampleRate)
         audioManager.requestAudioFocus(focus)
         scheduleFocusRelease()
     }
 
-    fun write(pcm: ByteArray) {
-        val t = track ?: return
-        t.write(pcm, 0, pcm.size)
-        framesWritten += pcm.size / 2
-    }
+    fun write(pcm: ByteArray) = pump.write(pcm)
 
     private fun scheduleFocusRelease() {
         main.removeCallbacksAndMessages(null)
@@ -60,6 +71,7 @@ class Player(context: Context) {
 
     fun release() {
         main.removeCallbacksAndMessages(null)
+        pump.stop()
         audioManager.abandonAudioFocusRequest(focus)
         track?.release()
         track = null
