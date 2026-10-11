@@ -7,5 +7,5 @@ rsync -a --delete \
   --exclude '.git' --exclude '.superpowers' --exclude 'scripts/hpc.env' --exclude '.env' \
   --exclude 'server/.venv' --exclude 'android/.gradle' --exclude 'build/' \
   --exclude 'android/local.properties' \
-  -e "ssh -i $HPC_KEY -o BatchMode=yes -o LogLevel=ERROR" \
+  -e "ssh -i $HPC_KEY -o BatchMode=yes -o LogLevel=ERROR -o ControlMaster=auto -o ControlPath=~/.ssh/cm-sam-%C -o ControlPersist=15m" \
   ./ "$HPC_USER@$HPC_HOST:$HPC_DIR/"
