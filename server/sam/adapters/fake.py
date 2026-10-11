@@ -12,7 +12,7 @@ class FakeStt:
     def __init__(self, transcript: str = ""):
         self.transcript = transcript
 
-    async def transcribe(self, audio: AsyncIterator[bytes], language_hint: str = "hi-IN") -> str:
+    async def transcribe(self, audio: AsyncIterator[bytes], language_hint: str | None = None) -> str:
         async for _ in audio:
             pass
         return self.transcript
@@ -44,5 +44,5 @@ def _beep(sample_rate: int, seconds: float, freq: float = 440.0) -> bytes:
 class FakeTts:
     sample_rate = 16000
 
-    async def synthesize(self, text: str, language: str = "hi-IN") -> AsyncIterator[bytes]:
+    async def synthesize(self, text: str, language: str | None = None) -> AsyncIterator[bytes]:
         yield _beep(self.sample_rate, 0.2)

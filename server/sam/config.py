@@ -11,5 +11,12 @@ class Settings(BaseSettings):
     llm_api_key: str = "not-needed"
     llm_model: str = "model"
     use_echo_llm: bool = False
-    fake_transcript: str = ""  # dev only: what FakeStt "hears" until Prisma is wired
+    fake_transcript: str = ""  # dev only: what FakeStt "hears" when no Gnani key is set
+    gnani_api_key: str = ""     # one key for Prisma STT and Timbre TTS; empty → stand-ins
+    gnani_daily_call_limit: int = 150  # hard cap: our Gnani credit is small
+    gnani_usage_log: str = "var/gnani_usage.jsonl"
+    stt_language: str = "en-IN"  # Prisma en-IN takes Hindi–English mixed speech, writes Latin script
+    tts_voice: str = "Poorvi"    # Timbre's Hinglish voice, matching the persona
+    tts_language: str = "hi-en"
+    tts_cache_dir: str = "var/tts_cache"
     corridor_km: float = 50.0

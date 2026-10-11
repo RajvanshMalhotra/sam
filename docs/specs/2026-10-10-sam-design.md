@@ -216,6 +216,16 @@ Trigger only when **all** hold:
 
 - **Tool calling:** if Evon supports native tool calls, use them. If not, Evon returns a small
   structured JSON (`{intent, args}`) and our code dispatches. The `LlmAdapter` hides which path is in use.
+- **Decided (2026-10-12): Gnani speech API (`api.vachana.ai`, one key for both).**
+  - Prisma v2.5 REST on the whole utterance (≤ 59 s), `en-IN`: it accepts Hindi–English mixed
+    speech and writes Latin script, matching the persona. Measured ~0.3 s per utterance, so streaming
+    partials (WebSocket) are not worth their complexity yet.
+  - Timbre v2.5 over SSE, raw 24 kHz PCM, voice **Poorvi** (`hi-en`, Hinglish). Configurable.
+  - **Budget:** our Gnani credit is small. Every call goes through a per-day call cap
+    (`SAM_GNANI_DAILY_CALL_LIMIT`, default 150) with a usage log (`server/var/gnani_usage.jsonl`);
+    STT skips utterances under 0.4 s or digitally silent; TTS replays any line it has already
+    synthesized from a disk cache (`server/var/tts_cache`). Unit tests never call Gnani; the one live
+    test costs 2 calls and runs only with `-m live`.
 - **First task once keys arrive:** a timing test measuring Prisma final-transcript latency, Evon
   time-to-first-token and tokens/s, and Timbre time-to-first-audio on real Hinglish turns.
 

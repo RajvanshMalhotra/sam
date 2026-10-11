@@ -2,12 +2,14 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.fake import EchoLlm, FakeStt, FakeTts
+from sam.adapters.gnani import GnaniMeter, PrismaStt, TimbreTts
 from sam.adapters.openai_compat import OpenAICompatLlm
 from sam.config import Settings
 from sam.google_places import PlacesClient
@@ -31,6 +33,15 @@ class Deps:
     access_token: str = "dev-token"
 
 
+def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter]:
+    if not settings.gnani_api_key:
+        return FakeStt(settings.fake_transcript), FakeTts()
+    meter = GnaniMeter(Path(settings.gnani_usage_log), settings.gnani_daily_call_limit)
+    return (PrismaStt(http, settings.gnani_api_key, meter, language=settings.stt_language),
+            TimbreTts(http, settings.gnani_api_key, meter, Path(settings.tts_cache_dir),
+                      voice=settings.tts_voice, language=settings.tts_language))
+
+
 def create_app(deps: Deps | None = None, settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -46,10 +57,11 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             store = await PgTripStore.connect(settings.database_url) if settings.database_url else MemoryTripStore()
             llm = EchoLlm() if settings.use_echo_llm else OpenAICompatLlm(
                 settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+            stt, tts = speech_adapters(settings, http)
             app.state.deps = Deps(
-                stt=FakeStt(settings.fake_transcript),  # replaced by Prisma in the Gnani adapters plan
+                stt=stt,
                 llm=llm,
-                tts=FakeTts(),   # replaced by Timbre in the Gnani adapters plan
+                tts=tts,
                 store=store,
                 routes=RoutesClient(http, settings.google_maps_api_key),
                 places=PlacesClient(http, settings.google_maps_api_key),

@@ -8,3 +8,4 @@ android/local.properties
 **/build/
 *.apk
 .superpowers/
+server/var/

@@ -17,7 +17,7 @@ class LlmEvent:
 
 
 class SttAdapter(Protocol):
-    async def transcribe(self, audio: AsyncIterator[bytes], language_hint: str = "hi-IN") -> str: ...
+    async def transcribe(self, audio: AsyncIterator[bytes], language_hint: str | None = None) -> str: ...
 
 
 class LlmAdapter(Protocol):
@@ -27,4 +27,4 @@ class LlmAdapter(Protocol):
 class TtsAdapter(Protocol):
     sample_rate: int
 
-    def synthesize(self, text: str, language: str = "hi-IN") -> AsyncIterator[bytes]: ...
+    def synthesize(self, text: str, language: str | None = None) -> AsyncIterator[bytes]: ...
