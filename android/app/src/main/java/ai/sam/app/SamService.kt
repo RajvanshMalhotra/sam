@@ -68,7 +68,7 @@ class SamService : Service(), SamSocket.Listener {
 
         player = Player(this)
         wake = try {
-            WakeWord(this, BuildConfig.PICOVOICE_ACCESS_KEY)
+            WakeWord(this)
         } catch (e: Exception) {
             SamState.log("wake word unavailable: ${e.message}")
             null
@@ -92,7 +92,7 @@ class SamService : Service(), SamSocket.Listener {
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
-        val heard = controller.state == ListenController.State.IDLE && (wake?.detected(frame) ?: false)
+        val heard = wake?.detected(frame) ?: false  // fed every frame; the controller ignores it unless idle
         for (cmd in controller.onFrame(frame, heard, player.isBusy)) when (cmd) {
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             Command.SendWake -> { socket.send(Wake); SamState.log("Hey Sam heard") }

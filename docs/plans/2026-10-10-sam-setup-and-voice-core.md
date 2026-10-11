@@ -4127,6 +4127,11 @@ These classes wrap Android hardware (mic, speaker, GPS, Porcupine), so they are 
 
 - [ ] **Step 0 (user): Picovoice key and "Hey Sam" model**
 
+> **Superseded 2026-10-11:** Picovoice's free tier now requires a company email, so the wake word moved to
+> openWakeWord (spec §8 decision). No key is needed: the custom model is trained on the HPC with
+> `infra/hpc/install-oww.sh` → `infra/hpc/oww/prepare_data.py` → `infra/hpc/oww/train.sh generate|augment|train`,
+> evaluated with `infra/hpc/oww/evaluate.py`, and shipped in `android/app/src/main/assets/oww/`. Skip this step.
+
 1. Sign up at console.picovoice.ai and copy the **AccessKey**.
 2. Porcupine → train wake word **"Hey Sam"**, language English, platform **Android**, for the same major version as the library pinned in Task 15. Download the `.ppn`, rename it `hey-sam_en_android.ppn` and put it in `android/app/src/main/assets/`.
 3. Store the key on the HPC only (never in git):

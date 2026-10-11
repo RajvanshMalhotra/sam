@@ -230,8 +230,12 @@ Trigger only when **all** hold:
 
 **Provider decisions deferred to the sub-project that needs them** (each decided with the user
 before implementation, recommendation in brackets):
-- On-device wake word / keyword spotting engine — sub-project 1 [an engine that supports a custom
-  "Hey Sam" model plus a small phrase list; evaluate Porcupine and openWakeWord].
+- On-device wake word / keyword spotting engine — sub-project 1. **Decided (2026-10-11):**
+  openWakeWord with a custom "Hey Sam" model trained on the HPC (synthetic voices, road-noise
+  augmentation, Hindi/English near-miss negatives), run on the phone via ONNX Runtime. Porcupine
+  was dropped: its free tier now requires a company email. Trigger phrases (sub-project 3) may use
+  the same engine or open-vocabulary keyword spotting (sherpa-onnx). The custom model is trained on
+  research datasets: fine for the challenge, retrain on licensed audio before any commercial release.
 - Places + routing API — sub-project 1 [one of Google Places/Routes, Ola Maps, Mappls; pick on India
   coverage and free tier].
 - Telephony for family calls and optional Concierge calls — sub-project 4 [a cloud telephony

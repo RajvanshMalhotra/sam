@@ -1,19 +1,29 @@
 package ai.sam.app.wake
 
-import ai.picovoice.porcupine.Porcupine
 import android.content.Context
 
-/** On-device "Hey Sam" detector. Audio never leaves the phone for wake detection. */
-class WakeWord(context: Context, accessKey: String, keywordAsset: String = "hey-sam_en_android.ppn") {
-    private val porcupine = Porcupine.Builder()
-        .setAccessKey(accessKey)
-        .setKeywordPath(keywordAsset)
-        .setSensitivity(0.6f)
-        .build(context)
+/**
+ * On-device "Hey Sam" detector (openWakeWord, custom-trained). Audio never leaves the phone
+ * for wake detection. Thresholds come from the evaluation in docs/benchmarks.md.
+ */
+class WakeWord(context: Context) {
+    private val models = OnnxOwwModels(
+        melspec = context.asset("oww/melspectrogram.onnx"),
+        embedding = context.asset("oww/embedding_model.onnx"),
+        wake = context.asset("oww/hey_sam.onnx"),
+    )
+    private val pipeline = OwwPipeline(models)
+    private val detector = WakeDetector(pipeline::process, threshold = THRESHOLD, patience = PATIENCE)
 
-    val frameLength: Int get() = porcupine.frameLength
+    /** Mic thread: call with every frame, even while listening, so the buffers stay continuous. */
+    fun detected(frame: ShortArray): Boolean = detector.offer(frame)
 
-    fun detected(frame: ShortArray): Boolean = porcupine.process(frame) >= 0
+    fun close() = models.close()
 
-    fun close() = porcupine.delete()
+    private fun Context.asset(name: String) = assets.open(name).use { it.readBytes() }
+
+    companion object {
+        const val THRESHOLD = 0.5f
+        const val PATIENCE = 1
+    }
 }
