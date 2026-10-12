@@ -5,7 +5,9 @@ import { loadModels, OwwPipeline, WakeDetector } from "./oww.js";
 const $ = (id) => document.getElementById(id);
 const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
 const FRAME_MS = 32;
-const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
+const BARGE_IN_SCORE = 0.8;
+const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking starts the next turn
+const SPEECH_FRAMES = 3;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
 
 // ---- end of speech (EndpointDetector) -------------------------------------------
 const rms = (f) => Math.sqrt(f.reduce((s, v) => s + v * v, 0) / f.length);
@@ -14,7 +16,8 @@ class Endpoint {
   constructor({ silenceMsToEnd = 700, noSpeechTimeoutMs = 5000, maxUtteranceMs = 12000, minThreshold = 500 } = {}) {
     Object.assign(this, { silenceMsToEnd, noSpeechTimeoutMs, maxUtteranceMs, minThreshold });
   }
-  reset(noiseFloor) { this.elapsed = 0; this.silence = 0; this.heard = false; this.threshold = Math.max(this.minThreshold, noiseFloor * 3); }
+  thresholdFor(noiseFloor) { return Math.max(this.minThreshold, noiseFloor * 3); }
+  reset(noiseFloor) { this.elapsed = 0; this.silence = 0; this.heard = false; this.threshold = this.thresholdFor(noiseFloor); }
   feed(frame) {                          // "continue" | "end" | "no_speech"
     this.elapsed += FRAME_MS;
     if (rms(frame) > this.threshold) { this.heard = true; this.silence = 0; } else if (this.heard) this.silence += FRAME_MS;
@@ -61,7 +64,7 @@ class Player {
 
 // ---- page state ------------------------------------------------------------------
 let ws = null, wanted = false, player = null, wake = null, mode = "simple";
-let state = "idle", noiseFloor = 0;
+let state = "idle", noiseFloor = 0, wasBusy = false, followUpMs = 0, preRoll = [];
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
@@ -75,7 +78,8 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 const send = (obj) => ws?.readyState === 1 && ws.send(JSON.stringify(obj));
 function showState() {
   $("state").textContent = !wanted ? "Not started"
-    : state === "streaming" ? "Listening…" : player?.busy() ? "Sam is speaking" : "Waiting for “Hey Sam”";
+    : state === "streaming" ? "Listening…" : player?.busy() ? "Sam is speaking"
+    : state === "follow_up" ? "Go ahead — or say “Hey Sam” later" : "Waiting for “Hey Sam”";
 }
 function setMode(m) {
   mode = m; $("modePill").textContent = `mode: ${m}`;
@@ -115,13 +119,26 @@ function onMessage(m) {
       url += "&travelmode=driving&dir_action=navigate";
       const stops = m.waypoints.map((w) => esc(w.label)).join(", ");
       say("sys", `Navigation → <a href="${url}" target="_blank" rel="noopener">${esc(m.destination.label)}</a>${stops ? ` via ${stops}` : ""}`);
-      window.open(url, "_blank", "noopener");
+      route = [...m.waypoints, m.destination].map(p).join("+to:");
+      showMap();
       break;
     }
+    case "debug.transcript": say("you", esc(m.text)); break;
     case "debug.latency": $("latency").textContent = Object.entries(m.stages).map(([k, v]) => `${k} ${v}`).join(" · "); break;
     case "error": say("sys", `Server: ${esc(m.message)}`); break;
   }
   showState();
+}
+
+// ---- map: what the phone shows in Google Maps ------------------------------------------
+let route = null, mapShown = "";
+function showMap() {
+  const p = position();
+  if (!p) return;
+  const here = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
+  const src = route ? `https://maps.google.com/maps?saddr=${here}&daddr=${encodeURIComponent(route)}&output=embed`
+                    : `https://maps.google.com/maps?q=${here}&z=14&output=embed`;
+  if (src !== mapShown) { $("map").src = src; mapShown = src; }
 }
 
 // ---- location (sent every 2 s, like the phone) ---------------------------------------
@@ -135,6 +152,7 @@ function sendContext() {
   const p = position();
   $("where").textContent = p ? `Sending ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} at ${Math.round(p.speed)} km/h` : "Waiting for this device's location…";
   if (p) send({ type: "context", lat: p.lat, lng: p.lng, speed_kmh: p.speed, heading: 0, is_parked: p.speed < 2 });
+  if (!route) showMap();
 }
 $("place").onchange = () => {
   if ($("place").value === "gps" && !gps) navigator.geolocation?.watchPosition((pos) => { gps = pos.coords; }, () => say("sys", "Location permission denied."));
@@ -144,6 +162,10 @@ $("speed").oninput = () => { $("speedVal").textContent = $("speed").value; };
 setInterval(() => wanted && sendContext(), 2000);
 
 // ---- microphone → wake word → streaming (ListenController) ---------------------------
+function listen() {
+  state = "streaming"; endpoint.reset(noiseFloor); send({ type: "event.wake" });
+}
+
 async function pump() {
   if (pumping) return;
   pumping = true;
@@ -151,14 +173,26 @@ async function pump() {
     const frame = frames.shift();
     const heard = await wake.offer(frame);       // fed every frame, like the phone
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
-    if (state === "idle") {
+    const busy = player.busy(), samJustStopped = wasBusy && !busy;
+    wasBusy = busy;
+    if (state !== "streaming") {
       const level = rms(frame);         // falls fast, rises slowly: speech isn't cabin noise
       noiseFloor = noiseFloor === 0 ? level : level < noiseFloor ? 0.7 * noiseFloor + 0.3 * level : 0.995 * noiseFloor + 0.005 * level;
-      const busy = player.busy();
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
         if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
-        state = "streaming"; endpoint.reset(noiseFloor);
-        player.earcon(); send({ type: "event.wake" }); say("you", "<em>Hey Sam…</em>");
+        listen(); player.earcon(); say("you", "<em>Hey Sam…</em>");
+      } else if (busy) {
+        state = "idle";
+      } else if (samJustStopped) {
+        state = "follow_up"; followUpMs = 0; preRoll = [];
+      } else if (state === "follow_up") {
+        followUpMs += FRAME_MS;
+        if (level > endpoint.thresholdFor(noiseFloor)) preRoll.push(frame); else preRoll = [];
+        if (preRoll.length >= SPEECH_FRAMES) {           // nothing is sent until the user speaks
+          listen(); say("you", "<em>(follow-up)</em>");
+          for (const f of preRoll) { endpoint.feed(f); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
+          preRoll = [];
+        } else if (followUpMs >= FOLLOW_UP_MS) state = "idle";
       }
     } else {
       if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
@@ -194,10 +228,11 @@ async function startMic() {
 
 // ---- controls ------------------------------------------------------------------------
 function stop() {
-  wanted = false; state = "idle"; ws?.close(); $("start").textContent = "Start trip"; showState();
+  wanted = false; state = "idle"; route = null; ws?.close(); $("start").textContent = "Start trip"; showState();
 }
 try { $("token").value = localStorage.getItem("sam.token") || ""; } catch {}
 setMode("simple");
+showMap();
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => (wanted ? send({ type: "mode.set", mode: b.dataset.mode }) : setMode(b.dataset.mode))));
 $("say").onsubmit = (e) => {
   e.preventDefault();

@@ -10,7 +10,8 @@ from sam.tools import SLOW_TOOLS, TOOLS, ToolBox
 
 FILLER = "Ek second, dekhta hoon."
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
-GIVE_UP = "Sorry, abhi nahi ho paaya."
+DIDNT_HEAR = "Sorry, theek se sun nahi paaya. Ek baar phir boliye?"
+TOO_SLOW = "Is baar jawab aane mein der ho gayi. Ek baar phir poochiye?"
 
 
 class TurnSink(Protocol):
@@ -56,14 +57,11 @@ class TurnRunner:
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
         for round_no in range(self._max_rounds + 1):
-            text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0)
-            if calls and round_no == self._max_rounds:
-                calls = []  # out of tool budget: drop the calls so history stays valid
-                assistant = _assistant_message(text, calls)
-                messages.append(assistant)
-                new.append(assistant)
-                await sink.speak(GIVE_UP, Priority.ANSWER)
-                return new
+            last = round_no == self._max_rounds   # out of lookups: answer from what was found
+            text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
+                                                   tools=[] if last else TOOLS)
+            if last:
+                calls = []  # a model that still asks for tools is ignored, so history stays valid
             assistant = _assistant_message(text, calls)
             messages.append(assistant)
             new.append(assistant)
@@ -82,10 +80,10 @@ class TurnRunner:
                                 "content": json.dumps(outcome.result, ensure_ascii=False)}
                 messages.append(tool_message)
                 new.append(tool_message)
-        return new  # unreachable: the last round always returns above
+        return new  # unreachable: the last round never has tool calls
 
     async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
-                            watch_deadline: bool) -> tuple[str, list[ToolCall]]:
+                            watch_deadline: bool, tools: list[dict]) -> tuple[str, list[ToolCall]]:
         splitter = SentenceSplitter()
         said: list[str] = []
         calls: list[ToolCall] = []
@@ -105,7 +103,7 @@ class TurnRunner:
 
         watchdog = asyncio.create_task(filler_if_slow()) if watch_deadline else None
         try:
-            await self._consume(messages, splitter, say, calls, first_output)
+            await self._consume(messages, tools, splitter, say, calls, first_output)
         finally:
             if watchdog:
                 watchdog.cancel()
@@ -115,9 +113,9 @@ class TurnRunner:
         # history holds only what was said aloud, so a "haan" never answers an unheard question
         return " ".join(said), calls
 
-    async def _consume(self, messages: list[dict[str, Any]], splitter: SentenceSplitter, say,
-                       calls: list[ToolCall], first_output: asyncio.Event) -> None:
-        async for event in self._llm.stream(messages, TOOLS):
+    async def _consume(self, messages: list[dict[str, Any]], tools: list[dict], splitter: SentenceSplitter,
+                       say, calls: list[ToolCall], first_output: asyncio.Event) -> None:
+        async for event in self._llm.stream(messages, tools):
             if event.text or event.tool_calls:
                 first_output.set()
             if event.text:

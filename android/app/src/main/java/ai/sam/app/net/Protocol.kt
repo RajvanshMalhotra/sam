@@ -47,6 +47,7 @@ data class UtteranceStart(
 @Serializable @SerialName("navigate") data class Navigate(val destination: NavPoint, val waypoints: List<NavPoint>) : ServerMsg
 @Serializable @SerialName("mode.changed") data class ModeChanged(val mode: String) : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
+@Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg
 
 object Codec {

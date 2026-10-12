@@ -11,6 +11,7 @@ from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
+from sam.web_search import WebSearch
 
 
 def _fn(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -37,9 +38,14 @@ TOOLS: list[dict] = [
     _fn("trip_status", "Distance and time remaining to the destination.", {}, []),
     _fn("set_mode", "Switch Sam's mode when the user asks.",
         {"mode": {"type": "string", "enum": [m.value for m in Mode]}}, ["mode"]),
+    _fn("web_search",
+        "Search the web for anything not about the road: news, cricket scores, weather, facts, "
+        "opening hours or events. Answer in one or two spoken sentences.",
+        {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
+        ["query"]),
 ]
 
-SLOW_TOOLS = frozenset({"start_navigation", "find_places_ahead"})
+SLOW_TOOLS = frozenset({"start_navigation", "find_places_ahead", "web_search"})
 
 
 @dataclass
@@ -50,9 +56,10 @@ class ToolOutcome:
 
 
 class ToolBox:
-    def __init__(self, navigator: Navigator,
+    def __init__(self, navigator: Navigator, search: WebSearch | None = None,
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task):
         self._nav = navigator
+        self._search = search
         self._spawn = spawn
         self._handlers = {
             "start_navigation": self._start_navigation,
@@ -60,6 +67,7 @@ class ToolBox:
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
+            "web_search": self._web_search,
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
@@ -117,6 +125,14 @@ class ToolBox:
 
     async def _trip_status(self) -> ToolOutcome:
         return ToolOutcome(self._nav.status())
+
+    async def _web_search(self, query: str) -> ToolOutcome:
+        if self._search is None:
+            return ToolOutcome({"error": "web_search_unavailable"})
+        try:
+            return ToolOutcome(await self._search.search(query))
+        except httpx.HTTPError:
+            return ToolOutcome({"error": "web_search_unavailable"})
 
     async def _set_mode(self, mode: str) -> ToolOutcome:
         parsed = parse_mode(mode)

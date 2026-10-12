@@ -11,7 +11,7 @@ from sam.modes import Mode
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore
-from sam.turn import GIVE_UP
+from sam.turn import DIDNT_HEAR, TOO_SLOW
 
 ROAD = [(i / 10, 0.0) for i in range(11)]
 ROUTE = Route("Hubli", (1.0, 0.0), 111_195, 5400, ROAD)
@@ -191,32 +191,32 @@ async def test_resumed_trip_rebuilds_route_on_first_gps_fix():
     await session.close()
 
 
-async def test_stt_failure_says_give_up_instead_of_silence():
+async def test_stt_failure_asks_to_repeat_instead_of_silence():
     session, wire = make(stt=BrokenStt())
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "event.wake"}')
     await session.handle_text('{"type": "audio.end"}')
     await session.idle()
-    assert spoken(wire) == [GIVE_UP]
+    assert spoken(wire) == [DIDNT_HEAR]
     await session.close()
 
 
-async def test_stt_timeout_says_give_up():
+async def test_stt_timeout_asks_to_repeat():
     session, wire = make(stt=HangingStt(), stt_timeout=0.05)
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "event.wake"}')
     await session.handle_text('{"type": "audio.end"}')
     await session.idle()
-    assert spoken(wire) == [GIVE_UP]
+    assert spoken(wire) == [DIDNT_HEAR]
     await session.close()
 
 
-async def test_hung_llm_turn_times_out_with_give_up():
+async def test_hung_llm_turn_times_out_with_a_clear_apology():
     session, wire = make(llm=HangingLlm(), turn_timeout=0.1)
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "debug.text", "text": "petrol?"}')
     await session.idle()
-    assert spoken(wire) == [GIVE_UP]
+    assert spoken(wire) == [TOO_SLOW]
     await session.close()
 
 
@@ -259,4 +259,15 @@ async def test_hey_sam_while_sam_is_talking_cuts_him_off():
     assert wire.types()[-1] == "utterance.end"
     await session.handle_text('{"type": "audio.end"}')
     await session.idle()
+    await session.close()
+
+
+async def test_voice_turn_shows_what_sam_heard():
+    session, wire = make(stt=FakeStt("Mysuru kitna door hai"), llm=FakeLlm([[LlmEvent(text="140 km.")]]))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    heard = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "debug.transcript"]
+    assert heard == [{"type": "debug.transcript", "text": "Mysuru kitna door hai"}]
     await session.close()

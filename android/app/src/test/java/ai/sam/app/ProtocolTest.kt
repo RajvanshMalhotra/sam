@@ -35,4 +35,9 @@ class ProtocolTest {
         assertNull(Codec.decode("""{"type":"future.thing","x":1}"""))
         assertNull(Codec.decode("not json"))
     }
+
+    @Test fun decodesTranscript() {
+        assertEquals(Transcript("Mysuru kitna door hai"),
+            Codec.decode("""{"type":"debug.transcript","text":"Mysuru kitna door hai"}"""))
+    }
 }

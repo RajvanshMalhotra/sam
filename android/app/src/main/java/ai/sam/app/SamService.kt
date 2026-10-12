@@ -119,6 +119,7 @@ class SamService : Service(), SamSocket.Listener {
             is Navigate -> MapsLauncher.launch(this, msg)
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")
+            is Transcript -> SamState.log("You: ${msg.text}")
             is Latency -> SamState.log("latency ms ${msg.stages}")
         }
     }

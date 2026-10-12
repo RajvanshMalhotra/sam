@@ -18,6 +18,7 @@ from sam.google_routes import RoutesClient
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
+from sam.web_search import WebSearch
 
 WEB_DIR = Path(__file__).parent / "web"
 OWW_DIR = Path(__file__).parents[2] / "android/app/src/main/assets/oww"  # same models as the phone
@@ -33,6 +34,7 @@ class Deps:
     store: TripStore
     routes: RoutesClient
     places: PlacesClient
+    search: WebSearch | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
 
@@ -69,6 +71,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 store=store,
                 routes=RoutesClient(http, settings.google_maps_api_key),
                 places=PlacesClient(http, settings.google_maps_api_key),
+                search=WebSearch(http, settings.tavily_api_key) if settings.tavily_api_key else None,
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )
@@ -100,7 +103,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         session = Session(
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
-            navigator=Navigator(d.routes, d.places, d.corridor_km),
+            navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search,
         )
         try:
             while True:

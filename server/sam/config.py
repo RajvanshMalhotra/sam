@@ -20,3 +20,4 @@ class Settings(BaseSettings):
     tts_language: str = "hi-en"
     tts_cache_dir: str = "var/tts_cache"
     corridor_km: float = 50.0
+    tavily_api_key: str = ""    # web search; empty → Sam says search is unavailable

@@ -102,6 +102,12 @@ class ErrorMsg(BaseModel):
     message: str
 
 
+class Transcript(BaseModel):
+    """What Prisma heard, so the phone or test page can show it."""
+    type: Literal["debug.transcript"] = "debug.transcript"
+    text: str
+
+
 class Latency(BaseModel):
     type: Literal["debug.latency"] = "debug.latency"
     stages: dict[str, int]  # milliseconds since end of user speech

@@ -6,7 +6,7 @@ from sam.modes import Mode
 from sam.protocol import Navigate, NavPoint, Priority
 from sam.speech import TurnTimer
 from sam.tools import ToolBox, ToolOutcome
-from sam.turn import FILLER, GIVE_UP, TurnRunner, trim_history
+from sam.turn import FILLER, TurnRunner, trim_history
 
 NAV = Navigate(destination=NavPoint(lat=15.36, lng=75.12, label="Hubli"), waypoints=[])
 
@@ -89,12 +89,14 @@ async def test_malformed_tool_json_continues_with_error_result():
     assert sink.spoken[-1] == "Maaf kijiye, phir se boliye."
 
 
-async def test_gives_up_after_max_rounds_without_dangling_tool_calls():
-    looping = [[LlmEvent(tool_calls=[ToolCall(f"c{i}", "trip_status", {})])] for i in range(3)]
+async def test_out_of_lookups_answers_from_what_it_found_instead_of_giving_up():
+    looping = [[LlmEvent(tool_calls=[ToolCall(f"c{i}", "trip_status", {})])] for i in range(2)]
+    llm = FakeLlm(looping + [[LlmEvent(text="Bas 5 km bacha hai.")]])
     tools = StubToolBox({"trip_status": ToolOutcome({"remaining_km": 5})})
     sink = RecordingSink()
-    new = await runner(FakeLlm(looping), tools, rounds=2).run("SYS", [], "?", sink)
-    assert sink.spoken[-1] == GIVE_UP
+    new = await runner(llm, tools, rounds=2).run("SYS", [], "?", sink)
+    assert sink.spoken[-1] == "Bas 5 km bacha hai."
+    assert llm.tools_seen[-1] == []          # the last round may only answer
     assert "tool_calls" not in new[-1]
     assert len(tools.calls) == 2
 

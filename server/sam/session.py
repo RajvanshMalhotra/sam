@@ -13,12 +13,13 @@ from sam.navigator import Navigator
 from sam.persona import system_prompt
 from sam.protocol import (
     AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Priority, SetMode,
-    TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+    Transcript, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
-from sam.turn import GIVE_UP, TurnRunner, trim_history
+from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
+from sam.web_search import WebSearch
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ class Session:
     def __init__(self, send_text: Callable[[str], Awaitable[None]], send_bytes: Callable[[bytes], Awaitable[None]],
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
-                 stt_timeout: float = 20.0, turn_timeout: float = 15.0):
+                 stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
         self._clock, self._now = clock, now
@@ -42,7 +43,7 @@ class Session:
         self.mode = Mode.SIMPLE
         self.history: list[dict] = []
         self.timer = TurnTimer()
-        self._runner = TurnRunner(llm, ToolBox(navigator), self.timer)
+        self._runner = TurnRunner(llm, ToolBox(navigator, search), self.timer)
         self._audio: asyncio.Queue | None = None
         self._turn: asyncio.Task | None = None
         self._resume: asyncio.Task | None = None
@@ -126,11 +127,12 @@ class Session:
                 text = await self._stt.transcribe(chunks())
         except Exception:
             log.exception("speech-to-text failed")
-            await self.speak(GIVE_UP, Priority.ANSWER)
+            await self.speak(DIDNT_HEAR, Priority.ANSWER)
             await self._speech.put(_LATENCY_REPORT)
             return
         self.timer.mark("stt_final")
         if text.strip():
+            await self._send(Transcript(text=text))
             await self._run_turn(text)
 
     async def _run_turn(self, text: str) -> None:
@@ -143,7 +145,7 @@ class Session:
             raise
         except Exception:
             log.exception("turn failed")
-            await self.speak(GIVE_UP, Priority.ANSWER)
+            await self.speak(TOO_SLOW, Priority.ANSWER)
         await self._speech.put(_LATENCY_REPORT)
 
     def _trip_summary(self) -> str | None:

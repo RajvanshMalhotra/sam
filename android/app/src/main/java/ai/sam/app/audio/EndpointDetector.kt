@@ -22,8 +22,11 @@ class EndpointDetector(
         elapsedMs = 0
         silenceMs = 0
         heard = false
-        threshold = max(minThreshold, noiseFloor * 3)
+        threshold = thresholdFor(noiseFloor)
     }
+
+    /** Level that counts as speech over this much cabin noise. */
+    fun thresholdFor(noiseFloor: Double): Double = max(minThreshold, noiseFloor * 3)
 
     fun feed(frame: ShortArray): Result {
         elapsedMs += frameMs

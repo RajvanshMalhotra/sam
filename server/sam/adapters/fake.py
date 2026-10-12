@@ -22,9 +22,11 @@ class FakeLlm:
     def __init__(self, replies: list[list[LlmEvent]]):
         self._replies = list(replies)
         self.received: list[list[dict[str, Any]]] = []
+        self.tools_seen: list[list[dict[str, Any]]] = []
 
     async def stream(self, messages, tools) -> AsyncIterator[LlmEvent]:
         self.received.append(copy.deepcopy(messages))
+        self.tools_seen.append(tools)
         for event in self._replies.pop(0):
             yield event
 
