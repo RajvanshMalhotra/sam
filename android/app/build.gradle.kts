@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// Optional pre-filled server address and release signing for tester builds; git-ignored, never synced.
+val local = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun quoted(key: String) = "\"" + (local.getProperty(key) ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "ai.sam.app"
@@ -14,7 +22,22 @@ android {
         versionCode = 1
         versionName = "0.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        buildConfigField("String", "DEFAULT_URL", quoted("sam.defaultUrl"))
     }
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file(local.getProperty("sam.keystore") ?: "sam-release.jks")
+            storePassword = local.getProperty("sam.keystorePassword")
+            keyAlias = "sam"
+            keyPassword = local.getProperty("sam.keystorePassword")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

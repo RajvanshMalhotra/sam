@@ -36,7 +36,7 @@ class MainActivity : AppCompatActivity() {
         token = findViewById(R.id.accessToken)
         user = findViewById(R.id.userId)
         mode = findViewById(R.id.mode)
-        url.setText(prefs.getString("url", ""))
+        url.setText(prefs.getString("url", BuildConfig.DEFAULT_URL))
         token.setText(prefs.getString("token", ""))
         user.setText(prefs.getString("user", "driver"))
         mode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)

@@ -9,3 +9,4 @@ android/local.properties
 *.apk
 .superpowers/
 server/var/
+*.jks
