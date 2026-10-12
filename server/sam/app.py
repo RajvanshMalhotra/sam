@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.fake import EchoLlm, FakeStt, FakeTts
@@ -17,6 +18,9 @@ from sam.google_routes import RoutesClient
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
+
+WEB_DIR = Path(__file__).parent / "web"
+OWW_DIR = Path(__file__).parents[2] / "android/app/src/main/assets/oww"  # same models as the phone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -83,12 +87,16 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         d: Deps = websocket.app.state.deps
-        # Header only: query strings leak into access logs and tunnel inspectors.
+        # Headers only: query strings leak into access logs and tunnel inspectors. The phone sends
+        # Authorization; browsers can't, so the test page offers the subprotocols ["sam", token].
         token = websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        offered = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",")]
+        if not token and len(offered) == 2 and offered[0] == "sam":
+            token = offered[1]
         if not secrets.compare_digest(token, d.access_token):
             await websocket.close(code=4401)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol="sam" if offered[0] == "sam" else None)
         session = Session(
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
@@ -108,6 +116,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         finally:
             await session.close()
 
+    app.mount("/web/oww", StaticFiles(directory=OWW_DIR, check_dir=False), name="oww")
+    app.mount("/web", StaticFiles(directory=WEB_DIR, html=True, check_dir=False), name="web")
     return app
 
 

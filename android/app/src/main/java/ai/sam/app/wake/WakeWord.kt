@@ -16,7 +16,8 @@ class WakeWord(context: Context) {
     private val detector = WakeDetector(pipeline::process, threshold = THRESHOLD, patience = PATIENCE)
 
     /** Mic thread: call with every frame, even while listening, so the buffers stay continuous. */
-    fun detected(frame: ShortArray): Boolean = detector.offer(frame)
+    /** The score that fired when "Hey Sam" was heard on this frame, else null. */
+    fun detected(frame: ShortArray): Float? = if (detector.offer(frame)) detector.lastScore else null
 
     fun close() = models.close()
 

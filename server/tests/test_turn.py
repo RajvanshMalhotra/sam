@@ -144,3 +144,25 @@ async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
     sink = RecordingSink()
     await TurnRunner(llm, tools, TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
     assert sink.spoken == [FILLER, "HP pump 6 km par hai."]
+
+
+async def test_long_reply_is_cut_to_two_sentences_and_history_keeps_only_what_was_said():
+    llm = FakeLlm([[LlmEvent(text="Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai. "
+                                  "Teesra bhi band hai. Stop add karun?")]])
+    sink = RecordingSink()
+    new = await runner(llm).run("SYS", [], "khana?", sink)
+    assert sink.spoken == ["Dhaba 0.3 km aage hai, khula hai.", "Doosra 1.3 km par band hai."]
+    assert new[-1]["content"] == "Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai."
+
+
+async def test_preamble_before_a_tool_call_is_capped_too():
+    llm = FakeLlm([
+        [LlmEvent(text="Dekhta hoon. Aage ke dhabe check karta hoon. Ek minute."),
+         LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "food"})])],
+        [LlmEvent(text="Dhaba 0.3 km aage hai.")],
+    ])
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "Dhaba"}]})})
+    sink = RecordingSink()
+    new = await runner(llm, tools).run("SYS", [], "khana?", sink)
+    assert sink.spoken == ["Dekhta hoon.", "Aage ke dhabe check karta hoon.", "Dhaba 0.3 km aage hai."]
+    assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"

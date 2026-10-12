@@ -11,24 +11,43 @@ class ListenControllerTest {
     private val c = ListenController(EndpointDetector())
 
     @Test fun idleFramesWithoutWakeDoNothing() {
-        assertEquals(emptyList<Command>(), c.onFrame(frame(200), wakeDetected = false, playerBusy = false))
-        assertEquals(State.IDLE, c.state)
-    }
-
-    @Test fun wakeWhileSamIsSpeakingIsIgnored() {
-        assertEquals(emptyList<Command>(), c.onFrame(frame(200), wakeDetected = true, playerBusy = true))
+        assertEquals(emptyList<Command>(), c.onFrame(frame(200), wakeScore = null, playerBusy = false))
         assertEquals(State.IDLE, c.state)
     }
 
     @Test fun wakeStartsStreamingAndSilenceEndsIt() {
-        assertEquals(listOf(Command.Earcon, Command.SendWake), c.onFrame(frame(200), true, false))
+        assertEquals(listOf(Command.Earcon, Command.SendWake), c.onFrame(frame(200), 0.6f, false))
         assertEquals(State.STREAMING, c.state)
-        val speech = c.onFrame(frame(3000), false, false)
+        val speech = c.onFrame(frame(3000), null, false)
         assertTrue(speech.single() is Command.SendAudio)
         var last = emptyList<Command>()
-        repeat(22) { last = c.onFrame(frame(0), false, false) }
+        repeat(22) { last = c.onFrame(frame(0), null, false) }
         assertEquals(Command.SendAudioEnd, last.last())
         assertEquals(State.IDLE, c.state)
+    }
+
+    @Test fun clearHeySamWhileSamIsSpeakingInterruptsHim() {
+        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake),
+            c.onFrame(frame(200), ListenController.BARGE_IN_SCORE, playerBusy = true))
+        assertEquals(State.STREAMING, c.state)
+    }
+
+    @Test fun borderlineWakeWhileSamIsSpeakingIsIgnored() {
+        // Sam's own voice from the speaker ("...main Sam hoon") must not cut him off
+        assertEquals(emptyList<Command>(), c.onFrame(frame(200), 0.6f, playerBusy = true))
+        assertEquals(State.IDLE, c.state)
+    }
+
+    @Test fun saying_hey_sam_does_not_raise_the_noise_floor_so_a_normal_question_is_heard() {
+        repeat(100) { c.onFrame(frame(100), null, false) }          // quiet cabin
+        repeat(19) { c.onFrame(frame(3000), null, false) }          // "Hey Sam" (0.6 s)
+        c.onFrame(frame(3000), 0.9f, false)                        // wake fires at its end
+        repeat(30) { c.onFrame(frame(1500), null, false) }          // the question, a bit softer
+        var last = emptyList<Command>()
+        var frames = 0
+        while (c.state == State.STREAMING && frames < 200) { last = c.onFrame(frame(100), null, false); frames++ }
+        assertEquals(Command.SendAudioEnd, last.last())
+        assertTrue("ended after $frames quiet frames, wanted ~0.7 s of silence", frames <= 23)
     }
 
     @Test fun pcmBytesAreLittleEndian() {

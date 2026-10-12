@@ -92,8 +92,9 @@ class SamService : Service(), SamSocket.Listener {
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
-        val heard = wake?.detected(frame) ?: false  // fed every frame; the controller ignores it unless idle
-        for (cmd in controller.onFrame(frame, heard, player.isBusy)) when (cmd) {
+        val wakeScore = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
+        for (cmd in controller.onFrame(frame, wakeScore, player.isBusy)) when (cmd) {
+            Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             Command.SendWake -> { socket.send(Wake); SamState.log("Hey Sam heard") }
             is Command.SendAudio -> socket.sendAudio(cmd.pcm)

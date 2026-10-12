@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hey Sam — test console</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --accent: #0a7c66; --accent-ink: #ffffff; --warn: #b4541a; --sam: #eef6f3; --you: #f1f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121314; --panel: #1b1c1e; --ink: #ececec; --muted: #9a9aa0; --line: #2c2d30;
+            --accent: #35b89a; --accent-ink: #0d1110; --warn: #e08a52; --sam: #18251f; --you: #222326; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
+         grid-template-columns: 1fr; }
+  @media (min-width: 820px) { main { grid-template-columns: 1.4fr 1fr; } }
+  h1 { font-size: 20px; margin: 0; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.on { color: var(--accent); border-color: var(--accent); }
+  #state { font-size: 26px; font-weight: 600; margin: 4px 0 10px; }
+  .meter { height: 8px; background: var(--line); border-radius: 4px; position: relative; overflow: hidden; }
+  .meter > div { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 80ms linear; }
+  .meter::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+  .small { font-size: 12px; color: var(--muted); }
+  #chat { height: 46vh; min-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .msg { padding: 8px 12px; border-radius: 10px; max-width: 92%; overflow-wrap: anywhere; }
+  .msg.sam { background: var(--sam); align-self: flex-start; }
+  .msg.you { background: var(--you); align-self: flex-end; }
+  .msg.sys { color: var(--muted); font-size: 12px; align-self: center; text-align: center; }
+  .msg a { color: var(--accent); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, button { font: inherit; color: var(--ink); background: var(--panel);
+                          border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .row { display: flex; gap: 8px; }
+  .modes button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #say { display: flex; gap: 8px; margin-top: 12px; }
+  #say input { flex: 1; }
+  #say button { width: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Hey Sam — test console</h1>
+    <div class="row" style="width:auto">
+      <span id="conn" class="pill">offline</span>
+      <span id="modePill" class="pill">mode: –</span>
+    </div>
+  </header>
+
+  <section class="panel">
+    <div class="small">Say “Hey Sam”, then your question.</div>
+    <div id="state">Not started</div>
+    <div class="meter" title="wake-word score (line = threshold)"><div id="score"></div></div>
+    <div id="chat" aria-live="polite"></div>
+    <form id="say">
+      <input id="typed" placeholder="Or type what you'd say…" autocomplete="off">
+      <button>Send</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <label for="token">Access token</label>
+    <input id="token" type="password" autocomplete="off">
+    <label for="user">User id</label>
+    <input id="user" value="rajvansh">
+    <div style="margin-top:12px"><button id="start" class="primary">Start trip</button></div>
+
+    <label>Mode</label>
+    <div class="row modes">
+      <button data-mode="simple">Simple</button><button data-mode="trip">Trip</button><button data-mode="date">Date</button>
+    </div>
+
+    <label for="place">Where the “car” is</label>
+    <select id="place">
+      <option value="gps">This device's location</option>
+      <option value="12.9756,77.6050">Bengaluru, MG Road</option>
+      <option value="12.7967,77.3866" selected>NH275 at Bidadi, towards Mysuru</option>
+      <option value="12.3052,76.6552">Mysuru Palace</option>
+    </select>
+    <label for="speed">Speed: <span id="speedVal">60</span> km/h</label>
+    <input id="speed" type="range" min="0" max="120" value="60">
+    <p class="small" id="where"></p>
+    <p class="small">Turn timings (ms after you stop talking): <span id="latency">–</span></p>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

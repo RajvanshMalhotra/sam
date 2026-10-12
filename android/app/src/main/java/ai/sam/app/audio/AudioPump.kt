@@ -7,6 +7,8 @@ import kotlin.concurrent.thread
 interface PcmSink {
     fun configure(sampleRate: Int)
     fun write(pcm: ByteArray)
+    /** Drop whatever the speaker still has buffered. */
+    fun flush() {}
 }
 
 /**
@@ -17,6 +19,7 @@ class AudioPump(private val sink: PcmSink) {
     private sealed interface Cmd {
         class Configure(val sampleRate: Int) : Cmd
         class Data(val pcm: ByteArray) : Cmd
+        data object Flush : Cmd
         data object Stop : Cmd
     }
 
@@ -27,6 +30,7 @@ class AudioPump(private val sink: PcmSink) {
             when (val cmd = queue.take()) {
                 is Cmd.Configure -> sink.configure(cmd.sampleRate)
                 is Cmd.Data -> try { sink.write(cmd.pcm) } finally { pending.addAndGet(-cmd.pcm.size.toLong()) }
+                Cmd.Flush -> sink.flush()
                 Cmd.Stop -> return@thread
             }
         }
@@ -40,6 +44,12 @@ class AudioPump(private val sink: PcmSink) {
     fun write(pcm: ByteArray) {
         pending.addAndGet(pcm.size.toLong())
         queue.put(Cmd.Data(pcm))
+    }
+
+    /** Drops queued audio (the user interrupted) and flushes the speaker. Order with later writes is kept. */
+    fun flush() {
+        queue.removeIf { cmd -> cmd is Cmd.Data && pending.addAndGet(-cmd.pcm.size.toLong()) >= 0 }
+        queue.put(Cmd.Flush)
     }
 
     fun stop() {

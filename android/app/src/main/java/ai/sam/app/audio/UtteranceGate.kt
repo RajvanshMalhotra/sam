@@ -14,6 +14,11 @@ class UtteranceGate(private val nowSeconds: () -> Double) {
 
     fun shouldPlayAudio(): Boolean = playingId != null
 
+    /** The user interrupted: the rest of the current utterance is not played. */
+    fun cancel() {
+        playingId = null
+    }
+
     fun onEnd(id: String) {
         if (playingId == id) playingId = null
     }

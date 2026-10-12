@@ -39,6 +39,11 @@ class Player(context: Context) {
                 .also { it.play() }
         }
 
+        override fun flush() {
+            track?.run { pause(); flush(); play() }
+            framesWritten = 0
+        }
+
         override fun write(pcm: ByteArray) {
             val t = track ?: return
             t.write(pcm, 0, pcm.size)
@@ -59,6 +64,9 @@ class Player(context: Context) {
     }
 
     fun write(pcm: ByteArray) = pump.write(pcm)
+
+    /** The user said "Hey Sam" over Sam: stop talking now. */
+    fun stop() = pump.flush()
 
     private fun scheduleFocusRelease() {
         main.removeCallbacksAndMessages(null)

@@ -62,12 +62,12 @@ class Wire:
         return [f["type"] if isinstance(f, dict) else "<pcm>" for f in self.frames]
 
 
-def make(llm=None, stt=None, store=None, routes=None, **kw):
+def make(llm=None, stt=None, store=None, routes=None, tts=None, **kw):
     wire = Wire()
     kw.setdefault("clock", lambda: 1000.0)
     session = Session(
         wire.text, wire.binary,
-        stt=stt or FakeStt(), llm=llm or FakeLlm([]), tts=FakeTts(),
+        stt=stt or FakeStt(), llm=llm or FakeLlm([]), tts=tts or FakeTts(),
         store=store or MemoryTripStore(), navigator=Navigator(routes or StubRoutes(), StubPlaces()),
         **kw,
     )
@@ -232,4 +232,31 @@ async def test_failed_route_rebuild_is_retried_after_30_seconds():
         await session.idle()
     assert routes.calls == ["Hubli", "Hubli"]
     assert session._nav.route is not None
+    await session.close()
+
+
+class SlowTts:
+    """Half a second of audio per sentence, in 10 ms pieces, like Timbre streaming."""
+    sample_rate = 16000
+
+    async def synthesize(self, text, language=None):
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            yield b"\x00\x00" * 160
+
+
+async def test_hey_sam_while_sam_is_talking_cuts_him_off():
+    llm = FakeLlm([[LlmEvent(text="Pehla lamba jawab hai. Doosra lamba jawab hai.")]])
+    session, wire = make(llm=llm, tts=SlowTts())
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "kuch batao"}')
+    await asyncio.sleep(0.1)                       # mid-way through the first sentence
+    await session.handle_text('{"type": "event.wake"}')
+    pcm_at_wake = wire.types().count("<pcm>")
+    await asyncio.sleep(0.3)
+    assert wire.types().count("<pcm>") <= pcm_at_wake + 1
+    assert spoken(wire) == ["Pehla lamba jawab hai."]
+    assert wire.types()[-1] == "utterance.end"
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
     await session.close()

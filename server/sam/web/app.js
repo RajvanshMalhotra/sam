@@ -1,0 +1,227 @@
+// Browser stand-in for the phone app: same messages, same wake word, same listening rules
+// (ListenController + EndpointDetector + UtteranceGate in android/app/src/main/java/ai/sam/app).
+import { loadModels, OwwPipeline, WakeDetector } from "./oww.js";
+
+const $ = (id) => document.getElementById(id);
+const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
+const FRAME_MS = 32;
+const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
+
+// ---- end of speech (EndpointDetector) -------------------------------------------
+const rms = (f) => Math.sqrt(f.reduce((s, v) => s + v * v, 0) / f.length);
+
+class Endpoint {
+  constructor({ silenceMsToEnd = 700, noSpeechTimeoutMs = 5000, maxUtteranceMs = 12000, minThreshold = 500 } = {}) {
+    Object.assign(this, { silenceMsToEnd, noSpeechTimeoutMs, maxUtteranceMs, minThreshold });
+  }
+  reset(noiseFloor) { this.elapsed = 0; this.silence = 0; this.heard = false; this.threshold = Math.max(this.minThreshold, noiseFloor * 3); }
+  feed(frame) {                          // "continue" | "end" | "no_speech"
+    this.elapsed += FRAME_MS;
+    if (rms(frame) > this.threshold) { this.heard = true; this.silence = 0; } else if (this.heard) this.silence += FRAME_MS;
+    if (this.heard && this.silence >= this.silenceMsToEnd) return "end";
+    if (this.elapsed >= this.maxUtteranceMs) return this.heard ? "end" : "no_speech";
+    if (!this.heard && this.elapsed >= this.noSpeechTimeoutMs) return "no_speech";
+    return "continue";
+  }
+}
+
+// ---- Sam's voice (Player + UtteranceGate) ----------------------------------------
+class Player {
+  constructor() { this.ctx = new AudioContext(); this.next = 0; this.open = false; this.rate = 24000; this.sources = new Set(); }
+  begin(msg) {
+    this.open = !msg.expires_at || msg.expires_at > Date.now() / 1000;   // stale replies are skipped
+    this.rate = msg.sample_rate;
+    return this.open;
+  }
+  push(bytes) {
+    if (!this.open || bytes.byteLength < 2) return;
+    const pcm = new Int16Array(bytes, 0, bytes.byteLength >> 1);
+    const buf = this.ctx.createBuffer(1, pcm.length, this.rate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf; src.connect(this.ctx.destination);
+    this.sources.add(src); src.onended = () => this.sources.delete(src);
+    this.next = Math.max(this.next, this.ctx.currentTime + 0.05);
+    src.start(this.next); this.next += buf.duration;
+  }
+  end() { this.open = false; }
+  stop() {                               // the user said "Hey Sam" over Sam
+    this.open = false; this.next = 0;
+    for (const src of this.sources) src.stop();
+    this.sources.clear();
+  }
+  busy() { return this.open || this.ctx.currentTime < this.next; }
+  earcon() {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.15; o.connect(g).connect(this.ctx.destination);
+    o.start(); o.stop(this.ctx.currentTime + 0.12);
+  }
+}
+
+// ---- page state ------------------------------------------------------------------
+let ws = null, wanted = false, player = null, wake = null, mode = "simple";
+let state = "idle", noiseFloor = 0;
+const endpoint = new Endpoint();
+const frames = [];
+let pumping = false;
+
+function say(kind, html) {
+  const div = document.createElement("div");
+  div.className = `msg ${kind}`; div.innerHTML = html;
+  $("chat").append(div); $("chat").scrollTop = $("chat").scrollHeight;
+}
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const send = (obj) => ws?.readyState === 1 && ws.send(JSON.stringify(obj));
+function showState() {
+  $("state").textContent = !wanted ? "Not started"
+    : state === "streaming" ? "Listening…" : player?.busy() ? "Sam is speaking" : "Waiting for “Hey Sam”";
+}
+function setMode(m) {
+  mode = m; $("modePill").textContent = `mode: ${m}`;
+  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+}
+
+// ---- connection --------------------------------------------------------------------
+function connect() {
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+  ws = new WebSocket(url, ["sam", $("token").value.trim()]);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    $("conn").textContent = "connected"; $("conn").classList.add("on");
+    send({ type: "trip.start", user_id: $("user").value.trim() || "driver", mode });
+    sendContext();
+  };
+  let opened = false;
+  ws.addEventListener("open", () => { opened = true; });
+  ws.onclose = () => {
+    $("conn").textContent = "offline"; $("conn").classList.remove("on");
+    if (!wanted) return;
+    if (!opened) { stop(); say("sys", "Couldn't connect — check the access token."); return; }
+    say("sys", "Disconnected — retrying…"); setTimeout(connect, 2000);   // like the phone
+  };
+  ws.onmessage = (e) => (typeof e.data === "string" ? onMessage(JSON.parse(e.data)) : player.push(e.data));
+}
+
+function onMessage(m) {
+  switch (m.type) {
+    case "mode.changed": setMode(m.mode); say("sys", `Mode: ${m.mode}`); break;
+    case "utterance.start": if (player.begin(m)) say("sam", esc(m.text)); break;
+    case "utterance.end": player.end(); break;
+    case "navigate": {
+      const p = (x) => `${x.lat},${x.lng}`;
+      let url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p(m.destination))}`;
+      if (m.waypoints.length) url += `&waypoints=${encodeURIComponent(m.waypoints.map(p).join("|"))}`;
+      url += "&travelmode=driving&dir_action=navigate";
+      const stops = m.waypoints.map((w) => esc(w.label)).join(", ");
+      say("sys", `Navigation → <a href="${url}" target="_blank" rel="noopener">${esc(m.destination.label)}</a>${stops ? ` via ${stops}` : ""}`);
+      window.open(url, "_blank", "noopener");
+      break;
+    }
+    case "debug.latency": $("latency").textContent = Object.entries(m.stages).map(([k, v]) => `${k} ${v}`).join(" · "); break;
+    case "error": say("sys", `Server: ${esc(m.message)}`); break;
+  }
+  showState();
+}
+
+// ---- location (sent every 2 s, like the phone) ---------------------------------------
+let gps = null;
+function position() {
+  const v = $("place").value, speed = Number($("speed").value);
+  if (v !== "gps") { const [lat, lng] = v.split(",").map(Number); return { lat, lng, speed }; }
+  return gps && { lat: gps.latitude, lng: gps.longitude, speed: gps.speed != null ? gps.speed * 3.6 : speed };
+}
+function sendContext() {
+  const p = position();
+  $("where").textContent = p ? `Sending ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} at ${Math.round(p.speed)} km/h` : "Waiting for this device's location…";
+  if (p) send({ type: "context", lat: p.lat, lng: p.lng, speed_kmh: p.speed, heading: 0, is_parked: p.speed < 2 });
+}
+$("place").onchange = () => {
+  if ($("place").value === "gps" && !gps) navigator.geolocation?.watchPosition((pos) => { gps = pos.coords; }, () => say("sys", "Location permission denied."));
+  sendContext();
+};
+$("speed").oninput = () => { $("speedVal").textContent = $("speed").value; };
+setInterval(() => wanted && sendContext(), 2000);
+
+// ---- microphone → wake word → streaming (ListenController) ---------------------------
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (frames.length) {
+    const frame = frames.shift();
+    const heard = await wake.offer(frame);       // fed every frame, like the phone
+    $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
+    if (state === "idle") {
+      const level = rms(frame);         // falls fast, rises slowly: speech isn't cabin noise
+      noiseFloor = noiseFloor === 0 ? level : level < noiseFloor ? 0.7 * noiseFloor + 0.3 * level : 0.995 * noiseFloor + 0.005 * level;
+      const busy = player.busy();
+      if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
+        if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
+        state = "streaming"; endpoint.reset(noiseFloor);
+        player.earcon(); send({ type: "event.wake" }); say("you", "<em>Hey Sam…</em>");
+      }
+    } else {
+      if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
+      const r = endpoint.feed(frame);
+      if (r !== "continue") {
+        send({ type: "audio.end" }); state = "idle";
+        if (r === "no_speech") say("sys", "Didn't hear a question.");
+      }
+    }
+    showState();
+  }
+  pumping = false;
+}
+
+async function startMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const worklet = `registerProcessor("tap", class extends AudioWorkletProcessor {
+    process(inputs) { const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } });`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
+  const tap = new AudioWorkletNode(ctx, "tap");
+  ctx.createMediaStreamSource(stream).connect(tap);
+  let acc = new Int16Array(FRAME), fill = 0;
+  tap.port.onmessage = ({ data }) => {
+    for (let i = 0; i < data.length; i++) {
+      acc[fill++] = Math.max(-32768, Math.min(32767, Math.round(data[i] * 32767)));
+      if (fill === FRAME) { frames.push(acc); acc = new Int16Array(FRAME); fill = 0; }
+    }
+    pump();
+  };
+}
+
+// ---- controls ------------------------------------------------------------------------
+function stop() {
+  wanted = false; state = "idle"; ws?.close(); $("start").textContent = "Start trip"; showState();
+}
+try { $("token").value = localStorage.getItem("sam.token") || ""; } catch {}
+setMode("simple");
+document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => (wanted ? send({ type: "mode.set", mode: b.dataset.mode }) : setMode(b.dataset.mode))));
+$("say").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("typed").value.trim();
+  if (!text || !wanted) return;
+  send({ type: "debug.text", text }); say("you", esc(text)); $("typed").value = "";
+};
+$("start").onclick = async () => {
+  if (wanted) { stop(); return; }
+  try { localStorage.setItem("sam.token", $("token").value.trim()); } catch {}
+  $("start").disabled = true; $("state").textContent = "Loading the wake word…";
+  try {
+    player ??= new Player();
+    await player.ctx.resume();
+    if (!wake) {
+      ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
+      const pipeline = new OwwPipeline(await loadModels(ort, "oww"));
+      wake = new WakeDetector((chunk) => pipeline.process(chunk));
+      await startMic();
+    }
+    wanted = true; connect();
+    $("start").textContent = "End trip";
+  } catch (err) {
+    say("sys", `Couldn't start: ${esc(String(err))}`);
+  }
+  $("start").disabled = false; showState();
+};

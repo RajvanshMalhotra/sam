@@ -62,3 +62,27 @@ def test_typed_question_gets_spoken_reply():
         assert len(ws.receive_bytes()) == 6400
         assert ws.receive_json()["type"] == "utterance.end"
         assert ws.receive_json()["type"] == "debug.latency"
+
+
+def test_browser_sends_token_as_websocket_subprotocol():
+    """Browsers can't set headers on a WebSocket; the test page offers ["sam", token] instead."""
+    with client() as c:
+        with c.websocket_connect("/ws", subprotocols=["sam", "secret"]) as ws:
+            assert ws.accepted_subprotocol == "sam"
+            ws.send_json({"type": "trip.start", "user_id": "browser"})
+            assert ws.receive_json()["type"] == "mode.changed"
+
+
+def test_rejects_wrong_subprotocol_token():
+    with client() as c:
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/ws", subprotocols=["sam", "wrong"]) as ws:
+                ws.send_json({"type": "trip.start", "user_id": "intruder"})
+                ws.receive_json()
+
+
+def test_serves_the_test_page_and_wake_word_models():
+    with client() as c:
+        page = c.get("/web/")
+        assert page.status_code == 200 and "Hey Sam" in page.text
+        assert c.get("/web/oww/hey_sam.onnx").status_code == 200

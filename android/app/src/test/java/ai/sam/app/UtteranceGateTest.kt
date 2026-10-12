@@ -34,4 +34,12 @@ class UtteranceGateTest {
         gate.onEnd("b")
         assertTrue(gate.shouldPlayAudio())
     }
+
+    @Test fun cancelSilencesTheRestOfTheCurrentUtterance() {
+        gate.onStart(start("a", 1030.0))
+        gate.cancel()
+        assertFalse(gate.shouldPlayAudio())
+        assertTrue(gate.onStart(start("b", 1030.0)))
+        assertTrue(gate.shouldPlayAudio())
+    }
 }

@@ -9,6 +9,7 @@ from sam.speech import SentenceSplitter, TurnTimer
 from sam.tools import SLOW_TOOLS, TOOLS, ToolBox
 
 FILLER = "Ek second, dekhta hoon."
+MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 GIVE_UP = "Sorry, abhi nahi ho paaya."
 
 
@@ -86,9 +87,15 @@ class TurnRunner:
     async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
                             watch_deadline: bool) -> tuple[str, list[ToolCall]]:
         splitter = SentenceSplitter()
-        parts: list[str] = []
+        said: list[str] = []
         calls: list[ToolCall] = []
         first_output = asyncio.Event()
+
+        async def say(sentence: str) -> None:
+            if len(said) < MAX_SENTENCES:
+                said.append(sentence)
+                self._timer.mark("first_sentence")
+                await sink.speak(sentence, Priority.ANSWER)
 
         async def filler_if_slow() -> None:
             await asyncio.sleep(self._deadline)
@@ -98,25 +105,23 @@ class TurnRunner:
 
         watchdog = asyncio.create_task(filler_if_slow()) if watch_deadline else None
         try:
-            await self._consume(messages, sink, splitter, parts, calls, first_output)
+            await self._consume(messages, splitter, say, calls, first_output)
         finally:
             if watchdog:
                 watchdog.cancel()
         rest = splitter.flush()
         if rest:
-            self._timer.mark("first_sentence")
-            await sink.speak(rest, Priority.ANSWER)
-        return "".join(parts), calls
+            await say(rest)
+        # history holds only what was said aloud, so a "haan" never answers an unheard question
+        return " ".join(said), calls
 
-    async def _consume(self, messages: list[dict[str, Any]], sink: TurnSink, splitter: SentenceSplitter,
-                       parts: list[str], calls: list[ToolCall], first_output: asyncio.Event) -> None:
+    async def _consume(self, messages: list[dict[str, Any]], splitter: SentenceSplitter, say,
+                       calls: list[ToolCall], first_output: asyncio.Event) -> None:
         async for event in self._llm.stream(messages, TOOLS):
             if event.text or event.tool_calls:
                 first_output.set()
             if event.text:
                 self._timer.mark("llm_first_text")
-                parts.append(event.text)
                 for sentence in splitter.feed(event.text):
-                    self._timer.mark("first_sentence")
-                    await sink.speak(sentence, Priority.ANSWER)
+                    await say(sentence)
             calls.extend(event.tool_calls)

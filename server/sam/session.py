@@ -48,6 +48,7 @@ class Session:
         self._resume: asyncio.Task | None = None
         self._last_resume_at = float("-inf")
         self._speech: asyncio.Queue = asyncio.Queue()
+        self._epoch = 0  # bumped when the user starts a new turn; the utterance being spoken stops
         self._speaker = asyncio.create_task(self._speaker_loop())
 
     # ---- inbound -------------------------------------------------------------
@@ -107,11 +108,12 @@ class Session:
     # ---- turns ---------------------------------------------------------------
 
     def _start_turn(self, coro: Coroutine) -> None:
+        self._epoch += 1                  # the user is talking: Sam stops mid-sentence
         if self._turn and not self._turn.done():
             self._turn.cancel()           # a new wake interrupts the old turn
-            while not self._speech.empty():
-                self._speech.get_nowait()
-                self._speech.task_done()
+        while not self._speech.empty():   # and nothing it queued is said afterwards
+            self._speech.get_nowait()
+            self._speech.task_done()
         self._turn = asyncio.create_task(coro)
 
     async def _listen(self, queue: asyncio.Queue) -> None:
@@ -182,8 +184,11 @@ class Session:
                 uid = uuid.uuid4().hex[:8]
                 await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
                                                 text=text, sample_rate=self._tts.sample_rate))
+                epoch = self._epoch
                 try:
                     async for chunk in self._tts.synthesize(text):
+                        if self._epoch != epoch:
+                            break
                         self.timer.mark("first_audio")
                         await self._send_bytes(chunk)
                 except Exception:
