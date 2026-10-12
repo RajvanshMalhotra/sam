@@ -86,3 +86,4 @@ def test_serves_the_test_page_and_wake_word_models():
         page = c.get("/web/")
         assert page.status_code == 200 and "Hey Sam" in page.text
         assert c.get("/web/oww/hey_sam.onnx").status_code == 200
+        assert c.get("/web/vad/silero_vad.onnx").status_code == 200

@@ -1,36 +1,43 @@
 package ai.sam.app
 
 import ai.sam.app.audio.EndpointDetector
-import ai.sam.app.audio.EndpointDetector.Result.*
+import ai.sam.app.audio.EndpointDetector.Result.CONTINUE
+import ai.sam.app.audio.EndpointDetector.Result.END
+import ai.sam.app.audio.EndpointDetector.Result.NO_SPEECH
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-fun frame(amp: Int) = ShortArray(512) { amp.toShort() }
-
+/** Frames are 32 ms; values are the VAD's speech probability. */
 class EndpointDetectorTest {
-    private val d = EndpointDetector().apply { reset(noiseFloor = 100.0) }
+    private val d = EndpointDetector().apply { reset() }
 
-    @Test fun rmsOfConstantFrameIsItsAmplitude() = assertEquals(3000.0, EndpointDetector.rms(frame(3000)), 0.001)
-
-    @Test fun endsAfter700msOfSilenceFollowingSpeech() {
-        repeat(10) { assertEquals(CONTINUE, d.feed(frame(3000))) }
-        repeat(21) { assertEquals(CONTINUE, d.feed(frame(0))) }   // 672 ms
-        assertEquals(END, d.feed(frame(0)))                         // 704 ms
+    @Test fun endsAfterOneSecondOfSilenceFollowingSpeech() {
+        repeat(10) { assertEquals(CONTINUE, d.feed(0.9f)) }
+        repeat(31) { assertEquals(CONTINUE, d.feed(0.1f)) }   // 992 ms
+        assertEquals(END, d.feed(0.1f))                       // 1 024 ms
     }
 
-    @Test fun givesUpWhenNobodySpeaksFor5s() {
-        repeat(156) { assertEquals(CONTINUE, d.feed(frame(0))) }  // 4 992 ms
-        assertEquals(NO_SPEECH, d.feed(frame(0)))
+    @Test fun aThinkingPauseMidSentenceDoesNotEndTheTurn() {
+        repeat(30) { d.feed(0.9f) }                           // "Mysuru mein..."
+        repeat(25) { assertEquals(CONTINUE, d.feed(0.1f)) }   // 800 ms "umm" pause
+        repeat(30) { assertEquals(CONTINUE, d.feed(0.9f)) }   // "...acha dosa kahan milega"
     }
 
-    @Test fun capsOneUtteranceAt12s() {
-        repeat(374) { assertEquals(CONTINUE, d.feed(frame(3000))) }
-        assertEquals(END, d.feed(frame(3000)))
+    @Test fun uncertainFramesNeitherEndNorExtendSilence() {
+        repeat(10) { d.feed(0.9f) }
+        repeat(20) { d.feed(0.1f) }
+        repeat(50) { assertEquals(CONTINUE, d.feed(0.42f)) }  // between the two thresholds
+        repeat(11) { assertEquals(CONTINUE, d.feed(0.1f)) }
+        assertEquals(END, d.feed(0.1f))                       // 32 silent frames in total
     }
 
-    @Test fun loudCarNoiseRaisesTheThreshold() {
-        d.reset(noiseFloor = 2000.0)                                // threshold 6 000
-        repeat(156) { d.feed(frame(3000)) }
-        assertEquals(NO_SPEECH, d.feed(frame(3000)))
+    @Test fun givesUpWhenNobodySpeaksFor6s() {
+        repeat(187) { assertEquals(CONTINUE, d.feed(0.1f)) }  // 5 984 ms
+        assertEquals(NO_SPEECH, d.feed(0.1f))
+    }
+
+    @Test fun capsOneUtteranceAt20s() {
+        repeat(624) { assertEquals(CONTINUE, d.feed(0.9f)) }
+        assertEquals(END, d.feed(0.9f))
     }
 }

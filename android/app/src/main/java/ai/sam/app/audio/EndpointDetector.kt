@@ -1,39 +1,35 @@
 package ai.sam.app.audio
 
-import kotlin.math.max
-import kotlin.math.sqrt
-
-/** Energy-based end-of-speech detection for one utterance after the wake word. */
+/**
+ * End of one utterance after the wake word, from the VAD's per-frame speech probability.
+ * Hysteresis: a frame counts as speech at >= 0.5 and as silence below 0.35; frames in between
+ * neither end the turn nor reset the silence count. A second of silence ends it, so a thinking
+ * pause mid-sentence doesn't.
+ */
 class EndpointDetector(
     private val frameMs: Int = 32,
-    private val silenceMsToEnd: Int = 700,
-    private val noSpeechTimeoutMs: Int = 5000,
-    private val maxUtteranceMs: Int = 12000,
-    private val minThreshold: Double = 500.0,
+    private val silenceMsToEnd: Int = 1000,
+    private val noSpeechTimeoutMs: Int = 6000,
+    private val maxUtteranceMs: Int = 20000,
 ) {
     enum class Result { CONTINUE, END, NO_SPEECH }
 
     private var elapsedMs = 0
     private var silenceMs = 0
     private var heard = false
-    private var threshold = minThreshold
 
-    fun reset(noiseFloor: Double) {
+    fun reset() {
         elapsedMs = 0
         silenceMs = 0
         heard = false
-        threshold = thresholdFor(noiseFloor)
     }
 
-    /** Level that counts as speech over this much cabin noise. */
-    fun thresholdFor(noiseFloor: Double): Double = max(minThreshold, noiseFloor * 3)
-
-    fun feed(frame: ShortArray): Result {
+    fun feed(speechProb: Float): Result {
         elapsedMs += frameMs
-        if (rms(frame) > threshold) {
+        if (speechProb >= SPEECH) {
             heard = true
             silenceMs = 0
-        } else if (heard) {
+        } else if (speechProb < SILENCE && heard) {
             silenceMs += frameMs
         }
         return when {
@@ -45,10 +41,7 @@ class EndpointDetector(
     }
 
     companion object {
-        fun rms(frame: ShortArray): Double {
-            var sum = 0.0
-            for (s in frame) sum += s.toDouble() * s
-            return sqrt(sum / frame.size)
-        }
+        const val SPEECH = 0.5f
+        const val SILENCE = 0.35f
     }
 }

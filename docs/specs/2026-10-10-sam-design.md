@@ -220,7 +220,13 @@ Trigger only when **all** hold:
   - Prisma v2.5 REST on the whole utterance (≤ 59 s), `en-IN`: it accepts Hindi–English mixed
     speech and writes Latin script, matching the persona. Measured ~0.3 s per utterance, so streaming
     partials (WebSocket) are not worth their complexity yet.
-  - Timbre v2.5 over SSE, raw 24 kHz PCM, voice **Poorvi** (`hi-en`, Hinglish). Configurable.
+  - Timbre v2.5 over SSE, raw 24 kHz PCM, voice **Falak** (`hi-en`), picked by ear (2026-10-13). Configurable.
+  - **Spelling decides pronunciation.** Evon writes Hindi words in Devanagari and English words in Latin
+    letters. Measured by synthesizing and re-transcribing: Latin "the" (थे) came back as "था"; the mixed-script
+    sentence came back word-perfect. Two worked example turns precede every conversation to hold this.
+- **End of speech (2026-10-13): Silero VAD v5** (MIT, 2.3 MB, same ONNX Runtime) replaces the energy
+  threshold on phone and browser: a turn ends after 1 s of silence (hysteresis 0.5 / 0.35), 6 s with no
+  speech, 20 s max. Both ports match the official wrapper on the golden clip.
   - **Budget:** our Gnani credit is small. Every call goes through a per-day call cap
     (`SAM_GNANI_DAILY_CALL_LIMIT`, default 150) with a usage log (`server/var/gnani_usage.jsonl`);
     STT skips utterances under 0.4 s or digitally silent; TTS replays any line it has already

@@ -1,26 +1,25 @@
 // Browser stand-in for the phone app: same messages, same wake word, same listening rules
 // (ListenController + EndpointDetector + UtteranceGate in android/app/src/main/java/ai/sam/app).
 import { loadModels, OwwPipeline, WakeDetector } from "./oww.js";
+import { SileroVad } from "./vad.js";
 
 const $ = (id) => document.getElementById(id);
 const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
 const FRAME_MS = 32;
-const BARGE_IN_SCORE = 0.8;
+const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
 const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking starts the next turn
-const SPEECH_FRAMES = 3;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
+const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up turn
 
-// ---- end of speech (EndpointDetector) -------------------------------------------
-const rms = (f) => Math.sqrt(f.reduce((s, v) => s + v * v, 0) / f.length);
-
+// ---- end of speech (EndpointDetector): from the VAD's speech probability --------------
+const SPEECH = 0.5, SILENCE = 0.35;      // hysteresis: in-between frames neither end nor extend
 class Endpoint {
-  constructor({ silenceMsToEnd = 700, noSpeechTimeoutMs = 5000, maxUtteranceMs = 12000, minThreshold = 500 } = {}) {
-    Object.assign(this, { silenceMsToEnd, noSpeechTimeoutMs, maxUtteranceMs, minThreshold });
+  constructor({ silenceMsToEnd = 1000, noSpeechTimeoutMs = 6000, maxUtteranceMs = 20000 } = {}) {
+    Object.assign(this, { silenceMsToEnd, noSpeechTimeoutMs, maxUtteranceMs });
   }
-  thresholdFor(noiseFloor) { return Math.max(this.minThreshold, noiseFloor * 3); }
-  reset(noiseFloor) { this.elapsed = 0; this.silence = 0; this.heard = false; this.threshold = this.thresholdFor(noiseFloor); }
-  feed(frame) {                          // "continue" | "end" | "no_speech"
+  reset() { this.elapsed = 0; this.silence = 0; this.heard = false; }
+  feed(prob) {                           // "continue" | "end" | "no_speech"
     this.elapsed += FRAME_MS;
-    if (rms(frame) > this.threshold) { this.heard = true; this.silence = 0; } else if (this.heard) this.silence += FRAME_MS;
+    if (prob >= SPEECH) { this.heard = true; this.silence = 0; } else if (prob < SILENCE && this.heard) this.silence += FRAME_MS;
     if (this.heard && this.silence >= this.silenceMsToEnd) return "end";
     if (this.elapsed >= this.maxUtteranceMs) return this.heard ? "end" : "no_speech";
     if (!this.heard && this.elapsed >= this.noSpeechTimeoutMs) return "no_speech";
@@ -63,8 +62,8 @@ class Player {
 }
 
 // ---- page state ------------------------------------------------------------------
-let ws = null, wanted = false, player = null, wake = null, mode = "simple";
-let state = "idle", noiseFloor = 0, wasBusy = false, followUpMs = 0, preRoll = [];
+let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
+let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [];
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
@@ -163,7 +162,7 @@ setInterval(() => wanted && sendContext(), 2000);
 
 // ---- microphone → wake word → streaming (ListenController) ---------------------------
 function listen() {
-  state = "streaming"; endpoint.reset(noiseFloor); send({ type: "event.wake" });
+  state = "streaming"; endpoint.reset(); send({ type: "event.wake" });
 }
 
 async function pump() {
@@ -172,12 +171,11 @@ async function pump() {
   while (frames.length) {
     const frame = frames.shift();
     const heard = await wake.offer(frame);       // fed every frame, like the phone
+    const speech = await vad.prob(frame);
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
     const busy = player.busy(), samJustStopped = wasBusy && !busy;
     wasBusy = busy;
     if (state !== "streaming") {
-      const level = rms(frame);         // falls fast, rises slowly: speech isn't cabin noise
-      noiseFloor = noiseFloor === 0 ? level : level < noiseFloor ? 0.7 * noiseFloor + 0.3 * level : 0.995 * noiseFloor + 0.005 * level;
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
         if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
         listen(); player.earcon(); say("you", "<em>Hey Sam…</em>");
@@ -187,16 +185,16 @@ async function pump() {
         state = "follow_up"; followUpMs = 0; preRoll = [];
       } else if (state === "follow_up") {
         followUpMs += FRAME_MS;
-        if (level > endpoint.thresholdFor(noiseFloor)) preRoll.push(frame); else preRoll = [];
+        if (speech >= SPEECH) preRoll.push(frame); else preRoll = [];
         if (preRoll.length >= SPEECH_FRAMES) {           // nothing is sent until the user speaks
           listen(); say("you", "<em>(follow-up)</em>");
-          for (const f of preRoll) { endpoint.feed(f); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
+          for (const f of preRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
           preRoll = [];
         } else if (followUpMs >= FOLLOW_UP_MS) state = "idle";
       }
     } else {
       if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
-      const r = endpoint.feed(frame);
+      const r = endpoint.feed(speech);
       if (r !== "continue") {
         send({ type: "audio.end" }); state = "idle";
         if (r === "no_speech") say("sys", "Didn't hear a question.");
@@ -251,6 +249,7 @@ $("start").onclick = async () => {
       ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
       const pipeline = new OwwPipeline(await loadModels(ort, "oww"));
       wake = new WakeDetector((chunk) => pipeline.process(chunk));
+      vad = await SileroVad.load(ort, "vad/silero_vad.onnx");
       await startMic();
     }
     wanted = true; connect();

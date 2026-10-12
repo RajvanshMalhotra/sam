@@ -1,6 +1,7 @@
 package ai.sam.app
 
 import ai.sam.app.audio.EndpointDetector
+import ai.sam.app.audio.SileroVad
 import ai.sam.app.audio.MicLoop
 import ai.sam.app.audio.Player
 import ai.sam.app.audio.UtteranceGate
@@ -43,6 +44,7 @@ class SamService : Service(), SamSocket.Listener {
     private lateinit var player: Player
     private lateinit var mic: MicLoop
     private var wake: WakeWord? = null
+    private var vad: SileroVad? = null
     private val controller = ListenController(EndpointDetector())
     private val gate = UtteranceGate { System.currentTimeMillis() / 1000.0 }
     private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
@@ -73,6 +75,7 @@ class SamService : Service(), SamSocket.Listener {
             SamState.log("wake word unavailable: ${e.message}")
             null
         }
+        vad = SileroVad(assets.open("vad/silero_vad.onnx").use { it.readBytes() })
         socket = SamSocket(OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build(), this)
         socket.connect(url, intent.getStringExtra(EXTRA_TOKEN) ?: "")
         mic = MicLoop(512, ::onFrame).also { it.start() }
@@ -93,7 +96,8 @@ class SamService : Service(), SamSocket.Listener {
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
         val wakeScore = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
-        for (cmd in controller.onFrame(frame, wakeScore, player.isBusy)) when (cmd) {
+        val speech = vad?.prob(frame) ?: 0f
+        for (cmd in controller.onFrame(frame, speech, wakeScore, player.isBusy)) when (cmd) {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             Command.SendWake -> { socket.send(Wake); SamState.log("Hey Sam heard") }
@@ -165,6 +169,7 @@ class SamService : Service(), SamSocket.Listener {
             socket.close()
             mic.stop()
             wake?.close()
+            vad?.close()
             player.release()
             locationManager?.removeUpdates(locationListener)
         }

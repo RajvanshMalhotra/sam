@@ -21,7 +21,7 @@ from sam.store import MemoryTripStore, PgTripStore, TripStore
 from sam.web_search import WebSearch
 
 WEB_DIR = Path(__file__).parent / "web"
-OWW_DIR = Path(__file__).parents[2] / "android/app/src/main/assets/oww"  # same models as the phone
+ASSETS = Path(__file__).parents[2] / "android/app/src/main/assets"  # same models as the phone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -119,7 +119,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         finally:
             await session.close()
 
-    app.mount("/web/oww", StaticFiles(directory=OWW_DIR, check_dir=False), name="oww")
+    app.mount("/web/oww", StaticFiles(directory=ASSETS / "oww", check_dir=False), name="oww")
+    app.mount("/web/vad", StaticFiles(directory=ASSETS / "vad", check_dir=False), name="vad")
     app.mount("/web", StaticFiles(directory=WEB_DIR, html=True, check_dir=False), name="web")
     return app
 

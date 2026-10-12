@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     gnani_daily_call_limit: int = 150  # hard cap: our Gnani credit is small
     gnani_usage_log: str = "var/gnani_usage.jsonl"
     stt_language: str = "en-IN"  # Prisma en-IN takes Hindi–English mixed speech, writes Latin script
-    tts_voice: str = "Poorvi"    # Timbre's Hinglish voice, matching the persona
+    tts_voice: str = "Falak"     # picked by ear from the Timbre catalog (2026-10-13)
     tts_language: str = "hi-en"
     tts_cache_dir: str = "var/tts_cache"
     corridor_km: float = 50.0

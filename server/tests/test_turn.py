@@ -168,3 +168,15 @@ async def test_preamble_before_a_tool_call_is_capped_too():
     new = await runner(llm, tools).run("SYS", [], "khana?", sink)
     assert sink.spoken == ["Dekhta hoon.", "Aage ke dhabe check karta hoon.", "Dhaba 0.3 km aage hai."]
     assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
+
+
+async def test_worked_examples_come_after_the_system_prompt_but_never_enter_history():
+    from sam.persona import EXAMPLES
+    llm = FakeLlm([[LlmEvent(text="ठीक है।")]])
+    new = await runner(llm).run("SYS", [{"role": "user", "content": "pehle"}, {"role": "assistant", "content": "हाँ।"}],
+                                "ab?", RecordingSink())
+    sent = llm.received[0]
+    assert sent[0] == {"role": "system", "content": "SYS"}
+    assert sent[1:1 + len(EXAMPLES)] == EXAMPLES
+    assert sent[1 + len(EXAMPLES)]["content"] == "pehle"
+    assert all(m not in new for m in EXAMPLES)

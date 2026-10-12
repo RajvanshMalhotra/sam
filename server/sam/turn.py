@@ -4,14 +4,15 @@ from typing import Any, Protocol
 
 from sam.adapters.base import LlmAdapter, ToolCall
 from sam.modes import Mode
+from sam.persona import EXAMPLES
 from sam.protocol import Navigate, Priority
 from sam.speech import SentenceSplitter, TurnTimer
 from sam.tools import SLOW_TOOLS, TOOLS, ToolBox
 
-FILLER = "Ek second, dekhta hoon."
+FILLER = "एक second, देखता हूँ।"
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
-DIDNT_HEAR = "Sorry, theek se sun nahi paaya. Ek baar phir boliye?"
-TOO_SLOW = "Is baar jawab aane mein der ho gayi. Ek baar phir poochiye?"
+DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाया। एक बार फिर बोलिए?"
+TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
 
 
 class TurnSink(Protocol):
@@ -53,7 +54,7 @@ class TurnRunner:
 
     async def run(self, system: str, history: list[dict[str, Any]], user_text: str,
                   sink: TurnSink) -> list[dict[str, Any]]:
-        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
+        messages = [{"role": "system", "content": system}, *EXAMPLES, *history, {"role": "user", "content": user_text}]
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
         for round_no in range(self._max_rounds + 1):
