@@ -10,6 +10,9 @@ const FRAME_MS = 32;
 const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
 const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking starts the next turn
 const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up turn
+// Talking over Sam stops him (not in Date mode) and is the next request; "bas karo" alone gets no answer.
+// Stricter than a follow-up: his own voice leaking past echo cancellation must not cut him off.
+const BARGE_SPEECH = 0.8, BARGE_FRAMES = 8;   // ~250 ms of clear speech
 
 // ---- end of speech (EndpointDetector): from the VAD's speech probability --------------
 const SPEECH = 0.5, SILENCE = 0.35;      // hysteresis: in-between frames neither end nor extend
@@ -137,7 +140,7 @@ async function judgeLine(frames) {
 // ---- page state ------------------------------------------------------------------
 let connectedThisTrip = false;
 let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
-let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [];
+let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [], bargeRoll = [];
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
@@ -309,11 +312,20 @@ async function pump() {
     wasBusy = busy;
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
+        bargeRoll = [];
         if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
         overhear?.reset();                               // "Hey Sam" wins over a line being overheard
         listen(); player.earcon(); say("you", "<em>Hey Sam…</em>");
       } else if (busy) {
         state = "idle"; overhear?.reset();               // never overhear Sam's own voice
+        if (mode !== "date") {
+          if (speech >= BARGE_SPEECH) bargeRoll.push(frame); else bargeRoll = [];
+          if (bargeRoll.length >= BARGE_FRAMES) {        // the user is talking over Sam
+            player.stop(); say("sys", "Interrupted Sam"); listen(); say("you", "<em>(over Sam)</em>");
+            for (const f of bargeRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
+            bargeRoll = [];
+          }
+        }
       } else if (samJustStopped) {
         state = "follow_up"; followUpMs = 0; preRoll = [];
       } else if (state === "follow_up") {

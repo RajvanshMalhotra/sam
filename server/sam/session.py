@@ -26,7 +26,7 @@ from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
-from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
+from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
@@ -243,6 +243,10 @@ class Session:
     async def _run_turn(self, text: str) -> None:
         if is_sos(text):
             await self._sos()
+            await self._speech.put(_LATENCY_REPORT)
+            return
+        if is_hush(text):                                # "bas karo" over Sam: he already stopped
+            log.info("hushed")
             await self._speech.put(_LATENCY_REPORT)
             return
         if forgets_everything(text):

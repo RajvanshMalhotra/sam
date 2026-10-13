@@ -517,3 +517,28 @@ async def test_stop_while_sam_talks_silences_him_and_starts_no_turn():
     assert "Doosri baat." not in spoken(wire)
     assert session._turn is None or session._turn.done()
     await session.close()
+
+
+async def test_bas_karo_said_over_sam_ends_quietly_without_asking_evon():
+    # any voice over Sam stops him and becomes the next request; "bas karo" alone needs no answer
+    llm = FakeLlm([])
+    for said in ["bas karo", "Stop.", "रुको", "Sam, rehne do", "cancel"]:
+        session, wire = make(stt=FakeStt(said), llm=llm)
+        await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+        await session.handle_text('{"type": "event.wake"}')
+        await session.handle_text('{"type": "audio.end"}')
+        await session.idle()
+        assert spoken(wire) == [], said
+        await session.close()
+    assert llm.received == []
+
+
+async def test_a_real_request_starting_with_ruko_is_still_answered():
+    llm = FakeLlm([[LlmEvent(text="Theek hai.")]])
+    session, wire = make(stt=FakeStt("ruko, pehle chai ki jagah batao"), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert spoken(wire) == ["Theek hai."]
+    await session.close()

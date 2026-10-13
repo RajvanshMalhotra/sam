@@ -21,6 +21,20 @@ FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "
 NOT_FROM_MAPS = "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ।"
 _MAPS_FACT = re.compile(r'"(?:km_ahead|distance_km|remaining_km|open_now)"')
 _NEEDS_MAPS = re.compile(r"\d+(?:[.,]\d+)?\s*(?:km|किलोमीटर|kilomet)|आगे है|खुला|खुले|खुली|\bopen\b", re.IGNORECASE)
+# Talking over Sam stops him and becomes the next request; one that only says "stop" needs no answer
+_HUSH = re.compile(
+    r"(?:(?:hey\s+)?sam|सैम|ok|okay|ओके|bas|बस|arre|अरे|yaar|यार|please|प्लीज़)?\s*"
+    r"(?:stop|cancel|bas|bas\s+karo|bas\s+bas|ruko|ruk\s+jao|chup|chup\s+karo|chup\s+raho|rehne\s+do|rahne\s+do|"
+    r"band\s+karo|shut\s+up|chhodo|chodo|enough|quiet|"
+    r"स्टॉप|कैंसल|बस\s*करो|बस\s*बस|रुको|रुक\s*जाओ|चुप|चुप\s*करो|चुप\s*रहो|रहने\s*दो|बंद\s*करो|छोड़ो|बस)"
+    r"(?:\s+(?:karo|please|yaar|यार|प्लीज़|it|now|abhi|अभी))*", re.IGNORECASE)
+
+
+def is_hush(text: str) -> bool:
+    words = re.sub(r"[^\w\s\u0900-\u097F]", " ", text).strip()
+    return bool(words) and bool(_HUSH.fullmatch(" ".join(words.split())))
+
+
 log = logging.getLogger(__name__)
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"
