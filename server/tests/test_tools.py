@@ -212,3 +212,12 @@ async def test_a_destination_maps_cannot_find_is_reported_not_searched_near_the_
     toolbox, _ = box(StubNavigator(error=RouteNotFound("Atlantis")))
     out = await toolbox.run(call("find_places_ahead", category="food", destination="Atlantis"))
     assert out.result == {"error": "destination_not_found"}
+
+
+def test_places_worth_visiting_can_be_found():
+    # "Kurukshetra mein aur shaant jagah?" had no category, so Evon repeated the user's own place back
+    from sam.google_places import CATEGORY_QUERIES
+    assert CATEGORY_QUERIES["sights"] == "tourist attraction"
+    spec = next(t for t in TOOLS if t["function"]["name"] == "find_places_ahead")["function"]
+    assert "sights" in spec["parameters"]["properties"]["category"]["enum"]
+    assert "places to visit" in spec["description"]

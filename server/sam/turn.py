@@ -15,7 +15,7 @@ from sam.tools import TOOLS, ToolBox
 # said only when a lookup or Evon is actually slow, rotated so Sam never sounds like a recording
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
-DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाया। एक बार फिर बोलिए?"
+DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
 
 

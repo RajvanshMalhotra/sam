@@ -68,6 +68,7 @@ let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [];
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
+let peak = 0, peakAt = 0;                // best "Hey Sam" score of the last 2 s, shown under the meter
 
 function say(kind, html) {
   const div = document.createElement("div");
@@ -175,6 +176,7 @@ async function pump() {
     const speech = await vad.prob(frame);
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
     const busy = player.busy(), samJustStopped = wasBusy && !busy;
+    showWakeInfo(busy);
     wasBusy = busy;
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
@@ -204,6 +206,14 @@ async function pump() {
     showState();
   }
   pumping = false;
+}
+
+// what decides whether "Hey Sam" fires: its score, how far behind the mic we are, and whether Sam is speaking
+function showWakeInfo(busy) {
+  const now = performance.now();
+  if (wake.lastScore >= peak || now - peakAt > 2000) { peak = wake.lastScore; peakAt = now; }
+  $("wakeInfo").textContent = `“Hey Sam” best ${peak.toFixed(2)} (needs ${busy ? BARGE_IN_SCORE : wake.threshold})`
+    + ` · ${frames.length * FRAME_MS} ms behind the mic · ${busy ? "Sam speaking" : "Sam quiet"}`;
 }
 
 async function startMic() {

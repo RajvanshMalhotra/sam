@@ -18,6 +18,7 @@ CATEGORY_QUERIES: dict[str, str] = {
     "hospital": "hospital",
     "mechanic": "car repair",
     "hotel": "hotel",
+    "sights": "tourist attraction",
 }
 
 

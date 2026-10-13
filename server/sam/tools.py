@@ -39,7 +39,8 @@ TOOLS: list[dict] = [
         ["destination"]),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics or hotels.",
+        "washrooms, ATMs, hospitals, mechanics, hotels, or places to visit (sights: temples, lakes, parks, "
+        "monuments; put what they want in query, e.g. 'peaceful temple').",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
          "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but

@@ -24,3 +24,18 @@ def test_prompt_includes_mode_hint_and_trip_summary():
     p = context_note(Mode.DATE, NIGHT, "Going to Hubli, 89 km left")
     assert features(Mode.DATE).persona_hint in p
     assert "Going to Hubli, 89 km left" in p
+
+
+def test_sam_speaks_as_a_woman_because_the_voice_is_female():
+    # Timbre's Falak is a female voice; "सुन नहीं पाया" or "मैं नहीं जानता" in her voice sounds wrong
+    from sam.safety import DROWSY
+    from sam.turn import DIDNT_HEAR
+    assert "feminine" in system_prompt()
+    assert "पाई" in DIDNT_HEAR and "पाया" not in DIDNT_HEAR
+    assert "देखती" in DROWSY
+
+
+def test_sam_says_plainly_what_it_cannot_do_instead_of_inventing_a_substitute():
+    # asked to open Spotify, Evon offered "the radio", which Sam doesn't have
+    p = system_prompt()
+    assert "can't do that yet" in p
