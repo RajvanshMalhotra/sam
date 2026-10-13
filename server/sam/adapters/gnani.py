@@ -107,16 +107,19 @@ class TimbreTts:
         self._cache = Path(cache_dir)
         self._voice, self._language = voice, language
 
-    async def synthesize(self, text: str, language: str | None = None) -> AsyncIterator[bytes]:
-        language = language or self._language
-        key = json.dumps([TTS_MODEL, self._voice, language, self.sample_rate, text], ensure_ascii=False)
+    async def synthesize(self, text: str, language: str | None = None, voice: str | None = None,
+                         speed: float | None = None) -> AsyncIterator[bytes]:
+        """Sam's own voice by default; a famous line passes the voice and speed it is cast with."""
+        language, voice, speed = language or self._language, voice or self._voice, speed or 1.0
+        parts = [TTS_MODEL, voice, language, self.sample_rate, text] + ([speed] if speed != 1.0 else [])
+        key = json.dumps(parts, ensure_ascii=False)  # unchanged for Sam's voice, so the cache survives
         cached = self._cache / f"{hashlib.sha256(key.encode()).hexdigest()}.pcm"
         if cached.exists():
             yield cached.read_bytes()
             return
 
         self._meter.charge("tts", chars=len(text))
-        body = {"text": text, "voice": self._voice, "model": TTS_MODEL, "language": language, "speed": 1.0,
+        body = {"text": text, "voice": voice, "model": TTS_MODEL, "language": language, "speed": speed,
                 "audio_config": {"sample_rate": self.sample_rate, "num_channels": 1, "sample_width": 2,
                                  "encoding": "linear_pcm", "container": "raw"}}
         audio, carry, complete, event = bytearray(), b"", False, ""

@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
+from sam.references import REFERENCES, Reference
 from sam.web_search import WebSearch
 
 
@@ -38,6 +40,11 @@ TOOLS: list[dict] = [
     _fn("trip_status", "Distance and time remaining to the destination.", {}, []),
     _fn("set_mode", "Switch Sam's mode when the user asks.",
         {"mode": {"type": "string", "enum": [m.value for m in Mode]}}, ["mode"]),
+    _fn("quote_line",
+        "Say one famous line from the reference list, in character, when the moment clearly fits. "
+        "Then still answer normally. Use rarely.",
+        {"id": {"type": "string", "description": "A line id from the reference list, e.g. 'picture_baaki'"}},
+        ["id"]),
     _fn("web_search",
         "Search the web for anything not about the road: news, cricket scores, weather, facts, "
         "opening hours or events. Answer in one or two spoken sentences.",
@@ -53,14 +60,22 @@ class ToolOutcome:
     result: dict[str, Any]
     navigate: Navigate | None = None
     mode: Mode | None = None
+    quote: Reference | None = None
+
+
+QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets annoying fast
+_BY_ID = {r.id: r for r in REFERENCES}
 
 
 class ToolBox:
     def __init__(self, navigator: Navigator, search: WebSearch | None = None,
-                 spawn: Callable[[Coroutine], Any] = asyncio.create_task):
+                 spawn: Callable[[Coroutine], Any] = asyncio.create_task,
+                 clock: Callable[[], float] = time.monotonic):
         self._nav = navigator
         self._search = search
         self._spawn = spawn
+        self._clock = clock
+        self._last_quote = float("-inf")
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
@@ -68,6 +83,7 @@ class ToolBox:
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
             "web_search": self._web_search,
+            "quote_line": self._quote_line,
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
@@ -125,6 +141,15 @@ class ToolBox:
 
     async def _trip_status(self) -> ToolOutcome:
         return ToolOutcome(self._nav.status())
+
+    async def _quote_line(self, id: str) -> ToolOutcome:
+        ref = _BY_ID.get(id)
+        if ref is None:
+            return ToolOutcome({"error": "unknown_line"})
+        if self._clock() - self._last_quote < QUOTE_COOLDOWN_S:
+            return ToolOutcome({"error": "too_soon"})
+        self._last_quote = self._clock()
+        return ToolOutcome({"played": True, "note": "they just heard it; don't repeat the line"}, quote=ref)
 
     async def _web_search(self, query: str) -> ToolOutcome:
         if self._search is None:

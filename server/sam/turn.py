@@ -1,12 +1,15 @@
 import asyncio
 import json
+import unicodedata
 from typing import Any, Protocol
 
 from sam.adapters.base import LlmAdapter, ToolCall
 from sam.modes import Mode
-from sam.persona import EXAMPLES
 from sam.protocol import Navigate, Priority
+from sam.persona import EXAMPLE_MARKER, EXAMPLES
+from sam.references import REFERENCES, Reference
 from sam.speech import SentenceSplitter, TurnTimer
+from sam.speller import Speller
 from sam.tools import SLOW_TOOLS, TOOLS, ToolBox
 
 FILLER = "एक second, देखता हूँ।"
@@ -15,10 +18,20 @@ DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाया। ए
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
 
 
+def _norm(text: str) -> str:
+    """Lower-case, punctuation and spacing removed; Hindi vowel signs kept (they are not \\w)."""
+    kept = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in text)
+    return " ".join(kept.lower().split())
+
+
+_LINES = {_norm(r.line): r for r in REFERENCES}
+
+
 class TurnSink(Protocol):
     async def speak(self, text: str, priority: Priority) -> None: ...
     async def navigate(self, action: Navigate) -> None: ...
     async def mode_changed(self, mode: Mode) -> None: ...
+    async def quote(self, ref: Reference) -> None: ...
 
 
 def trim_history(history: list[dict[str, Any]], max_messages: int = 20) -> list[dict[str, Any]]:
@@ -44,8 +57,9 @@ def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
 
 class TurnRunner:
     def __init__(self, llm: LlmAdapter, toolbox: ToolBox, timer: TurnTimer, max_tool_rounds: int = 3,
-                 first_output_deadline_s: float = 1.5):
+                 first_output_deadline_s: float = 1.5, speller: Speller | None = None):
         self._llm = llm
+        self._speller = speller
         self._toolbox = toolbox
         self._timer = timer
         self._max_rounds = max_tool_rounds
@@ -57,6 +71,7 @@ class TurnRunner:
         messages = [{"role": "system", "content": system}, *EXAMPLES, *history, {"role": "user", "content": user_text}]
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
+        self._quoted: set[str] = set()
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
             text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
@@ -77,6 +92,9 @@ class TurnRunner:
                     await sink.navigate(outcome.navigate)
                 if outcome.mode:
                     await sink.mode_changed(outcome.mode)
+                if outcome.quote:
+                    self._quoted.add(outcome.quote.id)
+                    await sink.quote(outcome.quote)
                 tool_message = {"role": "tool", "tool_call_id": call.id,
                                 "content": json.dumps(outcome.result, ensure_ascii=False)}
                 messages.append(tool_message)
@@ -91,7 +109,17 @@ class TurnRunner:
         first_output = asyncio.Event()
 
         async def say(sentence: str) -> None:
+            if EXAMPLE_MARKER in sentence:           # the model borrowed a place from the worked examples
+                return
+            ref = _LINES.get(_norm(sentence))
+            if ref is not None:                      # a famous line: in character, and only once per turn
+                if ref.id not in self._quoted:
+                    self._quoted.add(ref.id)
+                    await sink.quote(ref)
+                return
             if len(said) < MAX_SENTENCES:
+                if self._speller:
+                    sentence = await self._speller.respell(sentence)
                 said.append(sentence)
                 self._timer.mark("first_sentence")
                 await sink.speak(sentence, Priority.ANSWER)

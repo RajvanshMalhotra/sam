@@ -46,5 +46,6 @@ def _beep(sample_rate: int, seconds: float, freq: float = 440.0) -> bytes:
 class FakeTts:
     sample_rate = 16000
 
-    async def synthesize(self, text: str, language: str | None = None) -> AsyncIterator[bytes]:
+    async def synthesize(self, text: str, language: str | None = None, voice: str | None = None,
+                         speed: float | None = None) -> AsyncIterator[bytes]:
         yield _beep(self.sample_rate, 0.2)

@@ -18,6 +18,8 @@ from sam.protocol import (
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
+from sam.references import Reference, casting_for
+from sam.speller import Speller
 from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
 from sam.web_search import WebSearch
 
@@ -43,7 +45,7 @@ class Session:
         self.mode = Mode.SIMPLE
         self.history: list[dict] = []
         self.timer = TurnTimer()
-        self._runner = TurnRunner(llm, ToolBox(navigator, search), self.timer)
+        self._runner = TurnRunner(llm, ToolBox(navigator, search), self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
         self._turn: asyncio.Task | None = None
         self._resume: asyncio.Task | None = None
@@ -158,7 +160,11 @@ class Session:
     # ---- TurnSink ------------------------------------------------------------
 
     async def speak(self, text: str, priority: Priority) -> None:
-        await self._speech.put((text, priority))
+        await self._speech.put((text, priority, None))
+
+    async def quote(self, ref: Reference) -> None:
+        voice, language, speed = casting_for(ref)
+        await self._speech.put((ref.line, Priority.ANSWER, {"voice": voice, "language": language, "speed": speed}))
 
     async def navigate(self, action: Navigate) -> None:
         await self._send(action)
@@ -182,13 +188,13 @@ class Session:
                         log.info("turn latency ms: %s", self.timer.marks)
                         await self._send(Latency(stages=dict(self.timer.marks)))
                     continue
-                text, priority = item
+                text, priority, cast = item
                 uid = uuid.uuid4().hex[:8]
                 await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
                                                 text=text, sample_rate=self._tts.sample_rate))
                 epoch = self._epoch
                 try:
-                    async for chunk in self._tts.synthesize(text):
+                    async for chunk in self._tts.synthesize(text, **(cast or {})):
                         if self._epoch != epoch:
                             break
                         self.timer.mark("first_audio")

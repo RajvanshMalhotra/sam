@@ -27,4 +27,5 @@ class LlmAdapter(Protocol):
 class TtsAdapter(Protocol):
     sample_rate: int
 
-    def synthesize(self, text: str, language: str | None = None) -> AsyncIterator[bytes]: ...
+    def synthesize(self, text: str, language: str | None = None, voice: str | None = None,
+                   speed: float | None = None) -> AsyncIterator[bytes]: ...

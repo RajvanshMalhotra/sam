@@ -170,6 +170,29 @@ async def test_preamble_before_a_tool_call_is_capped_too():
     assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
 
 
+async def test_sentences_are_respelled_before_they_are_spoken():
+    class UpperSpeller:
+        async def respell(self, s): return s.upper()
+    sink = RecordingSink()
+    llm = FakeLlm([[LlmEvent(text="aage hai.")]])
+    new = await TurnRunner(llm, StubToolBox({}), TurnTimer(), speller=UpperSpeller()).run("SYS", [], "?", sink)
+    assert sink.spoken == ["AAGE HAI."] and new[-1]["content"] == "AAGE HAI."
+
+
+async def test_a_catalog_line_sam_says_himself_is_spoken_in_character_and_never_twice():
+    from sam.tools import ToolBox
+    class QuoteSink(RecordingSink):
+        def __init__(self):
+            super().__init__(); self.quotes = []
+        async def quote(self, ref): self.quotes.append(ref.id)
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "quote_line", {"id": "picture_baaki"})])],
+                   [LlmEvent(text="Picture अभी बाकी है मेरे दोस्त! अरे ओ सांभा! 20 minute बचे हैं।")]])
+    sink = QuoteSink()
+    await TurnRunner(llm, ToolBox(navigator=None), TurnTimer()).run("SYS", [], "traffic khul gaya", sink)
+    assert sink.quotes == ["picture_baaki", "arre_o_sambha"]
+    assert sink.spoken == ["20 minute बचे हैं।"]
+
+
 async def test_worked_examples_come_after_the_system_prompt_but_never_enter_history():
     from sam.persona import EXAMPLES
     llm = FakeLlm([[LlmEvent(text="ठीक है।")]])
@@ -180,3 +203,17 @@ async def test_worked_examples_come_after_the_system_prompt_but_never_enter_hist
     assert sent[1:1 + len(EXAMPLES)] == EXAMPLES
     assert sent[1 + len(EXAMPLES)]["content"] == "pehle"
     assert all(m not in new for m in EXAMPLES)
+
+
+async def test_a_sentence_naming_an_example_place_is_never_spoken():
+    sink = RecordingSink()
+    llm = FakeLlm([[LlmEvent(text="अरे वाह, Sher-e-Example Dhaba तो सही निकला। चलो, आगे बढ़ते हैं।")]])
+    new = await runner(llm).run("SYS", [], "Ye dhaba toh mast nikla!", sink)
+    assert sink.spoken == ["चलो, आगे बढ़ते हैं।"]
+    assert "Example" not in new[-1]["content"]
+
+
+def test_quote_matching_keeps_hindi_vowel_signs():
+    from sam.turn import _norm
+    assert _norm("कितने आदमी थे?") != _norm("कितना आदमी था?")
+    assert _norm("Picture अभी बाकी है मेरे दोस्त!") == _norm("picture अभी बाकी है, मेरे दोस्त")

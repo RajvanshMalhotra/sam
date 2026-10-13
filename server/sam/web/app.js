@@ -62,6 +62,7 @@ class Player {
 }
 
 // ---- page state ------------------------------------------------------------------
+let connectedThisTrip = false;
 let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
 let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [];
 const endpoint = new Endpoint();
@@ -95,13 +96,13 @@ function connect() {
     send({ type: "trip.start", user_id: $("user").value.trim() || "driver", mode });
     sendContext();
   };
-  let opened = false;
-  ws.addEventListener("open", () => { opened = true; });
+  ws.addEventListener("open", () => { connectedThisTrip = true; });
   ws.onclose = () => {
     $("conn").textContent = "offline"; $("conn").classList.remove("on");
     if (!wanted) return;
-    if (!opened) { stop(); say("sys", "Couldn't connect — check the access token."); return; }
-    say("sys", "Disconnected — retrying…"); setTimeout(connect, 2000);   // like the phone
+    // a trip that never connected has a bad token; one that did just lost the server — keep trying
+    if (!connectedThisTrip) { stop(); say("sys", "Couldn't connect — check the access token."); return; }
+    $("conn").textContent = "reconnecting…"; setTimeout(connect, 2000);   // like the phone
   };
   ws.onmessage = (e) => (typeof e.data === "string" ? onMessage(JSON.parse(e.data)) : player.push(e.data));
 }
@@ -252,7 +253,7 @@ $("start").onclick = async () => {
       vad = await SileroVad.load(ort, "vad/silero_vad.onnx");
       await startMic();
     }
-    wanted = true; connect();
+    wanted = true; connectedThisTrip = false; connect();
     $("start").textContent = "End trip";
   } catch (err) {
     say("sys", `Couldn't start: ${esc(String(err))}`);
