@@ -271,3 +271,42 @@ async def test_voice_turn_shows_what_sam_heard():
     heard = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "debug.transcript"]
     assert heard == [{"type": "debug.transcript", "text": "Mysuru kitna door hai"}]
     await session.close()
+
+
+async def test_a_long_question_is_not_cut_off_by_the_transcription_timeout():
+    """The timeout covers transcription after the user stops, not how long they talk."""
+    session, wire = make(stt=FakeStt("Delhi ja rahe hain, raaste mein chai aur parathe"),
+                         llm=FakeLlm([[LlmEvent(text="ठीक है।")]]), stt_timeout=0.2)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    for _ in range(5):                                   # half a second of talking, past the 0.2 s timeout
+        await session.handle_audio(b"\x00\x01" * 1600)
+        await asyncio.sleep(0.1)
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert DIDNT_HEAR not in spoken(wire)
+    assert spoken(wire) == ["ठीक है।"]
+    await session.close()
+
+
+async def test_a_sleepy_driver_is_told_to_stop_before_anything_else():
+    from sam.safety import DROWSY
+    llm = FakeLlm([[LlmEvent(text="Deepak Tea Stall 1 km आगे है।")]])
+    session, wire = make(stt=FakeStt("yaar mujhe neend aa rahi hai"), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert spoken(wire) == [DROWSY, "Deepak Tea Stall 1 km आगे है।"]
+    assert any("sleepy" in m["content"] for m in llm.received[0] if m["role"] == "system")
+    await session.close()
+
+
+async def test_due_reminders_are_spoken_as_the_car_moves():
+    session, wire = make()
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    session._tools.due_reminders = lambda: [("Mannat Sitara", 5)]
+    await session.handle_text('{"type": "context", "lat": 12.9, "lng": 77.5, "speed_kmh": 60}')
+    await session.idle()
+    assert any("Mannat Sitara" in t and "5" in t for t in spoken(wire))
+    await session.close()

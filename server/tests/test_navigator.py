@@ -167,3 +167,14 @@ async def test_newer_start_wins_over_a_slower_earlier_start():
     release_old.set()
     await old
     assert nav.route.label == "New"
+
+
+async def test_minutes_to_a_known_place_follows_the_road():
+    nav, _ = await started()
+    await nav.find_ahead("fuel")
+    assert nav.minutes_to("ahead") == 27
+    nav.update_position((0.4, 0.0), 70.0)                 # one road point (11 km) before it
+    assert nav.minutes_to("ahead") == 9
+    assert nav.minutes_to("near") is None                 # already passed
+    with pytest.raises(UnknownPlace):
+        nav.minutes_to("nowhere")

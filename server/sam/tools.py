@@ -25,8 +25,11 @@ def _fn(name: str, description: str, properties: dict, required: list[str]) -> d
 
 TOOLS: list[dict] = [
     _fn("start_navigation",
-        "Start navigation to a destination the user names (city, area or place). Opens Google Maps.",
-        {"destination": {"type": "string", "description": "e.g. 'Hubli' or 'Lalbagh, Bengaluru'"}},
+        "Start navigation to a destination the user names (city, area or place). Opens Google Maps. If they "
+        "also want breaks on the way (chai, food, fuel...), pass stop_for and offer the suggested stops.",
+        {"destination": {"type": "string", "description": "e.g. 'Hubli' or 'Lalbagh, Bengaluru'"},
+         "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
+                      "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
         ["destination"]),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or nearby if no route). Use for any question about "
@@ -37,6 +40,11 @@ TOOLS: list[dict] = [
     _fn("add_stop",
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
+    _fn("remind_before_stop",
+        "Remind the user shortly before they reach a place found earlier (e.g. 'Mannat aane se 5 minute pehle "
+        "bata dena'). Sam speaks up by itself when the time comes.",
+        {"place_id": {"type": "string"}, "minutes_before": {"type": "integer", "description": "default 5"}},
+        ["place_id"]),
     _fn("trip_status", "Distance and time remaining to the destination.", {}, []),
     _fn("set_mode", "Switch Sam's mode when the user asks.",
         {"mode": {"type": "string", "enum": [m.value for m in Mode]}}, ["mode"]),
@@ -80,6 +88,7 @@ class ToolBox:
         self._spawn = spawn
         self._clock = clock
         self._last_quote = float("-inf")
+        self._reminders: dict[str, int] = {}  # place_id → minutes before arrival
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
@@ -88,6 +97,7 @@ class ToolBox:
             "set_mode": self._set_mode,
             "web_search": self._web_search,
             "quote_line": self._quote_line,
+            "remind_before_stop": self._remind_before_stop,
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
@@ -118,14 +128,42 @@ class ToolBox:
             waypoints=[NavPoint(lat=p.location[0], lng=p.location[1], label=p.name) for p in self._nav.stops],
         )
 
-    async def _start_navigation(self, destination: str) -> ToolOutcome:
+    async def _start_navigation(self, destination: str, stop_for: list[str] | None = None) -> ToolOutcome:
         route = await self._nav.start(destination)
         self._spawn(self._nav.prefetch())
+        self._reminders.clear()
         result = {"destination": route.label, "distance_km": round(route.distance_m / 1000),
                   "duration_minutes": round(route.duration_s / 60)}
         if route.address:
             result["address"] = route.address
+        wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES]
+        found = await asyncio.gather(*(self._nav.find_ahead(c, limit=1) for c in wanted), return_exceptions=True)
+        suggestions = [{"for": c, "place_id": hits[0].place.id, "name": _speakable(hits[0].place.name),
+                        "km_ahead": hits[0].km_ahead, "rating": hits[0].place.rating}
+                       for c, hits in zip(wanted, found) if isinstance(hits, list) and hits]
+        if suggestions:
+            result["suggested_stops"] = suggestions  # offered, not added: add_stop needs the user's yes
         return ToolOutcome(result, navigate=self._navigate())
+
+    async def _remind_before_stop(self, place_id: str, minutes_before: int = 5) -> ToolOutcome:
+        place = self._nav.place(place_id)
+        self._reminders[place_id] = max(1, int(minutes_before))
+        return ToolOutcome({"will_remind": _speakable(place.name), "minutes_before": self._reminders[place_id]})
+
+    def due_reminders(self) -> list[tuple[str, int]]:
+        """(place name, minutes away) for reminders whose time has come; each fires once."""
+        due = []
+        for place_id, before in list(self._reminders.items()):
+            try:
+                minutes = self._nav.minutes_to(place_id)
+            except Exception:
+                continue  # no GPS fix yet
+            if minutes is None:
+                del self._reminders[place_id]  # already passed
+            elif minutes <= before:
+                del self._reminders[place_id]
+                due.append((_speakable(self._nav.place(place_id).name), minutes))
+        return due
 
     async def _find_places_ahead(self, category: str, query: str | None = None) -> ToolOutcome:
         if category not in CATEGORY_QUERIES:

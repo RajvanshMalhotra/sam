@@ -130,6 +130,22 @@ class Navigator:
             for d, p in scored[:limit]
         ]
 
+    def place(self, place_id: str) -> Place:
+        if place_id not in self._known:
+            raise UnknownPlace(place_id)
+        return self._known[place_id]
+
+    def minutes_to(self, place_id: str) -> int | None:
+        """Driving minutes to a place Sam has found, along the route if there is one; None once passed."""
+        place = self.place(place_id)
+        if self.route:
+            d = distance_along_m(self.route.points, self._cum, self._route_idx(), place.location)
+            if d < 0:
+                return None
+        else:
+            d = haversine_m(self._require_position(), place.location)
+        return round(d / 1000 / self._avg_speed_kmh() * 60)
+
     def add_stop(self, place_id: str) -> Place:
         if self.route is None:
             raise NoRoute()

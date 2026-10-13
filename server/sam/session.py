@@ -19,11 +19,14 @@ from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
 from sam.references import Reference, casting_for
+from sam.safety import DROWSY, DROWSY_HINT, is_drowsy
 from sam.speller import Speller
 from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
 from sam.web_search import WebSearch
 
 log = logging.getLogger(__name__)
+REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
+MAX_LISTEN_S = 30.0  # the phone ends an utterance at 20 s; this is only a backstop
 
 ANSWER_TTL_S = 30.0
 RESUME_RETRY_S = 30.0
@@ -45,9 +48,11 @@ class Session:
         self.mode = Mode.SIMPLE
         self.history: list[dict] = []
         self.timer = TurnTimer()
-        self._runner = TurnRunner(llm, ToolBox(navigator, search), self.timer, speller=Speller(llm))
+        self._tools = ToolBox(navigator, search)
+        self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
         self._audio_bytes = 0
+        self._stt_deadline: asyncio.Timeout | None = None
         self._turn: asyncio.Task | None = None
         self._resume: asyncio.Task | None = None
         self._last_resume_at = float("-inf")
@@ -78,11 +83,15 @@ class Session:
                 self.timer.start()
                 self._audio.put_nowait(None)
                 self._audio = None
+                if self._stt_deadline is not None:
+                    self._stt_deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
         elif isinstance(msg, DebugText):
             self.timer.start()
             self._start_turn(self._run_turn(msg.text))
         elif isinstance(msg, Context):
             self._on_context(msg)
+            for name, minutes in self._tools.due_reminders():
+                await self.speak(REMINDER.format(name=name, minutes=minutes), Priority.ANSWER)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
@@ -130,7 +139,11 @@ class Session:
                 yield chunk
 
         try:
-            async with asyncio.timeout(self._stt_timeout):
+            # the user may talk as long as the phone allows; the timeout starts once they stop (audio.end)
+            async with asyncio.timeout(self._stt_timeout + MAX_LISTEN_S) as deadline:
+                self._stt_deadline = deadline
+                if self._audio is not queue:                 # audio.end already arrived
+                    deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
                 text = await self._stt.transcribe(chunks())
         except Exception:
             log.exception("speech-to-text failed")
@@ -145,6 +158,9 @@ class Session:
     async def _run_turn(self, text: str) -> None:
         try:
             system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary())
+            if is_drowsy(text):
+                await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
+                context = f"{context}\n{DROWSY_HINT}"
             async with asyncio.timeout(self._turn_timeout):
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context)
             self.history = trim_history(self.history + new)
