@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="24dp" android:gravity="center_horizontal"
+    android:background="#B71C1C">
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="SOS" android:textSize="40sp" android:textStyle="bold" android:textColor="#FFFFFF" />
+    <TextView android:id="@+id/sosCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textSize="88sp" android:textStyle="bold" android:textColor="#FFFFFF" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <TextView android:id="@+id/sosStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="18sp" android:textColor="#FFFFFF" />
+    </ScrollView>
+    <Button android:id="@+id/sosCancel" android:layout_width="match_parent" android:layout_height="120dp"
+        android:text="Cancel (I am OK)" android:textSize="28sp" android:textStyle="bold"
+        android:backgroundTint="#FFFFFF" android:textColor="#B71C1C" />
+    <Button android:id="@+id/call112" android:layout_width="match_parent" android:layout_height="72dp"
+        android:layout_marginTop="12dp" android:text="Call 112" android:textSize="22sp" />
+    <Button android:id="@+id/sosClose" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:text="Close" android:visibility="gone" />
+</LinearLayout>

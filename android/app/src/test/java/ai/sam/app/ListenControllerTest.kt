@@ -70,6 +70,20 @@ class ListenControllerTest {
         repeat(100) { assertEquals(emptyList<Command>(), frame(0.3f)) }   // loud but not speech
     }
 
+    @Test fun resetForACallEndsAStreamingTurnAndWaitsForHeySamAgain() {
+        frame(SPEECH, wake = 0.6f)
+        assertTrue(c.reset())
+        assertEquals(State.IDLE, c.state)
+        assertEquals(emptyList<Command>(), frame(SPEECH))   // talking on the phone after the call is not a turn
+        assertFalse(c.reset())
+    }
+
+    @Test fun resetClosesTheFollowUpWindow() {
+        samSpeaksThenStops()
+        c.reset()
+        repeat(5) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
+    }
+
     @Test fun pcmBytesAreLittleEndian() {
         assertArrayEquals(byteArrayOf(0x34, 0x12, 0xFF.toByte(), 0xFF.toByte()),
             ListenController.toBytes(shortArrayOf(0x1234, -1)))

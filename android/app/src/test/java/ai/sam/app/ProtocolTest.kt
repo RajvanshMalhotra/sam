@@ -36,6 +36,10 @@ class ProtocolTest {
         assertNull(Codec.decode("not json"))
     }
 
+    @Test fun decodesSosRequest() {
+        assertEquals(SosRequest, Codec.decode("""{"type":"sos.request"}"""))
+    }
+
     @Test fun decodesTranscript() {
         assertEquals(Transcript("Mysuru kitna door hai"),
             Codec.decode("""{"type":"debug.transcript","text":"Mysuru kitna door hai"}"""))

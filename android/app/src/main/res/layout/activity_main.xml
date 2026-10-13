@@ -18,6 +18,27 @@
             android:layout_height="wrap_content" android:text="Stop" />
     </LinearLayout>
 
+    <Button android:id="@+id/sos" android:layout_width="match_parent" android:layout_height="72dp"
+        android:text="SOS" android:textSize="28sp" android:textStyle="bold"
+        android:backgroundTint="#B71C1C" android:textColor="#FFFFFF" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="8dp" android:text="Emergency contacts (kept only on this phone)" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/contactsList" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <EditText android:id="@+id/contactNumber" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:hint="Phone number" android:inputType="phone" />
+        <Button android:id="@+id/addNumber" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Add" />
+        <Button android:id="@+id/pickContact" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="From contacts" />
+    </LinearLayout>
+    <TextView android:id="@+id/safetyStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="12sp" />
+    <Button android:id="@+id/safetyPermissions" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Allow SOS permissions" />
+
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
         <EditText android:id="@+id/debugText" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:hint="Type to Sam (dev)" android:inputType="text" />

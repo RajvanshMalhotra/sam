@@ -16,6 +16,10 @@ object SamState {
     val running = MutableStateFlow(false)
     val debugText = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val modeRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** TelephonyManager's EXTRA_STATE ("IDLE" / "RINGING" / "OFFHOOK"), kept by CallReceiver. */
+    val callState = MutableStateFlow("IDLE")
+    /** Latest GPS fix while a trip runs, for the SOS message. */
+    @Volatile var lastLocation: android.location.Location? = null
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     fun log(line: String) = _log.update { (it + "${clock.format(Date())}  $line").takeLast(100) }

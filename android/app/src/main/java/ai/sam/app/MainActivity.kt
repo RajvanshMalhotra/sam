@@ -1,6 +1,7 @@
 package ai.sam.app
 
 import ai.sam.app.core.SamState
+import ai.sam.app.safety.SafetySection
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -24,6 +25,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var token: EditText
     private lateinit var user: EditText
     private lateinit var mode: Spinner
+    private val safety = SafetySection(this)
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.all { it }) startSam() else SamState.log("permissions denied: $granted")
@@ -50,6 +52,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.start).setOnClickListener { requestAndStart() }
         findViewById<Button>(R.id.stop).setOnClickListener { stopService(Intent(this, SamService::class.java)) }
+        safety.bind()
         val debug = findViewById<EditText>(R.id.debugText)
         findViewById<Button>(R.id.send).setOnClickListener {
             debug.text.toString().takeIf { it.isNotBlank() }?.let { SamState.debugText.tryEmit(it) }
@@ -65,6 +68,11 @@ class MainActivity : AppCompatActivity() {
                 mode.setSelection(modes.indexOf(m).coerceAtLeast(0))
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        safety.refresh()   // permissions may have changed in Settings meanwhile
     }
 
     private fun requestAndStart() {
