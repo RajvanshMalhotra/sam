@@ -69,6 +69,7 @@ async def test_start_navigation_returns_summary_navigate_action_and_prefetches()
     out = await toolbox.run(call("start_navigation", destination="Hubli"))
     assert out.result == {"destination": "Hubli", "distance_km": 111, "duration_minutes": 90}
     assert out.navigate.destination.label == "Hubli" and out.navigate.waypoints == []
+    assert out.navigate.path == ROAD          # the test page drives the car along it
     assert len(spawned) == 1
     for coro in spawned:
         coro.close()
@@ -235,3 +236,10 @@ async def test_the_town_the_car_is_already_in_is_not_a_destination():
         out = await toolbox.run(call("find_places_ahead", category="fuel", destination=town))
         assert nav.route is None and out.navigate is None and "route" not in out.result and not spawned
         assert out.result["places"]
+
+
+def test_a_long_route_is_thinned_for_the_phone_but_keeps_both_ends():
+    from sam.tools import thin
+    road = [(i / 10000, 0.0) for i in range(5001)]
+    path = thin(road)
+    assert len(path) <= 400 and path[0] == road[0] and path[-1] == road[-1]

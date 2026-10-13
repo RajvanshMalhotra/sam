@@ -90,6 +90,7 @@ class Navigate(BaseModel):
     type: Literal["navigate"] = "navigate"
     destination: NavPoint
     waypoints: list[NavPoint]
+    path: list[tuple[float, float]] = []  # the route's shape, thinned; the test page drives along it
 
 
 class ModeChanged(BaseModel):

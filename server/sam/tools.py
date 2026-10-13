@@ -127,7 +127,13 @@ QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets an
 _BY_ID = {r.id: r for r in REFERENCES}
 
 
-def _speakable(name: str) -> str:
+def thin(points: list, most: int = 400) -> list:
+    """Every n-th point of a route, ends kept: enough to follow the road, small enough to send."""
+    step = max(1, -(-len(points) // most))
+    return points[::step] if (len(points) - 1) % step == 0 else points[::step] + [points[-1]]
+
+
+def speakable(name: str) -> str:
     """ALL-CAPS names ("CHAI AND COFFEE HOUSE") get spelled out letter by letter by Timbre."""
     return name.title() if name.isupper() else name
 
@@ -191,6 +197,7 @@ class ToolBox:
         return Navigate(
             destination=NavPoint(lat=route.destination[0], lng=route.destination[1], label=route.label),
             waypoints=[NavPoint(lat=p.location[0], lng=p.location[1], label=p.name) for p in self._nav.stops],
+            path=thin(route.points),
         )
 
     async def _start_navigation(self, destination: str, stop_for: list[str] | None = None) -> ToolOutcome:
@@ -203,7 +210,7 @@ class ToolBox:
             result["address"] = route.address
         wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES]
         found = await asyncio.gather(*(self._nav.find_ahead(c, limit=1) for c in wanted), return_exceptions=True)
-        suggestions = [{"for": c, "place_id": hits[0].place.id, "name": _speakable(hits[0].place.name),
+        suggestions = [{"for": c, "place_id": hits[0].place.id, "name": speakable(hits[0].place.name),
                         "km_ahead": hits[0].km_ahead, "rating": hits[0].place.rating}
                        for c, hits in zip(wanted, found) if isinstance(hits, list) and hits]
         if suggestions:
@@ -232,7 +239,7 @@ class ToolBox:
                 return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
             found = ahead.place
         self._reminders[found.id] = max(1, int(self.said_minutes or minutes_before))
-        result |= {"will_remind": _speakable(found.name), "minutes_before": self._reminders[found.id]}
+        result |= {"will_remind": speakable(found.name), "minutes_before": self._reminders[found.id]}
         return ToolOutcome(result, navigate=navigate)
 
     def due_reminders(self) -> list[tuple[str, int]]:
@@ -247,7 +254,7 @@ class ToolBox:
                 del self._reminders[place_id]  # already passed
             elif minutes <= before:
                 del self._reminders[place_id]
-                due.append((_speakable(self._nav.place(place_id).name), minutes))
+                due.append((speakable(self._nav.place(place_id).name), minutes))
         return due
 
     async def _find_places_ahead(self, category: str, query: str | None = None,
@@ -263,7 +270,7 @@ class ToolBox:
         if not found:
             return ToolOutcome({**result, "places": [], "note": "nothing found ahead"}, navigate=navigate)
         result["places"] = [
-            {"place_id": a.place.id, "name": _speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
+            {"place_id": a.place.id, "name": speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
              "open_now": a.place.open_now, "rating": a.place.rating}
             for a in found
         ]

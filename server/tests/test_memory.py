@@ -180,3 +180,10 @@ async def test_sam_can_tell_the_user_what_it_remembers_and_forget_on_request():
     assert (await box.run(ToolCall("c2", "forget_memory", {"memory_id": "s1"}))).result == {"forgotten": "s1"}
     assert (await box.run(ToolCall("c3", "forget_memory", {"everything": True}))).result == {"forgotten": "everything"}
     assert fake.deleted == ["s1", "all:u"]
+
+
+async def test_an_observed_fact_is_stored_as_is_and_still_screened():
+    fake = FakeMem0()
+    await Mem0Memory(fake).note("u", "Stopped at Suraj Dhaba on the way to Delhi")
+    await Mem0Memory(fake).note("u", "Stopped at SBI bank account branch")      # never kept: money
+    assert fake.added == [([{"role": "user", "content": "Stopped at Suraj Dhaba on the way to Delhi"}], "u")]

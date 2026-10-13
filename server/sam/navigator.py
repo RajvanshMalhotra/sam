@@ -140,6 +140,10 @@ class Navigator:
             for d, p in scored[:limit]
         ]
 
+    def known_places(self) -> list[Place]:
+        """Every place Sam has found this trip: the only places a stop can count as a visit to."""
+        return list(self._known.values())
+
     def place(self, place_id: str) -> Place:
         if place_id not in self._known:
             raise UnknownPlace(place_id)

@@ -69,6 +69,7 @@ def keep_fact(fact: str) -> bool:
 class Memory(Protocol):
     async def recall(self, user_id: str, query: str) -> list[str]: ...
     async def remember(self, user_id: str, user_text: str) -> None: ...
+    async def note(self, user_id: str, fact: str) -> None: ...
     async def list(self, user_id: str) -> list[tuple[str, str]]: ...
     async def forget(self, user_id: str, memory_id: str | None = None) -> None: ...
 
@@ -78,6 +79,9 @@ class NoMemory:
         return []
 
     async def remember(self, user_id: str, user_text: str) -> None:
+        return None
+
+    async def note(self, user_id: str, fact: str) -> None:
         return None
 
     async def list(self, user_id: str) -> list[tuple[str, str]]:
@@ -133,6 +137,17 @@ class Mem0Memory:
                     log.info("memory: dropped a fact that isn't needed for trips")
         except Exception:
             log.exception("memory: could not store an exchange")
+
+    async def note(self, user_id: str, fact: str) -> None:
+        """A fact Sam observed itself ("Stopped at Suraj Dhaba"), stored as is: there is nothing to extract."""
+        if not keep_fact(fact):
+            return
+        expires = (dt.date.today() + dt.timedelta(days=KEEP_DAYS)).isoformat()
+        try:
+            await self._mem0.add([{"role": "user", "content": fact}], user_id=user_id, expiration_date=expires,
+                                 infer=False)
+        except Exception:
+            log.exception("memory: could not store an observed fact")
 
     async def list(self, user_id: str) -> list[tuple[str, str]]:
         found = await self._mem0.get_all(filters={"user_id": user_id}, top_k=100)

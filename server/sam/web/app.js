@@ -121,6 +121,7 @@ function onMessage(m) {
       const stops = m.waypoints.map((w) => esc(w.label)).join(", ");
       say("sys", `Navigation → <a href="${url}" target="_blank" rel="noopener">${esc(m.destination.label)}</a>${stops ? ` via ${stops}` : ""}`);
       route = [...m.waypoints, m.destination].map(p).join("+to:");
+      drive.load(m.path || [], m.waypoints);
       showMap();
       break;
     }
@@ -142,16 +143,65 @@ function showMap() {
   if (src !== mapShown) { $("map").src = src; mapShown = src; }
 }
 
+// ---- simulated drive: the car follows the real route, so reminders and stops can be tried at a desk ----
+const FAST_FORWARD = 10;          // the car moves 10× the speed on the slider
+const STOP_PAUSE_S = 150;         // parked this long at an added stop (the server counts a visit after 120 s)
+const AT_STOP_M = 150;
+function metres(a, b) {
+  const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) * r / 2), y = (b[0] - a[0]) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+const drive = {
+  path: [], stops: [], on: false, at: null, i: 0, parkedUntil: 0, km: 0,
+  load(path, stops) {
+    const fresh = !this.on;
+    this.path = path; this.stops = stops.map((s) => ({ ...s, done: false }));
+    if (fresh) { this.i = 0; this.at = path[0] || null; this.km = 0; }
+    else if (path.length) {   // a new route or an added stop while driving: carry on from the nearest point
+      let best = 0;
+      path.forEach((q, k) => { if (metres(this.at, q) < metres(this.at, path[best])) best = k; });
+      this.i = best;
+    }
+    $("drive").disabled = path.length < 2;
+  },
+  toggle() {
+    this.on = !this.on && this.path.length > 1;
+    if (this.on && !this.at) this.at = this.path[0];
+    $("drive").textContent = this.on ? "Stop driving" : "Drive along route";
+  },
+  tick(seconds) {                 // move along the path; returns the speed to report
+    if (!this.on) return null;
+    if (Date.now() < this.parkedUntil) return 0;
+    let left = Number($("speed").value) / 3.6 * seconds * FAST_FORWARD;
+    while (left > 0 && this.i < this.path.length - 1) {
+      const next = this.path[this.i + 1], d = metres(this.at, next);
+      if (d <= left) { left -= d; this.km += d / 1000; this.at = next; this.i += 1; }
+      else { const f = left / d; this.at = [this.at[0] + (next[0] - this.at[0]) * f, this.at[1] + (next[1] - this.at[1]) * f]; this.km += left / 1000; left = 0; }
+      const stop = this.stops.find((s) => !s.done && metres(this.at, [s.lat, s.lng]) < AT_STOP_M);
+      if (stop) {
+        stop.done = true; this.parkedUntil = Date.now() + STOP_PAUSE_S * 1000;
+        say("sys", `Parked at ${esc(stop.label)} for ${STOP_PAUSE_S / 60} min`); return 0;
+      }
+    }
+    if (this.i >= this.path.length - 1) { say("sys", "Arrived."); this.toggle(); return 0; }
+    return Number($("speed").value);
+  },
+};
+$("drive").onclick = () => drive.toggle();
+
 // ---- location (sent every 2 s, like the phone) ---------------------------------------
 let gps = null;
 function position() {
+  if (drive.on && drive.at) return { lat: drive.at[0], lng: drive.at[1], speed: drive.speed ?? 0 };
   const v = $("place").value, speed = Number($("speed").value);
   if (v !== "gps") { const [lat, lng] = v.split(",").map(Number); return { lat, lng, speed }; }
   return gps && { lat: gps.latitude, lng: gps.longitude, speed: gps.speed != null ? gps.speed * 3.6 : speed };
 }
 function sendContext() {
+  if (drive.on) drive.speed = drive.tick(2);
   const p = position();
-  $("where").textContent = p ? `Sending ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} at ${Math.round(p.speed)} km/h` : "Waiting for this device's location…";
+  $("where").textContent = p ? `Sending ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} at ${Math.round(p.speed)} km/h`
+    + (drive.on ? ` · driven ${drive.km.toFixed(1)} km` : "") : "Waiting for this device's location…";
   if (p) send({ type: "context", lat: p.lat, lng: p.lng, speed_kmh: p.speed, heading: 0, is_parked: p.speed < 2 });
   if (!route) showMap();
 }
@@ -237,7 +287,7 @@ async function startMic() {
 
 // ---- controls ------------------------------------------------------------------------
 function stop() {
-  wanted = false; state = "idle"; route = null; ws?.close(); $("start").textContent = "Start trip"; showState();
+  wanted = false; state = "idle"; route = null; if (drive.on) drive.toggle(); drive.load([], []); ws?.close(); $("start").textContent = "Start trip"; showState();
 }
 try { $("token").value = localStorage.getItem("sam.token") || ""; } catch {}
 setMode("simple");

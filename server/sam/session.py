@@ -18,7 +18,7 @@ from sam.protocol import (
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, spoken_minutes
+from sam.tools import ToolBox, asks_for_reminder, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import Memory, NoMemory
 from sam.triplog import TripLog
@@ -26,10 +26,13 @@ from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
 from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
+from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
 log = logging.getLogger(__name__)
 REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
+HOW_WAS_IT = "{name} कैसा लगा?"
+ANSWER_WINDOW_S = 60.0  # a reply this soon after "कैसा लगा?" is about that place
 MAX_LISTEN_S = 30.0  # the phone ends an utterance at 20 s; this is only a backstop
 
 ANSWER_TTL_S = 30.0
@@ -55,6 +58,8 @@ class Session:
         self.timer = TurnTimer()
         self._memory = memory or NoMemory()
         self._remembering: asyncio.Task | None = None
+        self._visits = VisitWatch(clock=clock)
+        self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory,
                               user=lambda: self.trip.user_id if self.trip else "")
@@ -102,6 +107,8 @@ class Session:
             for name, minutes in self._tools.due_reminders():
                 self._log("reminder_fired", place=name)
                 await self.speak(REMINDER.format(name=name, minutes=minutes), Priority.ANSWER)
+            if visit := self._visits.update((msg.lat, msg.lng), msg.speed_kmh, self._nav.known_places()):
+                await self._on_visit(*visit)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
@@ -141,6 +148,17 @@ class Session:
             await self._nav.start(destination)
         except Exception:
             log.exception("could not rebuild route to %s", destination)
+
+    async def _on_visit(self, kind: str, place) -> None:
+        """Learnt by watching, with nobody telling Sam: a stop at a place it found is remembered, and on
+        driving off Sam asks once how it was (Trip mode only: Simple answers only, Date stays near-silent)."""
+        if kind == "arrived":
+            self._log("stop_visited")
+            to = f" on the way to {self._nav.route.label}" if self._nav.route else ""
+            self._remembering = asyncio.create_task(self._memory.note(self.trip.user_id, f"Stopped at {place.name}{to}"))
+        elif self.mode is Mode.TRIP:
+            self._asked_about = (place.name, self._clock())
+            await self.speak(HOW_WAS_IT.format(name=speakable(place.name)), Priority.SUGGESTION)
 
     # ---- turns ---------------------------------------------------------------
 
@@ -204,7 +222,7 @@ class Session:
             self.history = trim_history(self.history + new)
             reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
             if reply:   # learned in the background; never holds up the answer
-                self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, text))
+                self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, self._about(text)))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -217,6 +235,13 @@ class Session:
         self._log("safety_alert", kind="sos")
         await self._send(SosRequest())
         await self.speak(SOS, Priority.SAFETY)
+
+    def _about(self, text: str) -> str:
+        """"bahut achhi thi" means nothing to memory on its own; right after "कैसा लगा?" it is about that place."""
+        asked, self._asked_about = self._asked_about, None
+        if asked and self._clock() - asked[1] <= ANSWER_WINDOW_S:
+            return f"About {asked[0]}: {text}"
+        return text
 
     def _trip_summary(self) -> str | None:
         if self._nav.route is None:

@@ -427,3 +427,46 @@ async def test_the_session_hands_the_spoken_minutes_to_the_toolbox():
     await session.idle()
     assert session._tools.said_minutes is None
     await session.close()
+
+
+class Tick:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+async def visit_suraj_dhaba(mode, answer=None):
+    """The car parks two minutes at a dhaba Sam found, then drives off."""
+    from test_memory import FakeMem0
+    from sam.memory import Mem0Memory
+    mem0, clock = FakeMem0(), Tick()
+    llm = FakeLlm([[LlmEvent(text="अरे वाह!")]])
+    session, wire = make(llm=llm, memory=Mem0Memory(mem0), clock=clock)
+    await session.handle_text(json.dumps({"type": "trip.start", "user_id": "rajvansh", "mode": mode}))
+    await session.handle_text('{"type": "context", "lat": 1.0, "lng": 0.0, "speed_kmh": 0}')
+    await session._nav.find_ahead("food", "Suraj Dhaba")          # Sam found it earlier in the trip
+    clock.t += 130
+    await session.handle_text('{"type": "context", "lat": 1.0, "lng": 0.0, "speed_kmh": 0}')
+    await session.handle_text('{"type": "context", "lat": 1.001, "lng": 0.0, "speed_kmh": 40}')
+    if answer:
+        await session.idle()                                       # they hear the question, then answer
+        clock.t += 10
+        await session.handle_text(json.dumps({"type": "debug.text", "text": answer}))
+    await session.idle()
+    await asyncio.sleep(0)
+    await session.close()
+    return mem0, wire
+
+
+async def test_a_stop_at_a_place_sam_found_is_remembered_without_anyone_saying_so():
+    mem0, wire = await visit_suraj_dhaba("simple")
+    assert ([{"role": "user", "content": "Stopped at Suraj Dhaba"}], "rajvansh") in mem0.added
+    assert spoken(wire) == []                      # Simple mode: watched, never asked
+
+
+async def test_in_trip_mode_sam_asks_how_it_was_and_files_the_answer_under_that_place():
+    mem0, wire = await visit_suraj_dhaba("trip", answer="chai bahut achhi thi")
+    assert "Suraj Dhaba कैसा लगा?" in spoken(wire)
+    assert ([{"role": "user", "content": "About Suraj Dhaba: chai bahut achhi thi"}], "rajvansh") in mem0.added
