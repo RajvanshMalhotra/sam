@@ -21,7 +21,7 @@ from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox, asks_for_reminder, speakable, spoken_minutes
 from sam.towns import nearest_town
-from sam.memory import Memory, NoMemory
+from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
@@ -239,6 +239,10 @@ class Session:
             await self._sos()
             await self._speech.put(_LATENCY_REPORT)
             return
+        if forgets_everything(text):
+            await self._forget_all()
+            await self._speech.put(_LATENCY_REPORT)
+            return
         try:
             pos = self._nav.position
             system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary(),
@@ -271,6 +275,15 @@ class Session:
         self._log("safety_alert", kind="sos")
         await self._send(SosRequest())
         await self.speak(SOS, Priority.SAFETY)
+
+    async def _forget_all(self) -> None:
+        """Fixed phrase, no LLM turn: memory and this trip's conversation go, and nothing learning is left running."""
+        if self._remembering and not self._remembering.done():
+            self._remembering.cancel()                   # or a fact still being saved lands after the wipe
+        self.history = []
+        await self._memory.forget(self.trip.user_id)
+        self._log("memory_forgotten")
+        await self.speak(FORGOT_ALL, Priority.ANSWER)
 
     def _about(self, text: str) -> str:
         """"bahut achhi thi" means nothing to memory on its own; right after "कैसा लगा?" it is about that place."""

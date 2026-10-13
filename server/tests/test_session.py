@@ -470,3 +470,27 @@ async def test_in_trip_mode_sam_asks_how_it_was_and_files_the_answer_under_that_
     mem0, wire = await visit_suraj_dhaba("trip", answer="chai bahut achhi thi")
     assert "Suraj Dhaba कैसा लगा?" in spoken(wire)
     assert ([{"role": "user", "content": "About Suraj Dhaba: chai bahut achhi thi"}], "rajvansh") in mem0.added
+
+
+async def test_forget_everything_wipes_memory_without_asking_evon():
+    # Evon called forget_memory for a bare "sab bhul jao" 2 times in 6 and once said "मैं सब भूल गई"
+    # without deleting anything (2026-10-14), so a privacy request is a fixed phrase, like SOS
+    from sam.memory import FORGOT_ALL, NoMemory
+
+    class Recording(NoMemory):
+        forgot: list = []
+
+        async def forget(self, user_id, memory_id=None):
+            self.forgot.append((user_id, memory_id))
+
+    memory, llm = Recording(), FakeLlm([[LlmEvent(text="Achha.")]])
+    session, wire = make(llm=llm, memory=memory)
+    await session.handle_text('{"type": "trip.start", "user_id": "rajvansh"}')
+    await session.handle_text('{"type": "debug.text", "text": "mujhe momos pasand hai"}')
+    await session.idle()
+    await session.handle_text('{"type": "debug.text", "text": "sab bhul jao"}')
+    await session.idle()
+    assert memory.forgot == [("rajvansh", None)]
+    assert spoken(wire)[-1] == FORGOT_ALL and len(llm.received) == 1
+    assert session.history == []                       # this trip's talk goes too
+    await session.close()

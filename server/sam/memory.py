@@ -40,6 +40,24 @@ def is_sensitive(text: str) -> bool:
     return bool(_SENSITIVE.search(text))
 
 
+# "Forget everything" is a fixed phrase, never the LLM: Evon called forget_memory for a bare "sab bhul jao"
+# 2 times in 6, and once said "मैं सब भूल गई" without deleting anything. Forgetting one fact
+# ("cheesecake wali baat bhool jao") still goes to Evon, which has to look up which one.
+FORGOT_ALL = "ठीक है, मैंने आपके बारे में सब भुला दिया।"
+_FORGET_ALL = re.compile(
+    r"\b(?:sab|sab\s*kuch|sabkuch|saara|saari\s+baatein|everything)\s+(?:bhool|bhul)\s*(?:jao|jaao|ja|jaiye|jaaiye)\b"
+    r"|सब\s*(?:कुछ\s*)?भूल\s*(?:जाओ|जाइए|जा)(?!\S)"
+    r"|\bforget\s+(?:everything|all|about\s+me)\b"
+    r"|\bmemory\s+(?:delete|clear|erase|mita|saaf)\s*(?:kar\s*do|kardo|karo|kijiye|karein|करो|कर\s*दो)?(?!\S)"
+    r"|(?:मेरी\s*)?memory\s+(?:delete|clear)\s*(?:करो|कर\s*दो|कीजिए)",
+    re.IGNORECASE)
+_KEEP_IT = re.compile(r"(?:bhool|bhul|भूल|delete|clear)\s*\S*\s+(?:mat|nahi|nahin|मत|नहीं)\b", re.IGNORECASE)
+
+
+def forgets_everything(text: str) -> bool:
+    return bool(_FORGET_ALL.search(text)) and not _KEEP_IT.search(text)
+
+
 TRIP_ONLY = """You are the memory of Sam, an in-car co-passenger. You only see what the user said. Keep ONLY lasting facts
 about the user that will still help on a FUTURE road trip, in the user's own meaning:
 - food and drink likes, dislikes and dietary needs ("vegetarian", "likes Big Chill cheesecake", "no paneer");

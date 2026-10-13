@@ -142,6 +142,8 @@ const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
 let peak = 0, peakAt = 0;                // best "Hey Sam" score of the last 2 s, shown under the meter
+let almost = 0;                          // best score of a "Hey Sam" that didn't fire, logged when it ends
+const ALMOST = 0.15;
 
 function say(kind, html) {
   const div = document.createElement("div");
@@ -303,6 +305,7 @@ async function pump() {
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
     const busy = player.busy(), samJustStopped = wasBusy && !busy;
     showWakeInfo(busy);
+    noteNearMiss(heard, busy);
     wasBusy = busy;
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
@@ -344,6 +347,16 @@ function showWakeInfo(busy) {
   if (wake.lastScore >= peak || now - peakAt > 2000) { peak = wake.lastScore; peakAt = now; }
   $("wakeInfo").textContent = `“Hey Sam” best ${peak.toFixed(2)} (needs ${busy ? BARGE_IN_SCORE : wake.threshold})`
     + ` · ${frames.length * FRAME_MS} ms behind the mic · ${busy ? "Sam speaking" : "Sam quiet"}`;
+}
+
+// a "Hey Sam" that scored but didn't fire goes in the log, so a miss can be told from not being heard at all
+function noteNearMiss(heard, busy) {
+  if (heard || state === "streaming") { almost = 0; return; }
+  if (wake.lastScore >= ALMOST) { almost = Math.max(almost, wake.lastScore); return; }
+  if (almost && wake.lastScore < ALMOST / 2) {
+    say("sys", `Almost “Hey Sam”: scored ${almost.toFixed(2)}, needs ${busy ? BARGE_IN_SCORE : wake.threshold}`);
+    almost = 0;
+  }
 }
 
 async function startMic() {

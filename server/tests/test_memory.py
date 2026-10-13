@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from sam.memory import Mem0Memory, NoMemory, is_sensitive
+from sam.memory import Mem0Memory, NoMemory, forgets_everything, is_sensitive
 
 
 class FakeMem0:
@@ -187,3 +187,21 @@ async def test_an_observed_fact_is_stored_as_is_and_still_screened():
     await Mem0Memory(fake).note("u", "Stopped at Suraj Dhaba on the way to Delhi")
     await Mem0Memory(fake).note("u", "Stopped at SBI bank account branch")      # never kept: money
     assert fake.added == [([{"role": "user", "content": "Stopped at Suraj Dhaba on the way to Delhi"}], "u")]
+
+
+FORGET_ALL = ["sab bhul jao", "Sam sab bhool jao", "सब भूल जाओ", "sab kuch bhool jao", "सब कुछ भूल जाइए",
+              "mere baare mein sab bhool jao", "jo bhi yaad hai sab bhul jaao", "Sam, forget everything",
+              "meri memory delete kar do", "saari memory clear karo", "मेरी memory delete करो"]
+NOT_FORGET_ALL = ["cheesecake wali baat bhool jao", "main sab bhool gaya", "kya tum sab bhool gayi?",
+                  "sab yaad rakhna", "kuch mat bhoolna", "chalo sab bhool jaate hain aur chai peete hain",
+                  "phone ki memory full hai", "sab bhool jao mat"]
+
+
+@pytest.mark.parametrize("text", FORGET_ALL)
+def test_asking_to_forget_everything_is_a_fixed_phrase(text):
+    assert forgets_everything(text)
+
+
+@pytest.mark.parametrize("text", NOT_FORGET_ALL)
+def test_one_fact_or_talk_about_forgetting_is_not_a_wipe(text):
+    assert not forgets_everything(text)
