@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     use_echo_llm: bool = False
     fake_transcript: str = ""  # dev only: what FakeStt "hears" when no Gnani key is set
     gnani_api_key: str = ""     # one key for Prisma STT and Timbre TTS; empty → stand-ins
-    gnani_daily_call_limit: int = 150  # hard cap: our Gnani credit is small
+    gnani_daily_call_limit: int = 1000  # runaway guard: ~₹0.18 a call, 5k credits (2026-10-13) → ≥27 days at the cap
     gnani_usage_log: str = "var/gnani_usage.jsonl"
     stt_language: str = "en-IN"  # Prisma en-IN takes Hindi–English mixed speech, writes Latin script
     tts_voice: str = "Falak"     # picked by ear from the Timbre catalog (2026-10-13)
