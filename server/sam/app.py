@@ -1,5 +1,8 @@
+import asyncio
+import io
 import logging
 import secrets
+import signal
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +27,16 @@ WEB_DIR = Path(__file__).parent / "web"
 ASSETS = Path(__file__).parents[2] / "android/app/src/main/assets"  # same models as the phone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+log = logging.getLogger(__name__)
+
+
+def _dump_tasks() -> None:
+    for task in asyncio.all_tasks():
+        buf = io.StringIO()
+        task.print_stack(limit=10, file=buf)
+        log.warning("task %s\n%s", task.get_name(), buf.getvalue())
 
 
 @dataclass
@@ -59,6 +72,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             return
         if len(settings.access_token) < 16 or settings.access_token == "dev-token":
             raise RuntimeError("Set SAM_ACCESS_TOKEN (16+ random characters) before starting the server")
+        # `kill -USR1 <pid>` logs where every task is waiting, for diagnosing a stuck turn
+        asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, _dump_tasks)
         async with httpx.AsyncClient() as http:
             store = await PgTripStore.connect(settings.database_url) if settings.database_url else MemoryTripStore()
             llm = EchoLlm() if settings.use_echo_llm else OpenAICompatLlm(
