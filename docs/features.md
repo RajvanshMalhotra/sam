@@ -101,12 +101,20 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Feature | Status |
 |---|---|
 | Sleepy driver gets a fixed, firm stop-and-rest line first, then Sam finds a place to stop | Built |
+| SOS by the big red button or by voice ("SOS", "emergency", "accident ho gaya", "madad bhejo", Devanagari too); fixed phrases, never the LLM; "emergency exit kahan hai" or someone else's accident doesn't trigger it | Built |
+| 10-second countdown on a full-screen SOS page (shows over the lock screen) with a big Cancel; beeps each second; Sam says what's about to happen | Built |
+| SOS alert: SMS with a Google Maps link to every emergency contact, then a call to the first one on speaker (cellular, no data needed); falls back to one-tap screens if a permission is refused | Built |
+| 112 never dialled automatically; a "Call 112" button on the SOS screen (Android makes it one more tap) | Built |
+| Emergency contacts kept only on the phone: pick from contacts or type a number; "+91 98450-12345" matches "098450 12345" | Built |
+| Emergency contacts' calls answered for you during a trip, after about two rings | Built (speaker can't be forced on Android 12+ unless the car's Bluetooth takes the call) |
+| After an SOS, every incoming call answered for 30 minutes (police and ambulance call back from unknown numbers) | Built |
+| Sam goes quiet and stops listening during any call, phone or WhatsApp-style, and comes back after it | Built |
 | Guardian decides *when* Sam may speak: holds answers during turns, mutes suggestions above 90 km/h, drops stale ones | Designed (spec §6.4) |
-| Crash check: impact + sudden stop + no movement + no answer to a 20 s voice check | Designed (spec §6.5) |
+| Crash check: impact + sudden stop + no movement + no answer to a 20 s voice check (will start the same SOS) | Designed (spec §6.5) |
 | Any sign of life cancels it (voice, tap, steering button, unlock) | Designed (spec §6.5) |
-| Family alert: a call in *their* language with location, plus SMS with a map link | Designed (spec §6.5) |
+| Family alert: a spoken message in *their* language on the SOS call | Designed (spec §6.5) |
+| Cancel the SOS countdown by voice ("theek hoon", "cancel") | Idea |
 | Bystander mode: loud local-language announcement ("108 call kijiye, blood group B+…") | Designed (spec §6.5) |
-| 112 only on escalation or request; works offline over cellular | Designed (spec §6.5) |
 | "Reached safely" and live ETA SMS to family | Backlog (spec §13) |
 
 ## 9. Memory and people
@@ -194,7 +202,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Public link for friends through a tunnel | Live |
 | Wake word and speech detector checked number-for-number against the Python originals | Live |
 | Replay harness: whole conversations through Evon and Google with no Gnani cost | Live |
-| 212 server tests and 43 app tests | Live |
+| 298 server tests and 71 app tests | Live |
 | Diagnostics: per-turn step logs; signal for a stuck-task dump | Live |
 
 ## Decided against (and why)

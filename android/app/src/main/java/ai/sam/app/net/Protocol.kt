@@ -46,6 +46,8 @@ data class UtteranceStart(
 @Serializable data class NavPoint(val lat: Double, val lng: Double, val label: String)
 @Serializable @SerialName("navigate") data class Navigate(val destination: NavPoint, val waypoints: List<NavPoint>) : ServerMsg
 @Serializable @SerialName("mode.changed") data class ModeChanged(val mode: String) : ServerMsg
+/** The driver asked for help by voice: start the cancellable SOS countdown. */
+@Serializable @SerialName("sos.request") data object SosRequest : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg

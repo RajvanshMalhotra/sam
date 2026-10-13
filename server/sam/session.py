@@ -14,7 +14,7 @@ from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
 from sam.protocol import (
     AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Priority, SetMode,
-    Transcript, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+    SosRequest, Transcript, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
@@ -23,7 +23,7 @@ from sam.towns import nearest_town
 from sam.memory import Memory, NoMemory
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
-from sam.safety import DROWSY, DROWSY_HINT, is_drowsy
+from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
 from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, trim_history
 from sam.web_search import WebSearch
@@ -181,6 +181,10 @@ class Session:
             await self._run_turn(text)
 
     async def _run_turn(self, text: str) -> None:
+        if is_sos(text):
+            await self._sos()
+            await self._speech.put(_LATENCY_REPORT)
+            return
         try:
             pos = self._nav.position
             system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary(),
@@ -207,6 +211,12 @@ class Session:
             log.exception("turn failed")
             await self.speak(TOO_SLOW, Priority.ANSWER)
         await self._speech.put(_LATENCY_REPORT)
+
+    async def _sos(self) -> None:
+        """A spoken SOS: the phone starts its countdown at once, then Sam says what happens next. No LLM turn."""
+        self._log("safety_alert", kind="sos")
+        await self._send(SosRequest())
+        await self.speak(SOS, Priority.SAFETY)
 
     def _trip_summary(self) -> str | None:
         if self._nav.route is None:

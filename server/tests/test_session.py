@@ -321,6 +321,33 @@ async def test_a_sleepy_driver_is_told_to_stop_before_anything_else():
     await session.close()
 
 
+async def test_a_spoken_sos_starts_the_phone_countdown_without_asking_evon():
+    from sam.safety import SOS
+    llm = FakeLlm([])
+    session, wire = make(stt=FakeStt("accident ho gaya, madad bhejo"), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    types = wire.types()
+    assert types.index("sos.request") < types.index("utterance.start")   # the countdown starts first
+    start = next(f for f in wire.frames if isinstance(f, dict) and f["type"] == "utterance.start")
+    assert (start["text"], start["priority"]) == (SOS, "safety")
+    assert llm.received == []
+    await session.close()
+
+
+async def test_talk_about_an_emergency_exit_is_an_ordinary_turn():
+    llm = FakeLlm([[LlmEvent(text="Peeche ki taraf hai.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "emergency exit kahan hai?"}')
+    await session.idle()
+    assert "sos.request" not in wire.types()
+    assert spoken(wire) == ["Peeche ki taraf hai."]
+    await session.close()
+
+
 async def test_due_reminders_are_spoken_as_the_car_moves():
     session, wire = make()
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')

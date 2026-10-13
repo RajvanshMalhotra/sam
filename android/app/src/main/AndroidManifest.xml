@@ -11,6 +11,18 @@
     <!-- Lets the background service open Google Maps (Android blocks background activity starts otherwise). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- SOS: text the emergency contacts a map link and call the first one (cellular, no data needed). -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Know when a call rings or is on (Sam pauses), who is calling (number needs the call-log permission
+         on Android 10+), and answer emergency contacts / post-SOS callbacks for the driver. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Ask for the loudspeaker on an auto-answered call (normal permission, no prompt). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- The calling permissions must not hide the app from phones without a SIM (tablets). -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:label="Sam"
@@ -23,6 +35,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".safety.SosActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
+        <!-- In the manifest (not registered by the service) so post-SOS callbacks are answered with no trip running.
+             Exported because the system sends it; a fake broadcast can at most pause Sam or answer a real ringing call. -->
+        <receiver android:name=".safety.CallReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".SamService"
             android:exported="false"

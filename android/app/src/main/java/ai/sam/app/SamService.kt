@@ -10,6 +10,8 @@ import ai.sam.app.core.ListenController
 import ai.sam.app.core.SamState
 import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.net.*
+import ai.sam.app.safety.CallGuard
+import ai.sam.app.safety.Sos
 import ai.sam.app.wake.WakeWord
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -50,7 +52,10 @@ class SamService : Service(), SamSocket.Listener {
     private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
     private var locationManager: LocationManager? = null
     @Volatile private var lastLocation: Location? = null
-    private val locationListener = LocationListener { lastLocation = it }
+    private val locationListener = LocationListener { lastLocation = it; SamState.lastLocation = it }
+    private val callGuard = CallGuard()
+    @Volatile private var onCall = false
+    private lateinit var audioManager: AudioManager
     private var userId = "driver"
     @Volatile private var mode = "simple"
 
@@ -88,6 +93,13 @@ class SamService : Service(), SamSocket.Listener {
                 sendContext()
             }
         }
+        audioManager = getSystemService(AudioManager::class.java)
+        scope.launch {
+            while (isActive) {
+                delay(300)
+                watchCalls()
+            }
+        }
         SamState.running.value = true
         SamState.log("service started")
         return START_REDELIVER_INTENT
@@ -106,6 +118,33 @@ class SamService : Service(), SamSocket.Listener {
         }
     }
 
+    /**
+     * A call is on when the phone says so (CallReceiver, needs READ_PHONE_STATE) or the audio system is in
+     * a call mode, which needs no permission and also catches WhatsApp-style internet calls.
+     */
+    private fun watchCalls() {
+        val mode = audioManager.mode
+        val active = SamState.callState.value != "IDLE" || mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_CALL_SCREENING
+        when (callGuard.update(active, System.currentTimeMillis())) {
+            CallGuard.Change.PAUSE -> {
+                onCall = true
+                mic.stop()                                   // the call needs the mic
+                if (controller.reset()) socket.send(AudioEnd) // close a half-heard turn instead of leaving it open
+                gate.cancel()
+                player.stop()                                // and Sam must not talk over it
+                SamState.log("on a call: Sam paused")
+            }
+            CallGuard.Change.RESUME -> {
+                mic = MicLoop(512, ::onFrame).also { it.start() }
+                onCall = false
+                SamState.log("call over: Sam listening again")
+            }
+            null -> {}
+        }
+    }
+
     override fun onOpen() {
         socket.send(TripStart(userId = userId, mode = mode))
         SamState.log("connected")
@@ -113,7 +152,10 @@ class SamService : Service(), SamSocket.Listener {
 
     override fun onMessage(msg: ServerMsg) {
         when (msg) {
-            is UtteranceStart -> if (gate.onStart(msg)) {
+            is UtteranceStart -> if (onCall) {
+                gate.cancel()
+                SamState.log("held back (on a call): ${msg.text}")
+            } else if (gate.onStart(msg)) {
                 player.begin(msg.sampleRate)
                 SamState.log("Sam: ${msg.text}")
             } else {
@@ -121,6 +163,7 @@ class SamService : Service(), SamSocket.Listener {
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
             is Navigate -> MapsLauncher.launch(this, msg)
+            SosRequest -> Sos.trigger(this, "voice")
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")
             is Transcript -> SamState.log("You: ${msg.text}")

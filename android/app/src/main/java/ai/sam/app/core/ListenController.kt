@@ -55,6 +55,19 @@ class ListenController(private val endpoint: EndpointDetector) {
         }
     }
 
+    /**
+     * Back to waiting for "Hey Sam" (a phone call took the mic). True if a turn was mid-stream, so the
+     * caller can end it on the server instead of leaving it waiting.
+     */
+    fun reset(): Boolean {
+        val wasStreaming = state == State.STREAMING
+        state = State.IDLE
+        wasBusy = false
+        followUpMs = 0
+        preRoll.clear()
+        return wasStreaming
+    }
+
     /** Nothing is sent (or paid for) until ~100 ms of speech; then those frames lead the stream. */
     private fun followUp(frame: ShortArray, speechProb: Float): List<Command> {
         followUpMs += FRAME_MS
