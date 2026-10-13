@@ -17,8 +17,11 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 |---|---|
 | "Hey Sam" wake word: our own model, on the device, no account or cloud | Live |
 | Ignores near-misses ("Hey Shyam", "hey same", "Sameer", "samay"); 0 false wakes in 10.7 h of test audio | Live |
+| Shared model on Indian voices: catches 21 of 44 "Hey Sam"s (synthetic training data, mostly American voices) | Measured 14 Oct |
+| "Teach Sam your voice": ~10 of your "Hey Sam"s plus 30 s of talk train a personal check; Sam wakes on the shared model (anyone) or the personal one (you) | Built (test page) |
+| Near-miss wake scores shown in the page log | Built |
 | Silero speech detector decides when you've finished; waits through "umm" pauses (1 s of silence ends a turn, 20 s max) | Live |
-| Interrupt Sam mid-answer with "Hey Sam" (needs a clear "Hey Sam", so Sam's own voice doesn't cut it off) | Live |
+| Interrupt Sam mid-answer by just talking over it; "bas karo" / "stop" alone ends quietly, anything else is the next request (Date mode: "Hey Sam" only) | Built (test page) |
 | Follow-ups without the wake word for 5 s after an answer; nothing is sent until you actually speak | Live |
 | Long requests heard to the end (the timeout starts when you stop talking) | Built |
 | Overhearing in Trip/Date mode without the wake word: a fixed phrase list ("pasand", "kaash", "birthday", "bhook", "washroom", "petrol"…) checked on the page's rough on-device transcript (Vosk Hindi); only a matching line's audio goes to Prisma, then Evon decides. Measured on 880 car lines: catches ~4 in 10 such lines (85 % of birthdays and anniversaries), 95 % of what's saved is right | Built (test page; phone later) |
@@ -80,6 +83,8 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | "Mysuru chalo": real route, handed to Google Maps | Live |
 | Places along the route (next 50 km), not just nearby: fuel, food, chai, coffee, washrooms, ATMs, hospitals, mechanics, hotels | Live |
 | Distance, time, rating and "open now" (only when Google confirms) | Live |
+| Distances, directions and "open" are never said unless they came from Maps or Swiggy in this conversation (with Maps down Evon had said "3 km आगे, खुला है" from a web list) | Built |
+| Food by what you want ("salad", "Subway", "kuch meetha") through Swiggy at the car's location: distance from the car, open now, matching dishes; Maps if not logged in | Built (needs `scripts/swiggy_login.py` once) |
 | Add a stop by voice; Maps reopens with the waypoint, only after you say yes | Live |
 | Trip status ("kitna time aur?") | Live |
 | Route rebuilt automatically after a reconnect | Live |

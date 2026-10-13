@@ -112,7 +112,7 @@ def main() -> None:
     neg_clips = [load(p) for p in sorted(enroll.glob("neg_*"))]
     for d in args.extra_neg:                   # e.g. Sam's own cached voice; a sample keeps training quick
         files = sorted(p for p in Path(d).iterdir() if p.suffix in (".wav", ".pcm"))
-        neg_clips += [load(p) for p in rng.sample(files, min(80, len(files)))]
+        neg_clips += [load(p) for p in rng.sample(files, min(200, len(files)))]
     assert len(pos_clips) >= 5, "need at least 5 'Hey Sam' recordings"
 
     pos = []
@@ -163,15 +163,18 @@ def main() -> None:
                 personal = events(prob(feats), threshold) > 0
                 shared = events(scores, 0.5) > 0
                 rows[kind].append((p.name, snr, shared, personal))
+        def group(name):                       # wake_u* / neg_u*: the enrolled user; neg_sam*: Sam's own voice
+            return "user" if name.split("_")[1].startswith("u") else "sam" if "_sam" in name else "others"
         for kind, r in rows.items():
-            if not r:
-                continue
-            shared = sum(s for *_, s, _ in r)
-            either = sum(s or q for *_, s, q in r)
-            print(f"{kind}: shared model {shared}/{len(r)}, shared or personal {either}/{len(r)}")
+            for g in ("user", "others", "sam"):
+                part = [x for x in r if group(x[0]) == g]
+                if part:
+                    shared = sum(s for *_, s, _ in part)
+                    either = sum(s or q for *_, s, q in part)
+                    print(f"{kind} {g}: shared model {shared}/{len(part)}, shared or personal {either}/{len(part)}")
             for name, snr, s, q in r:
                 if (kind == "wake") != (s or q):
-                    print(f"   {'MISS' if kind == 'wake' else 'FALSE'} {name} noise={snr}")
+                    print(f"   {'MISS' if kind == 'wake' else 'FALSE'} {name} noise={snr} shared={s} personal={q}")
         result["stats"]["test"] = {k: [len(v), sum(s or q for *_, s, q in v)] for k, v in rows.items()}
     Path(args.out).write_text(json.dumps(result))
     print("wrote", args.out)

@@ -158,7 +158,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         body = await request.json()
         try:
             await wake.enroll(str(body.get("user_id", "")), [base64.b64decode(p) for p in body.get("positives", [])],
-                              base64.b64decode(body.get("talk", "")))
+                              base64.b64decode(body.get("talk", "")),
+                              [base64.b64decode(p) for p in body.get("near", [])])
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e))
         return {"status": "training"}

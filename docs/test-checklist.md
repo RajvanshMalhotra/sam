@@ -12,7 +12,9 @@ quota resets. Everything else works at any time.
 ### Waking and listening (test page or phone)
 - [ ] "Hey Sam" wakes it; "Hey Shyam", "hey same", "Sameer" do nothing
 - [ ] Pause mid-sentence: "Hey Sam, mujhe… umm… ek acha dhaba batao". It waits for you to finish
-- [ ] Interrupt: while Sam is talking, "Hey Sam, rehne do"
+- [ ] Interrupt: while Sam is talking, just talk over it ("bas karo", or a new question). Sam stops; "bas karo" alone
+      gets no answer, a question gets answered. Date mode: only "Hey Sam" interrupts. (Test page; not the phone app yet.)
+      If Sam cuts itself off when nobody spoke, its voice is leaking past echo cancellation: note it
 - [ ] Follow-up without the wake word within 5 s: "nahi, chai chahiye"
 - [ ] A long, 15-second request is heard to the end
 
@@ -33,7 +35,7 @@ quota resets. Everything else works at any time.
 - [ ] "Trip mode on karo" / "simple mode" switch it back; the page shows the mode
 
 ### Memory
-- [ ] "Sam, sab bhool jao" clears memory
+- [ ] "Sam, sab bhool jao" clears memory, every time ("ठीक है, मैंने आपके बारे में सब भुला दिया।")
 - [ ] "Main vegetarian hoon, Big Chill ka cheesecake pasand hai, blue mera fav colour hai, 24 ka hoon",
       then wait ~20 s and ask "mere baare mein kya yaad hai?": vegetarian and cheesecake are listed;
       **no** colour or age
@@ -102,6 +104,27 @@ Needs Maps (after 12:30 pm IST). Start a route, ask for dhabas, add one ("pehla 
 - [ ] Trip mode: on driving off, Sam asks "… कैसा लगा?"; answer without "Hey Sam" ("chai bahut achhi thi")
       and check "kya yaad hai?"
 - [ ] Simple and Date mode: Sam never asks
+
+## B2. New: built 14 Oct, ready to test
+
+### Food search through Swiggy (once you log in)
+Run `python3 scripts/swiggy_login.py` on the Mac once: Swiggy opens in the browser, log in with your phone and OTP,
+and the token is copied to the HPC (no restart). Without the login, food search uses Google Maps as before.
+- [ ] "Koi badhiya restaurant batao jahan salad mile": places that actually serve salad, distance from the car,
+      open now, and a matching dish
+- [ ] "Subway mil jaayega aaspaas?" / "kuch meetha khaane ka mann hai" / "iss samay kaun se restaurant khule hain"
+- [ ] "Mujhe cheesecake pasand hai" just gets acknowledged (it sometimes searches; tell me how often)
+
+### No made-up distances
+- [ ] Before 12:30 pm (Maps quota out): "aaspaas kaunse restaurant khule hain". Sam never says "X km आगे" or
+      "खुला है" from web results; it says "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ"
+
+### Teach Sam your voice (test page)
+- [ ] Start trip, press **Teach Sam your voice**, say "Hey Sam" 10 times (pause after each), then talk normally
+      for 30 s. Training takes a few minutes; the log says when "Hey Sam" also listens for your voice
+- [ ] Then: "Hey Sam" 20 times across the session. Count how many wake Sam first time (before: about 1 in 2)
+- [ ] Leave it running while you chat for 10 min without saying "Hey Sam": count false wakes
+- [ ] The log's `Almost "Hey Sam": scored …` lines show near misses
 
 ## C. Planned (in this order)
 

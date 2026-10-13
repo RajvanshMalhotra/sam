@@ -47,10 +47,10 @@ class PersonalWake:
             return "failed", {"error": (d / "failed.txt").read_text()[-500:]}
         return "none", None
 
-    async def enroll(self, user_id: str, positives: list[bytes], talk: bytes) -> None:
+    async def enroll(self, user_id: str, positives: list[bytes], talk: bytes, near: list[bytes] = ()) -> None:
         if not MIN_CLIPS <= len(positives) <= MAX_CLIPS:
             raise ValueError(f"need {MIN_CLIPS}-{MAX_CLIPS} recordings of 'Hey Sam'")
-        if any(not 0 < len(p) <= MAX_CLIP_S * 32000 for p in positives) or not 0 < len(talk) <= MAX_TALK_S * 32000:
+        if any(not 0 < len(p) <= MAX_CLIP_S * 32000 for p in [*positives, *near]) or not 0 < len(talk) <= MAX_TALK_S * 32000:
             raise ValueError("recordings too long or empty")
         d = self._dir(user_id)
         if d.name in self._tasks and not self._tasks[d.name].done():
@@ -60,6 +60,8 @@ class PersonalWake:
         for i, p in enumerate(positives, 1):
             _write_wav(d / f"pos_{i}.wav", p[: len(p) // 2 * 2])
         _write_wav(d / "neg_1.wav", talk[: len(talk) // 2 * 2])
+        for i, p in enumerate(near[:10], 1):            # "Hey Shyam", "Sameer"... in their voice: must not wake Sam
+            _write_wav(d / f"neg_near_{i}.wav", p[: len(p) // 2 * 2])
         self._tasks[d.name] = asyncio.create_task(self._train(d))
 
     async def _train(self, d: Path) -> None:

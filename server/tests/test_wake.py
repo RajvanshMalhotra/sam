@@ -15,6 +15,7 @@ FAKE_TRAINER = """
 import json, sys, pathlib
 d = pathlib.Path(sys.argv[1])
 assert len(list(d.glob("pos_*.wav"))) == 6 and (d / "neg_1.wav").exists()
+assert len(list(d.glob("neg_near_*.wav"))) in (0, 2)
 pathlib.Path(sys.argv[2]).write_text(json.dumps({"threshold": 0.8, "coef": [0.1], "stats": {"clips": 6}}))
 """
 
@@ -41,8 +42,9 @@ async def finished(w, user):
 async def test_recordings_are_saved_as_wav_and_the_model_is_trained(tmp_path):
     w = wake(tmp_path)
     assert w.status("rajvansh")[0] == "none"
-    await w.enroll("rajvansh", [pcm(1.2)] * 6, pcm(30))
+    await w.enroll("rajvansh", [pcm(1.2)] * 6, pcm(30), near=[pcm(0.8)] * 2)
     assert w.status("rajvansh")[0] == "training"
+    assert (tmp_path / "wake" / "rajvansh" / "neg_near_2.wav").exists()
     assert await finished(w, "rajvansh") == "ready"
     assert w.status("rajvansh")[1]["threshold"] == 0.8
     with wave.open(str(tmp_path / "wake" / "rajvansh" / "pos_1.wav")) as f:

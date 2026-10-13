@@ -137,43 +137,55 @@ async function judgeLine(frames) {
   send({ type: "audio.end" });
 }
 
-// ---- "Teach Sam your voice": ~10 "Hey Sam"s and 30 s of ordinary talk, trained on the server -------------
+// ---- "Teach Sam your voice": ~10 "Hey Sam"s, a few near misses and 30 s of ordinary talk, trained on the server
 const ENROLL_CLIPS = 10, TALK_S = 30;
-const MIN_CLIP_MS = 350, MAX_CLIP_MS = 3500, CLIP_END_SILENCE = 20;     // 640 ms of quiet ends a "Hey Sam"
+const NEAR_MISSES = ["Hey Shyam", "Sameer", "Hey same", "Hey son", "Samay"];   // what must NOT wake Sam, in your voice
+const MIN_CLIP_MS = 350, MAX_CLIP_MS = 3500, CLIP_END_SILENCE = 20;     // 640 ms of quiet ends a phrase
 let personal = null, enroller = null;
 
 class Enroller {
   constructor() {
-    this.clips = []; this.talk = []; this.cur = null; this.quiet = 0; this.run = 0; this.recent = [];
+    this.clips = []; this.near = []; this.talk = []; this.cur = null; this.quiet = 0; this.run = 0; this.recent = [];
     this.prompt();
   }
   prompt() {
-    const n = this.clips.length;
-    $("state").textContent = n < ENROLL_CLIPS ? `Say “Hey Sam” (${n + 1} of ${ENROLL_CLIPS})` : `Now just talk normally for ${TALK_S} s`;
+    const n = this.clips.length, m = this.near.length;
+    $("state").textContent = n < ENROLL_CLIPS ? `Say “Hey Sam” (${n + 1} of ${ENROLL_CLIPS})`
+      : m < NEAR_MISSES.length ? `Now say “${NEAR_MISSES[m]}” (not Hey Sam)` : `Now just talk normally for ${TALK_S} s`;
   }
   feed(frame, speech) {
-    if (this.clips.length >= ENROLL_CLIPS) {          // ordinary talk: what Sam must not wake on
+    if (this.near.length >= NEAR_MISSES.length) {      // ordinary talk: what Sam must not wake on
       this.talk.push(frame);
       const left = Math.ceil(TALK_S - this.talk.length * FRAME_MS / 1000);
       $("state").textContent = `Now just talk normally (about anything, without “Hey Sam”): ${left} s`;
-      if (left <= 0) { enroller = null; upload(this.clips, this.talk); }
+      if (left <= 0) { enroller = null; upload(this.clips, this.near, this.talk); }
       return;
     }
+    const clip = this.phrase(frame, speech);
+    if (!clip) return;
+    if (this.clips.length < ENROLL_CLIPS) {
+      this.clips.push(clip); say("sys", `Got it (${this.clips.length} of ${ENROLL_CLIPS}).`);
+      if (this.clips.length === ENROLL_CLIPS) say("sys", "Now a few that sound close but should NOT wake Sam, once each.");
+    } else {
+      this.near.push(clip); say("sys", `Got “${NEAR_MISSES[this.near.length - 1]}”.`);
+    }
+    this.prompt();
+  }
+  phrase(frame, speech) {                               // one short phrase between pauses, or null
     if (!this.cur) {
       this.recent.push(frame); if (this.recent.length > 10) this.recent.shift();
       this.run = speech >= SPEECH ? this.run + 1 : 0;
       if (this.run >= SPEECH_FRAMES) { this.cur = this.recent; this.recent = []; this.quiet = 0; }
-      return;
+      return null;
     }
     this.cur.push(frame);
     this.quiet = speech < SILENCE ? this.quiet + 1 : 0;
     const ms = this.cur.length * FRAME_MS;
-    if (this.quiet < CLIP_END_SILENCE && ms < MAX_CLIP_MS + 700) return;
+    if (this.quiet < CLIP_END_SILENCE && ms < MAX_CLIP_MS + 700) return null;
     const clip = this.cur; this.cur = null; this.run = 0;
     const spoken = ms - this.quiet * FRAME_MS;
-    if (spoken < MIN_CLIP_MS || spoken > MAX_CLIP_MS) { say("sys", "That one was too long or too short — just “Hey Sam”, once."); return; }
-    this.clips.push(clip.slice(0, clip.length - Math.max(0, this.quiet - 10)));   // keep ~0.3 s of quiet after
-    say("sys", `Got it (${this.clips.length} of ${ENROLL_CLIPS}).`); this.prompt();
+    if (spoken < MIN_CLIP_MS || spoken > MAX_CLIP_MS) { say("sys", "That one was too long or too short: just the phrase, once."); return null; }
+    return clip.slice(0, clip.length - Math.max(0, this.quiet - 10));   // keep ~0.3 s of quiet after
   }
 }
 
@@ -187,10 +199,11 @@ function b64(frames) {
   return btoa(bin);
 }
 
-async function upload(clips, talk) {
+async function upload(clips, near, talk) {
   $("state").textContent = "Training on your voice (a few minutes)…"; say("sys", "Training “Hey Sam” on your voice — Sam keeps working meanwhile.");
   const r = await fetch(`${location.origin}/wake/enroll`, authed({ method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId(), positives: clips.map((c) => b64(c)), talk: b64(talk) }) }));
+    body: JSON.stringify({ user_id: userId(), positives: clips.map((c) => b64(c)), near: near.map((c) => b64(c)),
+      talk: b64(talk) }) }));
   if (r.status !== 202) { say("sys", `Couldn't train: ${esc(await r.text())}`); showState(); return; }
   showState();
   for (let i = 0; i < 120; i++) {                       // up to 10 min
@@ -477,7 +490,7 @@ showMap();
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => (wanted ? send({ type: "mode.set", mode: b.dataset.mode }) : setMode(b.dataset.mode))));
 $("teach").onclick = () => {
   if (enroller) { enroller = null; say("sys", "Stopped teaching."); showState(); return; }
-  say("sys", `Say “Hey Sam” ${ENROLL_CLIPS} times, pausing after each, the way you'd say it in the car. Then talk normally for ${TALK_S} s.`);
+  say("sys", `Say “Hey Sam” ${ENROLL_CLIPS} times, pausing after each, the way you'd say it in the car. Then a few look-alikes, then talk normally for ${TALK_S} s.`);
   enroller = new Enroller();
 };
 $("say").onsubmit = (e) => {
