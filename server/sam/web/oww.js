@@ -90,3 +90,27 @@ export class WakeDetector {
     return false;
   }
 }
+
+// The user's own "Hey Sam" (infra/hpc/oww/personal.py): a logistic regression on the same 16 x 96 window the
+// shared model scores. Its probability is mapped so that its threshold lands on the shared model's 0.5, and
+// Sam wakes on whichever is higher: the shared model for anyone, this one for the user.
+export class PersonalWake {
+  constructor(m) {
+    Object.assign(this, { threshold: m.threshold, bias: m.bias, clips: m.stats?.clips ?? 0 });
+    this.mean = Float32Array.from(m.mean); this.scale = Float32Array.from(m.scale); this.coef = Float32Array.from(m.coef);
+  }
+
+  prob(features) {                             // 16 frames of 96 → probability that this is the user's "Hey Sam"
+    let z = this.bias, k = 0;
+    for (const frame of features) {
+      for (let j = 0; j < frame.length; j++, k++) z += ((frame[j] - this.mean[k]) / this.scale[k]) * this.coef[k];
+    }
+    return 1 / (1 + Math.exp(-z));
+  }
+
+  score(base, features) {
+    if (features.length < 16) return base;
+    const p = this.prob(features), t = this.threshold;
+    return Math.max(base, p < t ? 0.5 * p / t : 0.5 + 0.5 * (p - t) / (1 - t));
+  }
+}

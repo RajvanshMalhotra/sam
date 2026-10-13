@@ -12,3 +12,5 @@ export UV_CACHE_DIR="$SAM_LARGE/uv-cache"
 export HF_HOME="$SAM_LARGE/hf"
 export SAM_DATABASE_URL="postgresql://sam@/sam?host=$SAM_LARGE&port=5433"
 export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+export SAM_OWW_PYTHON="$SAM_LARGE/oww/venv/bin/python"   # "Teach Sam your voice" trains with openWakeWord's venv
+export SAM_OWW_DIR="$SAM_LARGE/oww"

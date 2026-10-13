@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import base64
+
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
@@ -23,6 +25,7 @@ from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
 from sam.swiggy import SwiggyAuth, SwiggyFood
+from sam.wake import PersonalWake
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
 
@@ -54,6 +57,7 @@ class Deps:
     memory: Memory = field(default_factory=NoMemory)
     triplog: TripLog | None = None
     food: SwiggyFood | None = None
+    wake: PersonalWake | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
 
@@ -78,6 +82,14 @@ def memory_from(settings: Settings) -> Memory:
 
 def triplog_from(settings: Settings) -> TripLog | None:
     return TripLog(Path(settings.triplog_dir), bytes.fromhex(settings.triplog_key)) if settings.triplog_key else None
+
+
+def wake_from(settings: Settings) -> PersonalWake | None:
+    if not (settings.oww_python and settings.oww_dir):
+        return None
+    return PersonalWake(Path(settings.wake_dir), python=settings.oww_python, workdir=Path(settings.oww_dir),
+                        script=Path(__file__).resolve().parents[2] / "infra/hpc/oww/personal.py",
+                        extra_negatives=Path(settings.tts_cache_dir))   # Sam's own voice must never wake him
 
 
 def log_tools(on: bool) -> None:
@@ -114,6 +126,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 memory=memory_from(settings),
                 triplog=triplog_from(settings),
                 food=SwiggyFood(http, SwiggyAuth(http, Path(settings.swiggy_token_path))),
+                wake=wake_from(settings),
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )
@@ -128,6 +141,44 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
     @app.get("/health")
     async def health() -> dict:
         return {"ok": True}
+
+    def personal_wake(request: Request) -> PersonalWake:
+        d: Deps = request.app.state.deps
+        token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not secrets.compare_digest(token, d.access_token):
+            raise HTTPException(401)
+        if d.wake is None:
+            raise HTTPException(503, "personal wake word is not set up on this server")
+        return d.wake
+
+    @app.post("/wake/enroll", status_code=202)
+    async def wake_enroll(request: Request) -> dict:
+        """The user's "Hey Sam"s and 30 s of ordinary talk (16 kHz mono PCM16, base64); training starts."""
+        wake = personal_wake(request)
+        body = await request.json()
+        try:
+            await wake.enroll(str(body.get("user_id", "")), [base64.b64decode(p) for p in body.get("positives", [])],
+                              base64.b64decode(body.get("talk", "")))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        return {"status": "training"}
+
+    @app.get("/wake/personal")
+    async def wake_personal(request: Request, user_id: str, response: Response) -> dict:
+        state, model = personal_wake(request).status(user_id)
+        if state == "none":
+            raise HTTPException(404)
+        if state == "training":
+            response.status_code = 202
+            return {"status": "training"}
+        if state == "failed":
+            raise HTTPException(500, model["error"] if model else "training failed")
+        return model
+
+    @app.delete("/wake/personal", status_code=204)
+    async def wake_forget(request: Request, user_id: str) -> Response:
+        personal_wake(request).forget(user_id)
+        return Response(status_code=204)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:

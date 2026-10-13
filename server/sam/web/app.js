@@ -1,6 +1,6 @@
 // Browser stand-in for the phone app: same messages, same wake word, same listening rules
 // (ListenController + EndpointDetector + UtteranceGate in android/app/src/main/java/ai/sam/app).
-import { loadModels, OwwPipeline, WakeDetector } from "./oww.js";
+import { loadModels, OwwPipeline, PersonalWake, WakeDetector } from "./oww.js";
 import { SileroVad } from "./vad.js";
 import { Hearing } from "./hearing.js";
 
@@ -135,6 +135,82 @@ async function judgeLine(frames) {
   send({ type: "event.trigger", kind });
   for (const f of frames) ws.send(f.buffer.slice(0));
   send({ type: "audio.end" });
+}
+
+// ---- "Teach Sam your voice": ~10 "Hey Sam"s and 30 s of ordinary talk, trained on the server -------------
+const ENROLL_CLIPS = 10, TALK_S = 30;
+const MIN_CLIP_MS = 350, MAX_CLIP_MS = 3500, CLIP_END_SILENCE = 20;     // 640 ms of quiet ends a "Hey Sam"
+let personal = null, enroller = null;
+
+class Enroller {
+  constructor() {
+    this.clips = []; this.talk = []; this.cur = null; this.quiet = 0; this.run = 0; this.recent = [];
+    this.prompt();
+  }
+  prompt() {
+    const n = this.clips.length;
+    $("state").textContent = n < ENROLL_CLIPS ? `Say “Hey Sam” (${n + 1} of ${ENROLL_CLIPS})` : `Now just talk normally for ${TALK_S} s`;
+  }
+  feed(frame, speech) {
+    if (this.clips.length >= ENROLL_CLIPS) {          // ordinary talk: what Sam must not wake on
+      this.talk.push(frame);
+      const left = Math.ceil(TALK_S - this.talk.length * FRAME_MS / 1000);
+      $("state").textContent = `Now just talk normally (about anything, without “Hey Sam”): ${left} s`;
+      if (left <= 0) { enroller = null; upload(this.clips, this.talk); }
+      return;
+    }
+    if (!this.cur) {
+      this.recent.push(frame); if (this.recent.length > 10) this.recent.shift();
+      this.run = speech >= SPEECH ? this.run + 1 : 0;
+      if (this.run >= SPEECH_FRAMES) { this.cur = this.recent; this.recent = []; this.quiet = 0; }
+      return;
+    }
+    this.cur.push(frame);
+    this.quiet = speech < SILENCE ? this.quiet + 1 : 0;
+    const ms = this.cur.length * FRAME_MS;
+    if (this.quiet < CLIP_END_SILENCE && ms < MAX_CLIP_MS + 700) return;
+    const clip = this.cur; this.cur = null; this.run = 0;
+    const spoken = ms - this.quiet * FRAME_MS;
+    if (spoken < MIN_CLIP_MS || spoken > MAX_CLIP_MS) { say("sys", "That one was too long or too short — just “Hey Sam”, once."); return; }
+    this.clips.push(clip.slice(0, clip.length - Math.max(0, this.quiet - 10)));   // keep ~0.3 s of quiet after
+    say("sys", `Got it (${this.clips.length} of ${ENROLL_CLIPS}).`); this.prompt();
+  }
+}
+
+const authed = (init = {}) => ({ ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${$("token").value.trim()}` } });
+const userId = () => $("user").value.trim() || "driver";
+function b64(frames) {
+  const all = new Int16Array(frames.reduce((n, f) => n + f.length, 0));
+  let at = 0; for (const f of frames) { all.set(f, at); at += f.length; }
+  const bytes = new Uint8Array(all.buffer); let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function upload(clips, talk) {
+  $("state").textContent = "Training on your voice (a few minutes)…"; say("sys", "Training “Hey Sam” on your voice — Sam keeps working meanwhile.");
+  const r = await fetch(`${location.origin}/wake/enroll`, authed({ method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId(), positives: clips.map((c) => b64(c)), talk: b64(talk) }) }));
+  if (r.status !== 202) { say("sys", `Couldn't train: ${esc(await r.text())}`); showState(); return; }
+  showState();
+  for (let i = 0; i < 120; i++) {                       // up to 10 min
+    await new Promise((ok) => setTimeout(ok, 5000));
+    if (await loadPersonal(true) !== "training") return;
+  }
+}
+
+async function loadPersonal(announce = false) {          // → "ready" | "training" | "none" | "failed"
+  try {
+    const r = await fetch(`${location.origin}/wake/personal?user_id=${encodeURIComponent(userId())}`, authed());
+    if (r.status === 202) return "training";
+    if (r.status === 404) { personal = null; return "none"; }
+    if (!r.ok) { if (announce) say("sys", `Voice training failed: ${esc((await r.text()).slice(-300))}`); return "failed"; }
+    const m = await r.json();
+    personal = new PersonalWake(m);
+    say("sys", `“Hey Sam” now also listens for your voice (${personal.clips} recordings,`
+      + ` ${m.stats?.false_wakes_per_hour ?? "?"} false wakes/h on test audio).`);
+    return "ready";
+  } catch { return "none"; }
 }
 
 // ---- page state ------------------------------------------------------------------
@@ -305,6 +381,7 @@ async function pump() {
     const frame = frames.shift();
     const heard = await wake.offer(frame);       // fed every frame, like the phone
     const speech = await vad.prob(frame);
+    if (enroller) { enroller.feed(frame, speech); continue; }   // teaching Sam your voice: nothing else listens
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
     const busy = player.busy(), samJustStopped = wasBusy && !busy;
     showWakeInfo(busy);
@@ -398,6 +475,11 @@ try { $("token").value = localStorage.getItem("sam.token") || ""; } catch {}
 setMode("simple");
 showMap();
 document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => (wanted ? send({ type: "mode.set", mode: b.dataset.mode }) : setMode(b.dataset.mode))));
+$("teach").onclick = () => {
+  if (enroller) { enroller = null; say("sys", "Stopped teaching."); showState(); return; }
+  say("sys", `Say “Hey Sam” ${ENROLL_CLIPS} times, pausing after each, the way you'd say it in the car. Then talk normally for ${TALK_S} s.`);
+  enroller = new Enroller();
+};
 $("say").onsubmit = (e) => {
   e.preventDefault();
   const text = $("typed").value.trim();
@@ -416,10 +498,15 @@ $("start").onclick = async () => {
     if (!wake) {
       ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
       const pipeline = new OwwPipeline(await loadModels(ort, "oww"));
-      wake = new WakeDetector((chunk) => pipeline.process(chunk));
+      wake = new WakeDetector(async (chunk) => {
+        const base = await pipeline.process(chunk);
+        return personal ? personal.score(base, pipeline.features) : base;
+      });
       vad = await SileroVad.load(ort, "vad/silero_vad.onnx");
       await startMic();
     }
+    await loadPersonal();
+    $("teach").disabled = false;
     wanted = true; connectedThisTrip = false; connect();
     if (mode !== "simple") startOverhearing();
     $("start").textContent = "End trip";
