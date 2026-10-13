@@ -69,10 +69,11 @@ their phone, encrypted, and the server keeps nothing.
 - **Pickups:** a saved place (tagged by the user, or proposed after repeated stops there); arriving
   within ~100 m, stopping 30 s–5 min, then driving off means a pickup. Sam confirms who joined ("Priya aa
   gayi?"); voice recognition of passengers comes later, with consent.
+- **Music app: Spotify only** (decided 2026-10-13). Playback through the Spotify App Remote SDK; the
+  "together" playlist is a private Spotify playlist Sam keeps in the user's account.
 - **Music together:** with the user's one-time permission the phone reads the "now playing" track from
   the music app. Tracks are associated with who was in the car, on the phone only. At a pickup Sam offers
-  "tum dono wali playlist", plays it through the music app (Spotify control, or "play from search" for
-  others) and switches to Trip mode.
+  "tum dono wali playlist", plays it on Spotify and switches to Trip mode.
 - **Passenger consent:** a passenger's pickup place and music link are about them. Sam asks them once.
 - **Quiet rules:** never over navigation or safety prompts; respects the user's usual quiet hours.
 
@@ -106,6 +107,4 @@ as a moment; end-of-trip "top 3"; replay on request; opt-in for everyone in the 
 
 ## 11. Open questions
 
-- Which music app do the user and friends use (Spotify, YouTube Music, JioSaavn)? Spotify has the best
-  control API.
 - Drive archive needs a Google sign-in with the `drive.appdata` scope; acceptable?
