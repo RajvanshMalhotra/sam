@@ -23,6 +23,9 @@ os.environ.setdefault("MEM0_TELEMETRY", "false")  # Mem0 reads this at import ti
 
 log = logging.getLogger(__name__)
 KEEP_DAYS = 365  # a fact unused for a year is gone
+# Evon thinks before it extracts; at 800 tokens it sometimes ran out mid-thought and returned no JSON.
+# Thinking stays on: without it Evon bundled trivia into trip facts and invented some. Runs after the reply.
+EXTRACT_TOKENS = 4000
 
 _SENSITIVE = re.compile(
     r"\b(?:\d[ -]?){13,19}\b"                      # card numbers
@@ -93,10 +96,10 @@ class Mem0Memory:
         return cls(AsyncMemory.from_config({
             "llm": {"provider": "openai", "config": {
                 "model": llm_model, "openai_base_url": llm_base_url, "api_key": llm_api_key,
-                "temperature": 0.1, "max_tokens": 800}},
+                "temperature": 0.1, "max_tokens": EXTRACT_TOKENS}},
+            # no embedding_dims here: Mem0 would send it as `dimensions`, which vLLM rejects for bge-m3
             "embedder": {"provider": "openai", "config": {
-                "model": embed_model, "openai_base_url": embed_base_url, "api_key": "not-needed",
-                "embedding_dims": embed_dims}},
+                "model": embed_model, "openai_base_url": embed_base_url, "api_key": "not-needed"}},
             "vector_store": {"provider": "qdrant", "config": {
                 "path": path, "on_disk": True, "collection_name": "sam", "embedding_model_dims": embed_dims}},
             "history_db_path": ":memory:",   # Mem0's change history: never a second copy on disk

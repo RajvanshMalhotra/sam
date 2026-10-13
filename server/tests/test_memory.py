@@ -147,6 +147,26 @@ def test_extractor_is_told_to_keep_only_trip_facts_and_no_history_copy_is_writte
     assert captured["history_db_path"] == ":memory:"
 
 
+def test_extractor_has_room_to_think_before_it_writes_the_facts(tmp_path, monkeypatch):
+    import mem0
+    captured = {}
+    monkeypatch.setattr(mem0.AsyncMemory, "from_config", classmethod(lambda cls, c: captured.update(c) or object()))
+    Mem0Memory.create(llm_base_url="http://x/v1", llm_api_key="k", llm_model="m", embed_base_url="http://e/v1",
+                      embed_model="bge", embed_dims=1024, path=str(tmp_path))
+    assert captured["llm"]["config"]["max_tokens"] >= 4000
+
+
+def test_embedder_never_asks_vllm_for_a_dimension_bge_m3_cannot_truncate_to(tmp_path, monkeypatch):
+    # Mem0 sends `dimensions` whenever the embedder has embedding_dims; vLLM answers 400 for bge-m3.
+    import mem0
+    captured = {}
+    monkeypatch.setattr(mem0.AsyncMemory, "from_config", classmethod(lambda cls, c: captured.update(c) or object()))
+    Mem0Memory.create(llm_base_url="http://x/v1", llm_api_key="k", llm_model="m", embed_base_url="http://e/v1",
+                      embed_model="bge", embed_dims=1024, path=str(tmp_path))
+    assert "embedding_dims" not in captured["embedder"]["config"]
+    assert captured["vector_store"]["config"]["embedding_model_dims"] == 1024
+
+
 # ---- the user's control, through Sam ------------------------------------------------
 
 async def test_sam_can_tell_the_user_what_it_remembers_and_forget_on_request():
