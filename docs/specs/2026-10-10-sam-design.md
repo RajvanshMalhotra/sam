@@ -281,6 +281,18 @@ Not legal advice; get a legal review before any public launch. Requirements Sam 
   (DPDP §7); family contacts still pre-register and consent to being called.
 - **AI disclosure:** every outbound call states that it is an AI.
 
+- **Data minimisation, as built (2026-10-13).** Sam keeps only what a co-passenger needs for trips.
+  - *Memory (Mem0, self-hosted):* the extractor keeps only trip facts (food and drink preferences, diet,
+    break habits, travel companions' travel needs, frequent destinations by name, dates the user asks
+    Sam to remember). A fixed check deletes any extracted fact about age, looks, trivia, money, cards,
+    bank, IDs, contact details or passwords, and filters recall again. Exchanges containing sensitive
+    data are never sent to the extractor. Facts expire after a year; Mem0's change history stays in RAM;
+    telemetry is off. The user can ask what Sam remembers and erase one fact or everything.
+  - *No conversation logs.* Audio is never stored; transcripts live only in the turn's memory.
+  - *Trip-event log:* only trip events (started/ended, destination set, reminder fired, safety alert),
+    user id as a keyed fingerprint, each line HMAC-chained to the previous one so any edit, deletion,
+    reordering or forgery is detected (`python -m sam.triplog`). Kept 90 days. Key held outside the data.
+
 ## 10. Error handling and testing
 
 ### Error handling

@@ -1,11 +1,18 @@
-"""Long-term memory across trips: people, preferences and past stops ("Rohan vegetarian hai").
+"""Long-term memory across trips, limited to what a co-passenger needs ("Rohan vegetarian hai").
 
 Mem0 (Apache 2.0), self-hosted: Evon extracts facts after each exchange, a local embedding model
-indexes them in an on-disk Qdrant store, and the most relevant few come back before each turn. Nothing
-leaves our server; Mem0's telemetry is switched off; card numbers, OTPs, Aadhaar numbers and passwords
-are never stored. Memory can only help: a slow or failed lookup is skipped, never waited on.
+indexes them in an on-disk Qdrant store, and the most relevant few come back before each turn.
+
+Data minimisation, three locks deep:
+1. the extractor is told to keep only trip facts (TRIP_ONLY) and ignore everything else;
+2. a fixed check (keep_fact) deletes any extracted fact that is personal-but-irrelevant or sensitive
+   (age, colours, money, cards, IDs, contact details, passwords...), and filters recall again;
+3. exchanges containing sensitive data are never sent to the extractor at all.
+Facts expire after a year; Mem0's history copy stays in RAM; the user can list and erase everything.
+Nothing leaves our server and Mem0's telemetry is off. A slow or failed lookup is skipped, never waited on.
 """
 import asyncio
+import datetime as dt
 import logging
 import os
 import re
@@ -15,6 +22,7 @@ from typing import Any, Protocol
 os.environ.setdefault("MEM0_TELEMETRY", "false")  # Mem0 reads this at import time and reports usage otherwise
 
 log = logging.getLogger(__name__)
+KEEP_DAYS = 365  # a fact unused for a year is gone
 
 _SENSITIVE = re.compile(
     r"\b(?:\d[ -]?){13,19}\b"                      # card numbers
@@ -28,9 +36,34 @@ def is_sensitive(text: str) -> bool:
     return bool(_SENSITIVE.search(text))
 
 
+TRIP_ONLY = """You are the memory of Sam, an in-car co-passenger. Keep ONLY facts that help on future road trips:
+- food and drink preferences and dietary needs (vegetarian, Jain, allergies, "loves masala chai");
+- travel habits (how often they like a break, preferred kinds of stops);
+- regular travel companions by first name, with travel-relevant needs only ("Priya gets car-sick");
+- places they often drive to, by name only (never street addresses);
+- dates they explicitly ask Sam to remember (a named person's birthday or anniversary).
+Ignore everything else, even if the user says it: age, looks, favourite colours or other trivia, opinions,
+health beyond travel needs, religion, caste, politics, money, salary, bank or card details, ID numbers,
+phone numbers, emails, addresses, passwords and codes. If nothing qualifies, extract nothing."""
+
+# personal-but-irrelevant or sensitive: never kept, even if the extractor slips
+_NOT_FOR_SAM = re.compile(
+    r"\b(?:age|aged|\d{1,3}\s*(?:years?|yrs?)\s*old|umar|colou?rs?|religion|caste|politic\w*|salary|income|"
+    r"earn\w*|lakh|crore|bank|account|ifsc|loan|card|credit|debit|upi|wallet|aadhaa?r|pan\b|passport|"
+    r"phone|mobile|e-?mail|address|password|passcode|otp|cvv|pin)\b"
+    r"|\b[A-Z]{5}\d{4}[A-Z]\b|\b[6-9]\d{9}\b|\S+@\S+\.\w+",
+    re.IGNORECASE)
+
+
+def keep_fact(fact: str) -> bool:
+    return not (is_sensitive(fact) or _NOT_FOR_SAM.search(fact))
+
+
 class Memory(Protocol):
     async def recall(self, user_id: str, query: str) -> list[str]: ...
     async def remember(self, user_id: str, user_text: str, sam_text: str) -> None: ...
+    async def list(self, user_id: str) -> list[tuple[str, str]]: ...
+    async def forget(self, user_id: str, memory_id: str | None = None) -> None: ...
 
 
 class NoMemory:
@@ -38,6 +71,12 @@ class NoMemory:
         return []
 
     async def remember(self, user_id: str, user_text: str, sam_text: str) -> None:
+        return None
+
+    async def list(self, user_id: str) -> list[tuple[str, str]]:
+        return []
+
+    async def forget(self, user_id: str, memory_id: str | None = None) -> None:
         return None
 
 
@@ -60,7 +99,8 @@ class Mem0Memory:
                 "embedding_dims": embed_dims}},
             "vector_store": {"provider": "qdrant", "config": {
                 "path": path, "on_disk": True, "collection_name": "sam", "embedding_model_dims": embed_dims}},
-            "history_db_path": str(Path(path) / "history.db"),
+            "history_db_path": ":memory:",   # Mem0's change history: never a second copy on disk
+            "custom_instructions": TRIP_ONLY,
         }))
 
     async def recall(self, user_id: str, query: str) -> list[str]:
@@ -70,14 +110,30 @@ class Mem0Memory:
         except Exception as e:
             log.warning("memory recall skipped: %s", e.__class__.__name__)
             return []
-        return [m["memory"] for m in found.get("results", []) if m.get("memory")]
+        return [m["memory"] for m in found.get("results", []) if m.get("memory") and keep_fact(m["memory"])]
 
     async def remember(self, user_id: str, user_text: str, sam_text: str) -> None:
         if is_sensitive(user_text):
             log.info("memory: not storing an exchange with sensitive data")
             return
+        expires = (dt.date.today() + dt.timedelta(days=KEEP_DAYS)).isoformat()
         try:
-            await self._mem0.add([{"role": "user", "content": user_text},
-                                  {"role": "assistant", "content": sam_text}], user_id=user_id)
+            added = await self._mem0.add([{"role": "user", "content": user_text},
+                                          {"role": "assistant", "content": sam_text}],
+                                         user_id=user_id, expiration_date=expires)
+            for m in added.get("results", []):
+                if m.get("event") in ("ADD", "UPDATE") and not keep_fact(m.get("memory", "")):
+                    await self._mem0.delete(m["id"])
+                    log.info("memory: dropped a fact that isn't needed for trips")
         except Exception:
             log.exception("memory: could not store an exchange")
+
+    async def list(self, user_id: str) -> list[tuple[str, str]]:
+        found = await self._mem0.get_all(filters={"user_id": user_id}, top_k=100)
+        return [(m["id"], m["memory"]) for m in found.get("results", []) if keep_fact(m.get("memory", ""))]
+
+    async def forget(self, user_id: str, memory_id: str | None = None) -> None:
+        if memory_id is None:
+            await self._mem0.delete_all(user_id=user_id)
+        else:
+            await self._mem0.delete(memory_id)

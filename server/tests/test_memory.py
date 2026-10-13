@@ -71,3 +71,92 @@ def test_enabled_memory_builds_a_local_mem0(tmp_path):
     m = memory_from(Settings(_env_file=None, memory_enabled=True, memory_path=str(tmp_path / "mem")))
     assert isinstance(m, Mem0Memory)
     assert (tmp_path / "mem").exists()
+
+
+# ---- only trip-relevant facts survive ------------------------------------------------
+
+from sam.memory import TRIP_ONLY, keep_fact
+
+
+class ExtractingMem0(FakeMem0):
+    """Mem0 whose LLM extracted these facts from the exchange."""
+    def __init__(self, extracted, stored=()):
+        super().__init__(stored)
+        self.extracted, self.deleted, self.add_kwargs = extracted, [], []
+
+    async def add(self, messages, *, user_id=None, **kw):
+        self.added.append((messages, user_id))
+        self.add_kwargs.append(kw)
+        return {"results": [{"id": f"m{i}", "memory": f, "event": "ADD"} for i, f in enumerate(self.extracted)]}
+
+    async def delete(self, memory_id):
+        self.deleted.append(memory_id)
+
+    async def get_all(self, *, filters=None, top_k=20, **kw):
+        return {"results": [{"id": f"s{i}", "memory": m} for i, m in enumerate(self.found)]}
+
+    async def delete_all(self, user_id=None, **kw):
+        self.deleted.append(f"all:{user_id}")
+
+
+@pytest.mark.parametrize("fact", [
+    "Likes masala chai", "Prefers a break every two hours", "Rohan is vegetarian", "Priya gets car-sick on hills",
+    "Often drives to Mysuru", "Wife's birthday is 14 November",
+])
+def test_trip_facts_are_kept(fact):
+    assert keep_fact(fact)
+
+
+@pytest.mark.parametrize("fact", [
+    "Favourite colour is blue", "User is 24 years old", "Card number ends in 1111", "Has an HDFC bank account",
+    "Phone number is 9876543210", "Email is raj@example.com", "PAN is ABCDE1234F", "Salary is 12 lakh",
+    "Wifi password is sam123", "Earns well",
+])
+def test_everything_else_is_dropped(fact):
+    assert not keep_fact(fact)
+
+
+async def test_facts_the_extractor_should_not_have_kept_are_deleted_at_once():
+    fake = ExtractingMem0(["Likes masala chai", "Favourite colour is blue", "User is 24 years old"])
+    await Mem0Memory(fake).remember("u", "masala chai pasand hai, aur blue mera fav colour hai, 24 ka hoon", "ठीक है।")
+    assert fake.deleted == ["m1", "m2"]
+    assert "expiration_date" in fake.add_kwargs[0]           # facts expire unless they stay useful
+
+
+async def test_recall_never_returns_a_blocked_fact_even_if_one_slipped_in():
+    fake = FakeMem0(["Likes masala chai", "Card number ends in 1111"])
+    assert await Mem0Memory(fake).recall("u", "chai?") == ["Likes masala chai"]
+
+
+async def test_the_user_can_see_and_erase_what_sam_remembers():
+    fake = ExtractingMem0([], stored=["Likes masala chai", "Rohan is vegetarian"])
+    mem = Mem0Memory(fake)
+    assert await mem.list("u") == [("s0", "Likes masala chai"), ("s1", "Rohan is vegetarian")]
+    await mem.forget("u", "s1")
+    await mem.forget("u")
+    assert fake.deleted == ["s1", "all:u"]
+
+
+def test_extractor_is_told_to_keep_only_trip_facts_and_no_history_copy_is_written(tmp_path, monkeypatch):
+    import mem0
+    captured = {}
+    monkeypatch.setattr(mem0.AsyncMemory, "from_config", classmethod(lambda cls, c: captured.update(c) or object()))
+    Mem0Memory.create(llm_base_url="http://x/v1", llm_api_key="k", llm_model="m", embed_base_url="http://e/v1",
+                      embed_model="bge", embed_dims=1024, path=str(tmp_path))
+    assert captured["custom_instructions"] == TRIP_ONLY
+    assert captured["history_db_path"] == ":memory:"
+
+
+# ---- the user's control, through Sam ------------------------------------------------
+
+async def test_sam_can_tell_the_user_what_it_remembers_and_forget_on_request():
+    from sam.adapters.base import ToolCall
+    from sam.tools import ToolBox
+    fake = ExtractingMem0([], stored=["Likes masala chai", "Rohan is vegetarian"])
+    box = ToolBox(navigator=None, memory=Mem0Memory(fake), user=lambda: "u")
+    listed = await box.run(ToolCall("c1", "what_i_remember", {}))
+    assert listed.result == {"memories": [{"id": "s0", "fact": "Likes masala chai"},
+                                          {"id": "s1", "fact": "Rohan is vegetarian"}]}
+    assert (await box.run(ToolCall("c2", "forget_memory", {"memory_id": "s1"}))).result == {"forgotten": "s1"}
+    assert (await box.run(ToolCall("c3", "forget_memory", {"everything": True}))).result == {"forgotten": "everything"}
+    assert fake.deleted == ["s1", "all:u"]

@@ -13,6 +13,7 @@ from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
 from sam.references import REFERENCES, Reference
+from sam.memory import Memory, NoMemory
 from sam.web_search import WebSearch
 
 
@@ -45,6 +46,10 @@ TOOLS: list[dict] = [
         "bata dena'). Sam speaks up by itself when the time comes.",
         {"place_id": {"type": "string"}, "minutes_before": {"type": "integer", "description": "default 5"}},
         ["place_id"]),
+    _fn("what_i_remember", "List what Sam remembers about the user from past trips, when they ask.", {}, []),
+    _fn("forget_memory",
+        "Forget one remembered fact (by id from what_i_remember) or everything, when the user asks.",
+        {"memory_id": {"type": "string"}, "everything": {"type": "boolean"}}, []),
     _fn("trip_status", "Distance and time remaining to the destination.", {}, []),
     _fn("set_mode", "Switch Sam's mode when the user asks.",
         {"mode": {"type": "string", "enum": [m.value for m in Mode]}}, ["mode"]),
@@ -82,9 +87,12 @@ def _speakable(name: str) -> str:
 class ToolBox:
     def __init__(self, navigator: Navigator, search: WebSearch | None = None,
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 memory: Memory | None = None, user: Callable[[], str] = lambda: ""):
         self._nav = navigator
         self._search = search
+        self._memory = memory or NoMemory()
+        self._user = user
         self._spawn = spawn
         self._clock = clock
         self._last_quote = float("-inf")
@@ -98,6 +106,8 @@ class ToolBox:
             "web_search": self._web_search,
             "quote_line": self._quote_line,
             "remind_before_stop": self._remind_before_stop,
+            "what_i_remember": self._what_i_remember,
+            "forget_memory": self._forget_memory,
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
@@ -192,6 +202,18 @@ class ToolBox:
             return ToolOutcome({"error": "too_soon"})
         self._last_quote = self._clock()
         return ToolOutcome({"played": True, "note": "they just heard it; don't repeat the line"}, quote=ref)
+
+    async def _what_i_remember(self) -> ToolOutcome:
+        return ToolOutcome({"memories": [{"id": i, "fact": f} for i, f in await self._memory.list(self._user())]})
+
+    async def _forget_memory(self, memory_id: str | None = None, everything: bool = False) -> ToolOutcome:
+        if everything:
+            await self._memory.forget(self._user())
+            return ToolOutcome({"forgotten": "everything"})
+        if not memory_id:
+            return ToolOutcome({"error": "say_which_or_everything"})
+        await self._memory.forget(self._user(), memory_id)
+        return ToolOutcome({"forgotten": memory_id})
 
     async def _web_search(self, query: str) -> ToolOutcome:
         if self._search is None:

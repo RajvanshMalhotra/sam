@@ -22,6 +22,7 @@ from sam.google_routes import RoutesClient
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
+from sam.triplog import TripLog
 from sam.web_search import WebSearch
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -50,6 +51,7 @@ class Deps:
     places: PlacesClient
     search: WebSearch | None = None
     memory: Memory = field(default_factory=NoMemory)
+    triplog: TripLog | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
 
@@ -70,6 +72,10 @@ def memory_from(settings: Settings) -> Memory:
                              llm_model=settings.llm_model, embed_base_url=settings.embed_base_url,
                              embed_model=settings.embed_model, embed_dims=settings.embed_dims,
                              path=settings.memory_path)
+
+
+def triplog_from(settings: Settings) -> TripLog | None:
+    return TripLog(Path(settings.triplog_dir), bytes.fromhex(settings.triplog_key)) if settings.triplog_key else None
 
 
 def create_app(deps: Deps | None = None, settings: Settings | None = None) -> FastAPI:
@@ -99,6 +105,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 places=PlacesClient(http, settings.google_maps_api_key),
                 search=WebSearch(http, settings.firecrawl_api_key) if settings.firecrawl_api_key else None,
                 memory=memory_from(settings),
+                triplog=triplog_from(settings),
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )
@@ -130,7 +137,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         session = Session(
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
-            navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory,
+            navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
         )
         try:
             while True:

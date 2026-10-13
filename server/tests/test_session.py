@@ -327,3 +327,21 @@ async def test_memories_reach_evon_and_the_exchange_is_remembered_afterwards():
                             {"role": "assistant", "content": "Deepak Tea Stall 1 km आगे है, masala chai वहाँ मिलेगी।"}],
                            "rajvansh")]
     await session.close()
+
+
+async def test_trip_events_are_logged_but_never_what_was_said(tmp_path):
+    from sam.triplog import TripLog
+    log = TripLog(tmp_path, b"k" * 32)
+    session, wire = make(stt=FakeStt("yaar mujhe neend aa rahi hai"), llm=FakeLlm([[LlmEvent(text="ठीक है।")]]),
+                         triplog=log)
+    await session.handle_text('{"type": "trip.start", "user_id": "rajvansh"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    await session.handle_text('{"type": "trip.end"}')
+    text = next(tmp_path.glob("*.jsonl")).read_text()
+    events = [json.loads(l)["event"] for l in text.splitlines()]
+    assert events == ["trip_started", "safety_alert", "trip_ended"]
+    assert "neend" not in text and "rajvansh" not in text
+    assert TripLog.verify(next(tmp_path.glob("*.jsonl")), b"k" * 32) is None
+    await session.close()

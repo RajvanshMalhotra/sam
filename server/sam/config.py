@@ -25,4 +25,6 @@ class Settings(BaseSettings):
     embed_model: str = "BAAI/bge-m3"  # multilingual: Hindi, Hinglish and English in one space
     embed_dims: int = 1024
     memory_path: str = "var/memory"
+    triplog_key: str = ""   # hex; enables the tamper-evident trip-event log. Keep it out of the data folder.
+    triplog_dir: str = "var/triplog"
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

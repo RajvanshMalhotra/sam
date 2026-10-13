@@ -56,7 +56,7 @@ def call(name, **args):
 
 def test_tool_specs_are_well_formed():
     names = {t["function"]["name"] for t in TOOLS}
-    assert names == {"start_navigation", "find_places_ahead", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop"}
+    assert names == {"start_navigation", "find_places_ahead", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
     assert all(t["type"] == "function" and "parameters" in t["function"] for t in TOOLS)
 
 

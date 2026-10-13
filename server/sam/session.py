@@ -19,6 +19,7 @@ from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
 from sam.memory import Memory, NoMemory
+from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, is_drowsy
 from sam.speller import Speller
@@ -41,7 +42,7 @@ class Session:
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
-                 memory: Memory | None = None):
+                 memory: Memory | None = None, triplog: TripLog | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
         self._clock, self._now = clock, now
@@ -52,7 +53,9 @@ class Session:
         self.timer = TurnTimer()
         self._memory = memory or NoMemory()
         self._remembering: asyncio.Task | None = None
-        self._tools = ToolBox(navigator, search)
+        self._triplog = triplog
+        self._tools = ToolBox(navigator, search, memory=self._memory,
+                              user=lambda: self.trip.user_id if self.trip else "")
         self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
         self._audio_bytes = 0
@@ -95,10 +98,12 @@ class Session:
         elif isinstance(msg, Context):
             self._on_context(msg)
             for name, minutes in self._tools.due_reminders():
+                self._log("reminder_fired", place=name)
                 await self.speak(REMINDER.format(name=name, minutes=minutes), Priority.ANSWER)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
+            self._log("trip_ended")
             await self._store.end_trip(self.trip.id)
             self.trip = None
 
@@ -107,8 +112,17 @@ class Session:
             self._audio_bytes += len(chunk)
             self._audio.put_nowait(chunk)  # streamed to STT, never stored
 
+    def _log(self, event: str, **details) -> None:
+        """Trip events only (never what was said) to the tamper-evident trip log, if one is configured."""
+        if self._triplog and self.trip:
+            try:
+                self._triplog.record(self.trip.user_id, event, **details)
+            except Exception:
+                log.exception("trip log write failed")
+
     async def _on_trip_start(self, msg: TripStart) -> None:
         self.trip = await self._store.open_trip(msg.user_id, msg.mode, msg.destination)
+        self._log("trip_started", mode=self.trip.mode.value)
         self.mode = self.trip.mode
         await self._send(ModeChanged(mode=self.mode))
 
@@ -163,6 +177,7 @@ class Session:
         try:
             system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary())
             if is_drowsy(text):
+                self._log("safety_alert", kind="drowsy")
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
                 context = f"{context}\n{DROWSY_HINT}"
             if memories := await self._memory.recall(self.trip.user_id, text):
@@ -197,6 +212,7 @@ class Session:
         await self._speech.put((ref.line, Priority.ANSWER, {"voice": voice, "language": language, "speed": speed}))
 
     async def navigate(self, action: Navigate) -> None:
+        self._log("destination_set", destination=action.destination.label, stops=len(action.waypoints))
         await self._send(action)
         if self.trip:
             await self._store.set_destination(self.trip.id, action.destination.label)
