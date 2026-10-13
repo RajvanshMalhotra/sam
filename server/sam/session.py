@@ -8,6 +8,7 @@ from datetime import datetime
 from pydantic import BaseModel, ValidationError
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
+from sam.adapters.gnani import GnaniBudgetExceeded
 from sam.modes import Mode
 from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
@@ -163,6 +164,11 @@ class Session:
                 if self._audio is not queue:                 # audio.end already arrived
                     deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
                 text = await self._stt.transcribe(chunks())
+        except GnaniBudgetExceeded:
+            log.warning("speech-to-text skipped: Gnani daily limit reached")
+            await self._send(ErrorMsg(message="Sam's daily speech limit is used up; it resets at midnight."))
+            await self._speech.put(_LATENCY_REPORT)
+            return
         except Exception:
             log.exception("speech-to-text failed")
             await self.speak(DIDNT_HEAR, Priority.ANSWER)

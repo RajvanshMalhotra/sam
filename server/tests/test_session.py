@@ -201,6 +201,25 @@ async def test_stt_failure_asks_to_repeat_instead_of_silence():
     await session.close()
 
 
+async def test_a_used_up_speech_budget_is_reported_as_such_not_as_mishearing():
+    # with Gnani's daily cap reached, "Sorry, didn't hear" after every "Hey Sam" sent the user hunting for mic bugs
+    from sam.adapters.gnani import GnaniBudgetExceeded
+
+    class CappedStt:
+        async def transcribe(self, audio, language_hint="hi-IN"):
+            raise GnaniBudgetExceeded("Gnani daily limit of 150 calls reached")
+
+    session, wire = make(stt=CappedStt())
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "event.wake"}')
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+    assert spoken(wire) == []                       # speaking needs the same budget
+    errors = [f["message"] for f in wire.frames if isinstance(f, dict) and f["type"] == "error"]
+    assert errors and "limit" in errors[0]
+    await session.close()
+
+
 async def test_stt_timeout_asks_to_repeat():
     session, wire = make(stt=HangingStt(), stt_timeout=0.05)
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
