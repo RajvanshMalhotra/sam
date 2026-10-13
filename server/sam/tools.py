@@ -52,7 +52,6 @@ TOOLS: list[dict] = [
         ["query"]),
 ]
 
-SLOW_TOOLS = frozenset({"start_navigation", "find_places_ahead", "web_search"})
 
 
 @dataclass
@@ -65,6 +64,11 @@ class ToolOutcome:
 
 QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets annoying fast
 _BY_ID = {r.id: r for r in REFERENCES}
+
+
+def _speakable(name: str) -> str:
+    """ALL-CAPS names ("CHAI AND COFFEE HOUSE") get spelled out letter by letter by Timbre."""
+    return name.title() if name.isupper() else name
 
 
 class ToolBox:
@@ -130,7 +134,7 @@ class ToolBox:
         if not found:
             return ToolOutcome({"places": [], "note": "nothing found ahead"})
         return ToolOutcome({"places": [
-            {"place_id": a.place.id, "name": a.place.name, "km_ahead": a.km_ahead, "minutes": a.minutes,
+            {"place_id": a.place.id, "name": _speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
              "open_now": a.place.open_now, "rating": a.place.rating}
             for a in found
         ]})

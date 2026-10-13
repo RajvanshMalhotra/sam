@@ -6,7 +6,7 @@ from sam.modes import Mode
 from sam.protocol import Navigate, NavPoint, Priority
 from sam.speech import TurnTimer
 from sam.tools import ToolBox, ToolOutcome
-from sam.turn import FILLER, TurnRunner, trim_history
+from sam.turn import FILLERS, TurnRunner, trim_history
 
 NAV = Navigate(destination=NavPoint(lat=15.36, lng=75.12, label="Hubli"), waypoints=[])
 
@@ -56,7 +56,7 @@ async def test_tool_round_speaks_filler_runs_tool_and_answers():
     tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP"}]})})
     sink = RecordingSink()
     new = await runner(llm, tools).run("SYS", [], "petrol?", sink)
-    assert sink.spoken == [FILLER, "HP pump 6 km par hai."]
+    assert sink.spoken == ["HP pump 6 km par hai."]          # a quick lookup needs no filler
     assert [m["role"] for m in new] == ["user", "assistant", "tool", "assistant"]
     assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
     assert new[2] == {"role": "tool", "tool_call_id": "c1", "content": '{"places": [{"name": "HP"}]}'}
@@ -74,7 +74,7 @@ async def test_navigate_and_mode_changes_reach_the_sink():
     sink = RecordingSink()
     await runner(llm, tools).run("SYS", [], "Hubli chalo, trip mode", sink)
     assert sink.navs == [NAV] and sink.modes == [Mode.TRIP]
-    assert FILLER not in sink.spoken            # model already said something
+    assert not set(FILLERS) & set(sink.spoken)  # model already said something
     assert sorted(tools.calls) == ["set_mode", "start_navigation"]
 
 
@@ -137,7 +137,7 @@ async def test_slow_first_token_speaks_filler_while_waiting():
     llm = SlowLlm(0.2, LlmEvent(text="Petrol pump 6 km par hai."))
     sink = RecordingSink()
     await TurnRunner(llm, StubToolBox({}), TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
-    assert sink.spoken == [FILLER, "Petrol pump 6 km par hai."]
+    assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["Petrol pump 6 km par hai."]
 
 
 async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
@@ -145,7 +145,7 @@ async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
     tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": []})})
     sink = RecordingSink()
     await TurnRunner(llm, tools, TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
-    assert sink.spoken == [FILLER, "HP pump 6 km par hai."]
+    assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["HP pump 6 km par hai."]
 
 
 async def test_long_reply_is_cut_to_two_sentences_and_history_keeps_only_what_was_said():
@@ -217,3 +217,47 @@ def test_quote_matching_keeps_hindi_vowel_signs():
     from sam.turn import _norm
     assert _norm("कितने आदमी थे?") != _norm("कितना आदमी था?")
     assert _norm("Picture अभी बाकी है मेरे दोस्त!") == _norm("picture अभी बाकी है, मेरे दोस्त")
+
+
+
+class SlowToolBox(StubToolBox):
+    def __init__(self, outcomes, delay):
+        super().__init__(outcomes)
+        self.delay = delay
+
+    async def run(self, call):
+        await asyncio.sleep(self.delay)
+        return await super().run(call)
+
+
+def _lookup_turn():
+    return FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "fuel"})])],
+                    [LlmEvent(text="HP pump 6 km par hai.")]])
+
+
+async def test_a_slow_lookup_gets_one_short_filler_while_waiting():
+    tools = SlowToolBox({"find_places_ahead": ToolOutcome({"places": []})}, delay=0.2)
+    sink = RecordingSink()
+    await TurnRunner(_lookup_turn(), tools, TurnTimer(), filler_after_s=0.05).run("SYS", [], "petrol?", sink)
+    assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["HP pump 6 km par hai."]
+
+
+async def test_fillers_vary_from_turn_to_turn():
+    runner_ = TurnRunner(FakeLlm([]), SlowToolBox({"find_places_ahead": ToolOutcome({"places": []})}, delay=0.1),
+                         TurnTimer(), filler_after_s=0.02)
+    heard = []
+    for _ in range(4):
+        runner_._llm = _lookup_turn()
+        sink = RecordingSink()
+        await runner_.run("SYS", [], "petrol?", sink)
+        heard.append(sink.spoken[0])
+    assert all(a != b for a, b in zip(heard, heard[1:]))
+
+
+async def test_changing_context_goes_after_the_fixed_prompt_and_examples():
+    from sam.persona import EXAMPLES
+    llm = FakeLlm([[LlmEvent(text="ठीक है।")]])
+    await runner(llm).run("SYS", [], "ab?", RecordingSink(), context="Now: 21:30.")
+    sent = llm.received[0]
+    assert sent[0]["content"] == "SYS"
+    assert sent[1 + len(EXAMPLES)] == {"role": "system", "content": "Now: 21:30."}

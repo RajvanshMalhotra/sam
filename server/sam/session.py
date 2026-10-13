@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.modes import Mode
 from sam.navigator import Navigator
-from sam.persona import system_prompt
+from sam.persona import context_note, system_prompt
 from sam.protocol import (
     AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Priority, SetMode,
     Transcript, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
@@ -47,6 +47,7 @@ class Session:
         self.timer = TurnTimer()
         self._runner = TurnRunner(llm, ToolBox(navigator, search), self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
+        self._audio_bytes = 0
         self._turn: asyncio.Task | None = None
         self._resume: asyncio.Task | None = None
         self._last_resume_at = float("-inf")
@@ -67,9 +68,12 @@ class Session:
         elif self.trip is None:
             await self._send(ErrorMsg(message="send trip.start first"))
         elif isinstance(msg, Wake):
+            log.info("wake: listening")
+            self._audio_bytes = 0
             self._audio = asyncio.Queue()
             self._start_turn(self._listen(self._audio))
         elif isinstance(msg, AudioEnd):
+            log.info("end of speech after %.1f s of audio", self._audio_bytes / 32000)
             if self._audio is not None:
                 self.timer.start()
                 self._audio.put_nowait(None)
@@ -87,6 +91,7 @@ class Session:
 
     async def handle_audio(self, chunk: bytes) -> None:
         if self._audio is not None:
+            self._audio_bytes += len(chunk)
             self._audio.put_nowait(chunk)  # streamed to STT, never stored
 
     async def _on_trip_start(self, msg: TripStart) -> None:
@@ -139,9 +144,9 @@ class Session:
 
     async def _run_turn(self, text: str) -> None:
         try:
-            system = system_prompt(self.mode, self._now(), self._trip_summary())
+            system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary())
             async with asyncio.timeout(self._turn_timeout):
-                new = await self._runner.run(system, trim_history(self.history), text, self)
+                new = await self._runner.run(system, trim_history(self.history), text, self, context=context)
             self.history = trim_history(self.history + new)
         except asyncio.CancelledError:
             raise

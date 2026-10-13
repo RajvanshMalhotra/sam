@@ -39,7 +39,7 @@ from datetime import datetime
 
 def test_quote_tool_is_offered_and_the_catalog_is_in_the_prompt():
     assert any(t["function"]["name"] == "quote_line" for t in TOOLS)
-    prompt = system_prompt(Mode.TRIP, datetime(2026, 10, 13, 9, 0), None)
+    prompt = system_prompt()
     assert "mogambo" in prompt and "picture_baaki" in prompt
 
 

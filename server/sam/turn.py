@@ -10,9 +10,10 @@ from sam.persona import EXAMPLE_MARKER, EXAMPLES
 from sam.references import REFERENCES, Reference
 from sam.speech import SentenceSplitter, TurnTimer
 from sam.speller import Speller
-from sam.tools import SLOW_TOOLS, TOOLS, ToolBox
+from sam.tools import TOOLS, ToolBox
 
-FILLER = "एक second, देखता हूँ।"
+# said only when a lookup or Evon is actually slow, rotated so Sam never sounds like a recording
+FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाया। एक बार फिर बोलिए?"
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
@@ -57,8 +58,10 @@ def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
 
 class TurnRunner:
     def __init__(self, llm: LlmAdapter, toolbox: ToolBox, timer: TurnTimer, max_tool_rounds: int = 3,
-                 first_output_deadline_s: float = 1.5, speller: Speller | None = None):
+                 first_output_deadline_s: float = 1.5, speller: Speller | None = None, filler_after_s: float = 1.0):
         self._llm = llm
+        self._filler_after = filler_after_s
+        self._next_filler = 0
         self._speller = speller
         self._toolbox = toolbox
         self._timer = timer
@@ -67,8 +70,10 @@ class TurnRunner:
         self._filler_spoken = False
 
     async def run(self, system: str, history: list[dict[str, Any]], user_text: str,
-                  sink: TurnSink) -> list[dict[str, Any]]:
-        messages = [{"role": "system", "content": system}, *EXAMPLES, *history, {"role": "user", "content": user_text}]
+                  sink: TurnSink, context: str | None = None) -> list[dict[str, Any]]:
+        note = [{"role": "system", "content": context}] if context else []
+        messages = [{"role": "system", "content": system}, *EXAMPLES, *note, *history,
+                    {"role": "user", "content": user_text}]
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
         self._quoted: set[str] = set()
@@ -83,10 +88,15 @@ class TurnRunner:
             new.append(assistant)
             if not calls:
                 return new
-            if round_no == 0 and not text and not self._filler_spoken and any(c.name in SLOW_TOOLS for c in calls):
-                self._filler_spoken = True
-                await sink.speak(FILLER, Priority.ANSWER)
-            outcomes = await asyncio.gather(*(self._toolbox.run(c) for c in calls))
+            lookups = asyncio.gather(*(self._toolbox.run(c) for c in calls))
+            if not text and not self._filler_spoken:
+                try:      # a quick lookup needs no filler; a slow one gets one short line
+                    outcomes = await asyncio.wait_for(asyncio.shield(lookups), self._filler_after)
+                except TimeoutError:
+                    await self._filler(sink)
+                    outcomes = await lookups
+            else:
+                outcomes = await lookups
             for call, outcome in zip(calls, outcomes):
                 if outcome.navigate:
                     await sink.navigate(outcome.navigate)
@@ -100,6 +110,12 @@ class TurnRunner:
                 messages.append(tool_message)
                 new.append(tool_message)
         return new  # unreachable: the last round never has tool calls
+
+    async def _filler(self, sink: TurnSink) -> None:
+        self._filler_spoken = True
+        filler = FILLERS[self._next_filler % len(FILLERS)]
+        self._next_filler += 1
+        await sink.speak(filler, Priority.ANSWER)
 
     async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
                             watch_deadline: bool, tools: list[dict]) -> tuple[str, list[ToolCall]]:
@@ -127,8 +143,7 @@ class TurnRunner:
         async def filler_if_slow() -> None:
             await asyncio.sleep(self._deadline)
             if not first_output.is_set():
-                self._filler_spoken = True
-                await sink.speak(FILLER, Priority.ANSWER)
+                await self._filler(sink)
 
         watchdog = asyncio.create_task(filler_if_slow()) if watch_deadline else None
         try:

@@ -87,7 +87,9 @@ class PrismaStt:
         pcm = b"".join([chunk async for chunk in audio])
         pcm = pcm[: len(pcm) // 2 * 2][-MAX_STT_S * MIC_RATE * 2:]
         seconds = len(pcm) / (2 * MIC_RATE)
-        if seconds < MIN_SPEECH_S or _rms(pcm) < SILENCE_RMS:
+        level = _rms(pcm)
+        if seconds < MIN_SPEECH_S or level < SILENCE_RMS:
+            log.info("stt skipped: %.2f s of audio, level %.0f", seconds, level)
             return ""
         self._meter.charge("stt", seconds=seconds)
         response = await self._http.post(

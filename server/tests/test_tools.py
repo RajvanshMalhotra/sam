@@ -147,3 +147,13 @@ async def test_start_navigation_names_the_resolved_address():
     assert out.result["destination"] == "Hubballi" and out.result["address"] == "Hubballi, Karnataka"
     for coro in spawned:
         coro.close()
+
+
+async def test_shouty_place_names_are_spoken_as_words_not_letters():
+    class ShoutyNavigator(StubNavigator):
+        async def find_ahead(self, category, query=None, limit=3):
+            return [PlaceAhead(replace(PUMP, name="CHAI AND COFFEE HOUSE"), 1.0, 2),
+                    PlaceAhead(replace(PUMP, id="p2", name="HP Pump"), 2.0, 3)]
+    toolbox, _ = box(ShoutyNavigator())
+    out = await toolbox.run(call("find_places_ahead", category="coffee"))
+    assert [p["name"] for p in out.result["places"]] == ["Chai And Coffee House", "HP Pump"]
