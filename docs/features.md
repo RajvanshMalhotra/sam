@@ -1,0 +1,205 @@
+# Sam: every feature
+
+The complete catalogue (2026-10-13). For the demo picks and what to say, see `demo-features.md`.
+
+Status:
+- **Live:** works now on the test page and server.
+- **Built:** coded and tested; goes live when the HPC is reachable.
+- **Designed:** specified, not built. The spec is given as "spec §N" (original spec) or "v2 §N" (`specs/2026-10-13-private-observant-sam-design.md`).
+- **Backlog:** after the main sub-projects, if time allows.
+- **Idea:** discussed, not yet specified.
+
+Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre** (text to speech).
+
+## 1. Waking and listening
+
+| Feature | Status |
+|---|---|
+| "Hey Sam" wake word: our own model, on the device, no account or cloud | Live |
+| Ignores near-misses ("Hey Shyam", "hey same", "Sameer", "samay"); 0 false wakes in 10.7 h of test audio | Live |
+| Silero speech detector decides when you've finished; waits through "umm" pauses (1 s of silence ends a turn, 20 s max) | Live |
+| Interrupt Sam mid-answer with "Hey Sam" (needs a clear "Hey Sam", so Sam's own voice doesn't cut it off) | Live |
+| Follow-ups without the wake word for 5 s after an answer; nothing is sent until you actually speak | Live |
+| Long requests heard to the end (the timeout starts when you stop talking) | Built |
+| Trigger phrases in Trip/Date mode without the wake word ("mujhe … pasand hai", "bhook lagi hai", "birthday") | Designed (spec §5) |
+| Which passenger is speaking, by voice | Idea (later; needs consent) |
+
+## 2. Understanding and answering
+
+| Feature | Status |
+|---|---|
+| Hindi, English and Hinglish speech via **Prisma** | Live |
+| **Evon v3.3** as the brain, self-hosted on our H100 | Live |
+| Replies streamed sentence by sentence, about 190 ms to Evon's first word | Live |
+| Short spoken answers (at most 2 sentences per reply), key fact first | Live |
+| Hinglish in the right script (Hindi in Devanagari, English in Latin letters) so Timbre pronounces it right, plus a spelling pass that fixes stragglers | Live |
+| Replies in the speaker's language (English, Hindi, others where Timbre supports them) | Live |
+| Knows today's date and checks search results are current | Live |
+| Shows what it heard (transcript) on the phone and test page | Live |
+| Natural, rotating fillers only when really waiting ("हम्म…", "एक sec…") | Live |
+| Clear failure messages ("ठीक से सुन नहीं पाया…", "जवाब आने में देर हो गई…") | Live |
+| Answers from what it found when it runs out of lookups, instead of giving up | Live |
+| Asks again when unclear, never parrots your words | Built |
+| Real jokes on request | Built |
+| Chats back without a pointless lookup when you're just reacting | Live |
+
+## 3. Voice
+
+| Feature | Status |
+|---|---|
+| **Timbre** voice: Falak (picked by ear) | Live |
+| Voice cache: a line spoken once is free afterwards | Live |
+| Places named in capitals read as words, not letters | Live |
+| Pre-generated offline clips (acknowledgements, safety lines) | Designed (spec §6.1, §6.5) |
+
+## 4. Personality
+
+| Feature | Status |
+|---|---|
+| 83 famous lines: Bollywood, Tamil cinema (Rajinikanth), web series, TV, ads, memes, Hollywood, books | Live |
+| Each line in a cast voice and speed (villain → Hemraj slowed, comic → Jalaj, romantic → Yashvi, English and Tamil voices) | Live |
+| Picks the moment (traffic clears, wrong turn, crowded car, arrival…); at most one every 5 min, never repeated in a turn, never during warnings | Live |
+| Light commentary about places on calm stretches in Trip mode ("Dharwad pedha yahin ka famous hai") | Designed (spec §6.4) |
+| Sound-bite clips recorded by you and friends ("Whaaazzzuuup!") | Idea |
+| Gnani voice cloning for meme delivery | Idea (later) |
+
+## 5. Modes
+
+| Feature | Status |
+|---|---|
+| Simple, Trip and Date modes, switched by voice, button or app | Live |
+| Simple: wake word only, answers and safety | Live |
+| Trip: plus proactive stops, suggestions, commentary | Designed (spec §3, §6.4) |
+| Date: near-silent, captures preferences, holds surprises | Designed (spec §3, §5) |
+
+## 6. Navigation and the road
+
+| Feature | Status |
+|---|---|
+| "Mysuru chalo": real route, handed to Google Maps | Live |
+| Places along the route (next 50 km), not just nearby: fuel, food, chai, coffee, washrooms, ATMs, hospitals, mechanics, hotels | Live |
+| Distance, time, rating and "open now" (only when Google confirms) | Live |
+| Add a stop by voice; Maps reopens with the waypoint, only after you say yes | Live |
+| Trip status ("kitna time aur?") | Live |
+| Route rebuilt automatically after a reconnect | Live |
+| Plan the trip in one sentence: route plus suggested breaks ("Delhi, raaste mein chai aur parathe") | Built |
+| Reminders before a stop; Sam speaks up by itself ("Mannat 5 minute pehle bata dena") | Built |
+| Distance-only answer without starting navigation ("Mysuru kitna door hai?") | Idea (noted fix) |
+| Route corridor copied to the phone for offline answers | Designed (spec §6.2) |
+| Proactive stop suggestions ("coffee 8 km mein, add karun?") | Designed (spec §6.4) |
+| Break nudge after 2–2.5 h of driving; shorter at night | Designed (spec §6.4) |
+
+## 7. Web and knowledge
+
+| Feature | Status |
+|---|---|
+| Web search via Firecrawl, India-targeted news and web: cricket, weather, opening hours, news, facts | Live |
+| Translator at stops ("Kannada mein chai kaise maangu?") | Backlog (spec §13) |
+
+## 8. Safety
+
+| Feature | Status |
+|---|---|
+| Sleepy driver gets a fixed, firm stop-and-rest line first, then Sam finds a place to stop | Built |
+| Guardian decides *when* Sam may speak: holds answers during turns, mutes suggestions above 90 km/h, drops stale ones | Designed (spec §6.4) |
+| Crash check: impact + sudden stop + no movement + no answer to a 20 s voice check | Designed (spec §6.5) |
+| Any sign of life cancels it (voice, tap, steering button, unlock) | Designed (spec §6.5) |
+| Family alert: a call in *their* language with location, plus SMS with a map link | Designed (spec §6.5) |
+| Bystander mode: loud local-language announcement ("108 call kijiye, blood group B+…") | Designed (spec §6.5) |
+| 112 only on escalation or request; works offline over cellular | Designed (spec §6.5) |
+| "Reached safely" and live ETA SMS to family | Backlog (spec §13) |
+
+## 9. Memory and people
+
+| Feature | Status |
+|---|---|
+| Remembers only trip facts: food and drink, diet, break habits, companions' travel needs, frequent places, dates you ask it to keep | Built (server-side Mem0; moving to the phone) |
+| Three locks: the extractor keeps only trip facts → a fixed check deletes anything else → sensitive talk never reaches memory | Built |
+| "Kya yaad hai mere baare mein?" lists; "ye bhool jao" or "sab bhool jao" erases | Built |
+| Facts expire after a year unless still useful | Built |
+| Memory lives only on your phone, encrypted; the server keeps nothing | Designed (v2 §4) |
+| Tiny on-phone model picks the relevant memories for each question | Designed (v2 §4) |
+| "Aaj kaun kaun hai?" at trip start | Designed (spec §6.3) |
+| People, relations and consent records; under-18s only with parental consent | Designed (spec §6.3, §9) |
+| Birthdays and anniversaries from the phone's calendar and contacts become timely suggestions ("Tulips?" when there's a florist on the route) | Designed (spec §5, §6.3) |
+| Surprise holding: gift ideas never spoken while that person is in the car | Designed (spec §5) |
+| End-of-trip recap that feeds memory | Backlog (spec §13) |
+
+## 10. Learning and routines
+
+| Feature | Status |
+|---|---|
+| Lessons: learns from your corrections, per user, on the phone | Designed (v2 §5) |
+| Lessons useful to everyone go to us for review (Sam never changes global behaviour by itself) | Designed (v2 §5) |
+| Routines: new abilities built only from existing tools ("chai break" = find, offer, add, remind) | Designed (v2 §6) |
+| Asks first; after repeated yeses, does it and tells you; two noes and it stops offering | Designed (v2 §1, §6) |
+
+## 11. Observant Sam
+
+| Feature | Status |
+|---|---|
+| Spots a friend's pickup (a place it knows, plus a short stop) and confirms who joined | Designed (v2 §7) |
+| Plays your Spotify playlist together and switches to Trip mode | Designed (v2 §7, Spotify only) |
+| Captures the trip's funniest moments (group laughter); "top 3" at the end; replay on request | Designed (v2 §8) |
+| Shareable trip reel (moments plus route map) | Idea |
+| Quiet rules: never over navigation or safety prompts; respects your quiet hours | Designed (v2 §7) |
+
+## 12. Calls, messages, concierge
+
+| Feature | Status |
+|---|---|
+| Hands-free calling: "Maa ko call karo", dialled on your phone through the car | Idea (agreed direction) |
+| Announces who's calling; auto-SMS "Driving hoon, call back karta hoon" from your number | Idea (agreed direction) |
+| Voice notes in Sam's voice shared to WhatsApp (one tap to send) | Idea |
+| Read incoming messages aloud and reply by voice | Backlog (spec §13) |
+| Hotel comparison from legitimate partner sources; booking page opens only once parked; you tap Pay | Designed (spec §6.6) |
+| Sam never handles payment | Designed (spec §6.6) |
+| Sam calls small lodges and dhabas (says it's an AI) and reports back | Designed (spec §6.6, optional) |
+| Sam talking on calls with *your* number as caller ID (internet calling) | Idea (Indian rules to check) |
+
+## 13. Privacy and security
+
+| Feature | Status |
+|---|---|
+| No audio ever stored; no conversation logs or transcripts kept | Built |
+| Never asks for or keeps card numbers, bank details, OTPs, passwords or IDs | Built |
+| Tamper-proof trip log: events only, user as a fingerprint, signed chain; one changed word is caught (`python -m sam.triplog`); 90 days | Built |
+| Gnani usage protected: daily cap, usage log, voice cache, silent audio skipped | Live |
+| Secret keys kept out of git; private settings file | Live |
+| Access key never in URLs (header or browser-safe channel only) | Live |
+| Messages encrypted end to end by the app; the tunnel and Cloudflare see only scrambled data | Designed (v2 §3) |
+| One revocable key per device instead of a shared key | Designed (v2 §3) |
+| Web pages and place names treated as information, never instructions; actions need your yes | Designed (v2 §9) |
+| Evon in a locked H100 enclave the phone can verify (even we can't read requests) | Designed (v2 §3, for launch) |
+| Rights: access, correction, erasure, export, withdraw consent; grievance contact | Designed (spec §9) |
+| Data stored in India; GPS traces deleted after 30 days | Designed (spec §9) |
+| Mem0 telemetry switched off | Built |
+
+## 14. Storage and the app
+
+| Feature | Status |
+|---|---|
+| Important data backed up by Android's own encrypted backup; restores on a new phone | Designed (v2 §2) |
+| Cache capped and trimmed automatically | Designed (v2 §2) |
+| Heavy data (trip moments) archived to your Google Drive, encrypted on the phone first | Designed (v2 §2) |
+| Smaller app download (drop 32-bit phones, trimmed ONNX Runtime) | Designed (v2 §10) |
+| Phone app: runs in the background, reconnects by itself, plays through car Bluetooth and lowers music while Sam speaks | Built (not yet tested on a phone) |
+| Signed app file to share with friends | Built (older version) |
+
+## 15. Testing and tooling
+
+| Feature | Status |
+|---|---|
+| Browser test console: the same protocol and wake word as the phone, live map, transcripts, timings | Live |
+| Public link for friends through a tunnel | Live |
+| Wake word and speech detector checked number-for-number against the Python originals | Live |
+| Replay harness: whole conversations through Evon and Google with no Gnani cost | Live |
+| 212 server tests and 43 app tests | Live |
+| Diagnostics: per-turn step logs; signal for a stuck-task dump | Live |
+
+## Decided against (and why)
+
+- **Jev (TypeSafe) for picking memories:** a cloud API, so every memory would leave the phone; not needed at around 100 facts.
+- **Sam writing its own code:** the biggest possible backdoor, and unsafe in a moving car. Routines from existing tools instead.
+- **Live-fetching original film or ad audio for memes:** copyright, unreliable and slow. Use our own recordings.
+- **Supermemory cloud:** stores data on US servers. Chose self-hosted Mem0, now moving to the phone.

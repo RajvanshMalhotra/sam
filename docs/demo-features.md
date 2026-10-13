@@ -1,6 +1,6 @@
 # Sam: features to show in the demo
 
-Status as of 2026-10-13:
+Status as of 2026-10-13 (complete list: `features.md`):
 - **Live:** running now on the test page.
 - **Built:** coded and tested, deploys as soon as the HPC is reachable.
 - **Designed:** in the spec, not built yet. Don't promise these on camera until they're marked Live.
