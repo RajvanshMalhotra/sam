@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import re
 import unicodedata
 from typing import Any, Protocol
 
@@ -14,6 +16,12 @@ from sam.tools import TOOLS, ToolBox
 
 # said only when a lookup or Evon is actually slow, rotated so Sam never sounds like a recording
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
+# Distances, directions and "open" are only ever Maps facts. With nothing from Maps in the conversation (Maps down,
+# so Evon fell back to web search), Evon said "Krishna Cafe 3 km आगे है, खुला है" from a TripAdvisor list (2026-10-14).
+NOT_FROM_MAPS = "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ।"
+_MAPS_FACT = re.compile(r'"(?:km_ahead|distance_km|remaining_km|open_now)"')
+_NEEDS_MAPS = re.compile(r"\d+(?:[.,]\d+)?\s*(?:km|किलोमीटर|kilomet)|आगे है|खुला|खुले|खुली|\bopen\b", re.IGNORECASE)
+log = logging.getLogger(__name__)
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
@@ -77,11 +85,15 @@ class TurnRunner:
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
         self._quoted: set[str] = set()
+        self._said_not_from_maps = False
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
+            from_maps = "km" in (context or "") or any(   # this conversation only: the worked examples have Maps results
+                m["role"] == "tool" and _MAPS_FACT.search(m["content"]) for m in [*history, *new])
             text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
                                                    tools=[] if last else TOOLS,
-                                                   tool_choice=force_tool if round_no == 0 else None)
+                                                   tool_choice=force_tool if round_no == 0 else None,
+                                                   from_maps=from_maps)
             if last:
                 calls = []  # a model that still asks for tools is ignored, so history stays valid
             assistant = _assistant_message(text, calls)
@@ -120,7 +132,7 @@ class TurnRunner:
 
     async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
                             watch_deadline: bool, tools: list[dict],
-                            tool_choice: str | None = None) -> tuple[str, list[ToolCall]]:
+                            tool_choice: str | None = None, from_maps: bool = True) -> tuple[str, list[ToolCall]]:
         splitter = SentenceSplitter()
         said: list[str] = []
         calls: list[ToolCall] = []
@@ -129,6 +141,12 @@ class TurnRunner:
         async def say(sentence: str) -> None:
             if EXAMPLE_MARKER in sentence:           # the model borrowed a place from the worked examples
                 return
+            if not from_maps and _NEEDS_MAPS.search(sentence):
+                log.info("not said, no Maps data for it: %s", sentence)
+                if self._said_not_from_maps:
+                    return
+                self._said_not_from_maps = True
+                sentence = NOT_FROM_MAPS
             ref = _LINES.get(_norm(sentence))
             if ref is not None:                      # a famous line: in character, and only once per turn
                 if ref.id not in self._quoted:

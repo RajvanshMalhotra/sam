@@ -23,6 +23,11 @@ class Wake(BaseModel):
     type: Literal["event.wake"] = "event.wake"
 
 
+class Stop(BaseModel):
+    """The user said "stop" / "बस करो" over Sam: he goes quiet, and no new turn starts."""
+    type: Literal["event.stop"] = "event.stop"
+
+
 class Trigger(BaseModel):
     """Overheard without "Hey Sam" (Trip/Date mode): the phone's rough transcript matched one of our phrases.
     Its audio follows, then audio.end; the rough transcript stays on the phone."""
@@ -54,7 +59,7 @@ class SetMode(BaseModel):
 
 
 PhoneMessage = Annotated[
-    Union[TripStart, TripEnd, Wake, Trigger, AudioEnd, Context, DebugText, SetMode],
+    Union[TripStart, TripEnd, Wake, Stop, Trigger, AudioEnd, Context, DebugText, SetMode],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)

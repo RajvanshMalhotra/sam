@@ -15,7 +15,7 @@ from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
 from sam.protocol import (
     AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
-    SosRequest, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+    SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
@@ -93,6 +93,9 @@ class Session:
             self._audio_bytes = 0
             self._audio = asyncio.Queue()
             self._start_turn(self._listen(self._audio))
+        elif isinstance(msg, Stop):
+            log.info("stopped by the user")
+            self._hush()
         elif isinstance(msg, Trigger):
             self._on_trigger(msg)
         elif isinstance(msg, AudioEnd):
@@ -167,13 +170,16 @@ class Session:
     # ---- turns ---------------------------------------------------------------
 
     def _start_turn(self, coro: Coroutine) -> None:
+        self._hush()                      # a new wake interrupts the old turn
+        self._turn = asyncio.create_task(coro)
+
+    def _hush(self) -> None:
         self._epoch += 1                  # the user is talking: Sam stops mid-sentence
         if self._turn and not self._turn.done():
-            self._turn.cancel()           # a new wake interrupts the old turn
+            self._turn.cancel()
         while not self._speech.empty():   # and nothing it queued is said afterwards
             self._speech.get_nowait()
             self._speech.task_done()
-        self._turn = asyncio.create_task(coro)
 
     async def _transcribe(self, queue: asyncio.Queue) -> str:
         async def chunks() -> AsyncIterator[bytes]:

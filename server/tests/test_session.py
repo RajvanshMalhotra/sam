@@ -123,14 +123,14 @@ async def test_reconnect_resumes_the_same_trip():
 
 
 async def test_debug_text_turn_streams_utterance_then_latency():
-    session, wire = make(llm=FakeLlm([[LlmEvent(text="Petrol pump 6 km par hai.")]]))
+    session, wire = make(llm=FakeLlm([[LlmEvent(text="Petrol pump paas mein hai.")]]))
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "debug.text", "text": "petrol pump?"}')
     await session.idle()
     assert wire.types() == ["mode.changed", "utterance.start", "<pcm>", "utterance.end", "debug.latency"]
     start = wire.frames[1]
     assert (start["text"], start["priority"], start["expires_at"], start["sample_rate"]) == (
-        "Petrol pump 6 km par hai.", "answer", 1030.0, 16000)
+        "Petrol pump paas mein hai.", "answer", 1030.0, 16000)
     assert {"llm_first_text", "first_sentence", "first_audio"} <= set(wire.frames[-1]["stages"])
     assert [m["role"] for m in session.history] == ["user", "assistant"]
     await session.close()
@@ -310,13 +310,13 @@ async def test_a_long_question_is_not_cut_off_by_the_transcription_timeout():
 
 async def test_a_sleepy_driver_is_told_to_stop_before_anything_else():
     from sam.safety import DROWSY
-    llm = FakeLlm([[LlmEvent(text="Deepak Tea Stall 1 km आगे है।")]])
+    llm = FakeLlm([[LlmEvent(text="Deepak Tea Stall पास में है।")]])
     session, wire = make(stt=FakeStt("yaar mujhe neend aa rahi hai"), llm=llm)
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "event.wake"}')
     await session.handle_text('{"type": "audio.end"}')
     await session.idle()
-    assert spoken(wire) == [DROWSY, "Deepak Tea Stall 1 km आगे है।"]
+    assert spoken(wire) == [DROWSY, "Deepak Tea Stall पास में है।"]
     assert any("sleepy" in m["content"] for m in llm.received[0] if m["role"] == "system")
     await session.close()
 
@@ -493,4 +493,27 @@ async def test_forget_everything_wipes_memory_without_asking_evon():
     assert memory.forgot == [("rajvansh", None)]
     assert spoken(wire)[-1] == FORGOT_ALL and len(llm.received) == 1
     assert session.history == []                       # this trip's talk goes too
+    await session.close()
+
+
+async def test_stop_while_sam_talks_silences_him_and_starts_no_turn():
+    # the page heard "बस करो" / "stop" over Sam: the answer and everything queued after it stop, nothing new starts
+    gate = asyncio.Event()
+
+    class SlowLlm(FakeLlm):
+        async def stream(self, messages, tools=None, tool_choice=None):
+            yield LlmEvent(text="Pehli baat. ")
+            await gate.wait()
+            yield LlmEvent(text="Doosri baat.")
+
+    llm = SlowLlm([])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "kuch batao"}')
+    await asyncio.sleep(0.05)
+    await session.handle_text('{"type": "event.stop"}')
+    gate.set()
+    await session.idle()
+    assert "Doosri baat." not in spoken(wire)
+    assert session._turn is None or session._turn.done()
     await session.close()

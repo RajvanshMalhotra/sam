@@ -59,11 +59,11 @@ async def test_a_preference_is_remembered_silently():
 
 
 async def test_a_want_in_trip_mode_is_answered_as_if_asked():
-    llm = FakeLlm([[LlmEvent(text="want")], [LlmEvent(text="Aage 3 km pe dhaba hai, rukein?")]])
+    llm = FakeLlm([[LlmEvent(text="want")], [LlmEvent(text="Paas mein dhaba hai, rukein?")]])
     session, wire = make(stt=FakeStt("bhook lagi hai"), llm=llm)
     await overhear(session, "trip")
     assert llm.received[1][-1] == {"role": "user", "content": "bhook lagi hai"}
-    assert spoken(wire) == ["Aage 3 km pe dhaba hai, rukein?"]
+    assert spoken(wire) == ["Paas mein dhaba hai, rukein?"]
     await session.close()
 
 

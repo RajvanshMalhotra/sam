@@ -89,6 +89,10 @@ TOOLS: list[dict] = [
 
 
 
+WEB_NOTE = ("Web pages, not maps: nothing here says how far these places are, which way, or whether they are open "
+            "now. Name one or two as what people recommend online; never give km, direction or opening.")
+
+
 @dataclass
 class ToolOutcome:
     result: dict[str, Any]
@@ -319,8 +323,8 @@ class ToolBox:
     async def _web_search(self, query: str) -> ToolOutcome:
         if self._search is None:
             return ToolOutcome({"error": "web_search_unavailable"})
-        try:
-            return ToolOutcome(await self._search.search(query))
+        try:   # with the note, Evon invented "3 km आगे, खुला है" from web pages 2 times in 20 instead of 6
+            return ToolOutcome({**await self._search.search(query), "note": WEB_NOTE})
         except httpx.HTTPError:
             return ToolOutcome({"error": "web_search_unavailable"})
 

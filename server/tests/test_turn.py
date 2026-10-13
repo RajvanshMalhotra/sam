@@ -40,10 +40,10 @@ def runner(llm, toolbox=None, rounds=3):
 
 
 async def test_plain_answer_is_spoken_sentence_by_sentence():
-    llm = FakeLlm([[LlmEvent(text="Haan, petrol pump 6 km "), LlmEvent(text="par hai. Left side mein.")]])
+    llm = FakeLlm([[LlmEvent(text="Haan, petrol pump "), LlmEvent(text="mil jayega. Left side mein.")]])
     sink = RecordingSink()
     new = await runner(llm).run("SYS", [], "petrol pump?", sink)
-    assert sink.spoken == ["Haan, petrol pump 6 km par hai.", "Left side mein."]
+    assert sink.spoken == ["Haan, petrol pump mil jayega.", "Left side mein."]
     assert [m["role"] for m in new] == ["user", "assistant"]
     assert llm.received[0][0] == {"role": "system", "content": "SYS"}
 
@@ -53,13 +53,13 @@ async def test_tool_round_speaks_filler_runs_tool_and_answers():
         [LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "fuel"})])],
         [LlmEvent(text="HP pump 6 km par hai.")],
     ])
-    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP"}]})})
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP", "km_ahead": 6}]})})
     sink = RecordingSink()
     new = await runner(llm, tools).run("SYS", [], "petrol?", sink)
     assert sink.spoken == ["HP pump 6 km par hai."]          # a quick lookup needs no filler
     assert [m["role"] for m in new] == ["user", "assistant", "tool", "assistant"]
     assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
-    assert new[2] == {"role": "tool", "tool_call_id": "c1", "content": '{"places": [{"name": "HP"}]}'}
+    assert new[2] == {"role": "tool", "tool_call_id": "c1", "content": '{"places": [{"name": "HP", "km_ahead": 6}]}'}
     assert llm.received[1][-1]["role"] == "tool"
 
 
@@ -134,15 +134,15 @@ class SlowLlm:
 
 
 async def test_slow_first_token_speaks_filler_while_waiting():
-    llm = SlowLlm(0.2, LlmEvent(text="Petrol pump 6 km par hai."))
+    llm = SlowLlm(0.2, LlmEvent(text="Petrol pump paas mein hai."))
     sink = RecordingSink()
     await TurnRunner(llm, StubToolBox({}), TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
-    assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["Petrol pump 6 km par hai."]
+    assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["Petrol pump paas mein hai."]
 
 
 async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
     llm = SlowLlm(0.2, LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "fuel"})]))
-    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": []})})
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP", "km_ahead": 6}]})})
     sink = RecordingSink()
     await TurnRunner(llm, tools, TurnTimer(), first_output_deadline_s=0.05).run("SYS", [], "petrol?", sink)
     assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["HP pump 6 km par hai."]
@@ -152,7 +152,7 @@ async def test_long_reply_is_cut_to_two_sentences_and_history_keeps_only_what_wa
     llm = FakeLlm([[LlmEvent(text="Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai. "
                                   "Teesra bhi band hai. Stop add karun?")]])
     sink = RecordingSink()
-    new = await runner(llm).run("SYS", [], "khana?", sink)
+    new = await runner(llm).run("SYS", [], "khana?", sink, context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
     assert sink.spoken == ["Dhaba 0.3 km aage hai, khula hai.", "Doosra 1.3 km par band hai."]
     assert new[-1]["content"] == "Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai."
 
@@ -163,7 +163,7 @@ async def test_preamble_before_a_tool_call_is_capped_too():
          LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "food"})])],
         [LlmEvent(text="Dhaba 0.3 km aage hai.")],
     ])
-    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "Dhaba"}]})})
+    tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "Dhaba", "km_ahead": 0.3}]})})
     sink = RecordingSink()
     new = await runner(llm, tools).run("SYS", [], "khana?", sink)
     assert sink.spoken == ["Dekhta hoon.", "Aage ke dhabe check karta hoon.", "Dhaba 0.3 km aage hai."]
@@ -236,14 +236,14 @@ def _lookup_turn():
 
 
 async def test_a_slow_lookup_gets_one_short_filler_while_waiting():
-    tools = SlowToolBox({"find_places_ahead": ToolOutcome({"places": []})}, delay=0.2)
+    tools = SlowToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP", "km_ahead": 6}]})}, delay=0.2)
     sink = RecordingSink()
     await TurnRunner(_lookup_turn(), tools, TurnTimer(), filler_after_s=0.05).run("SYS", [], "petrol?", sink)
     assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["HP pump 6 km par hai."]
 
 
 async def test_fillers_vary_from_turn_to_turn():
-    runner_ = TurnRunner(FakeLlm([]), SlowToolBox({"find_places_ahead": ToolOutcome({"places": []})}, delay=0.1),
+    runner_ = TurnRunner(FakeLlm([]), SlowToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "HP", "km_ahead": 6}]})}, delay=0.1),
                          TurnTimer(), filler_after_s=0.02)
     heard = []
     for _ in range(4):
@@ -261,3 +261,36 @@ async def test_changing_context_goes_after_the_fixed_prompt_and_examples():
     sent = llm.received[0]
     assert sent[0]["content"] == "SYS"
     assert sent[1 + len(EXAMPLES)] == {"role": "system", "content": "Now: 21:30."}
+
+
+async def test_a_distance_or_open_claim_with_nothing_from_maps_is_not_spoken():
+    # Maps was down; web search found "Krishna Cafe 4.1 of 5 bubbles" and Evon said "3 km आगे है, खुला है" (2026-10-14)
+    from sam.turn import NOT_FROM_MAPS
+    llm = FakeLlm([
+        [LlmEvent(tool_calls=[ToolCall("c1", "web_search", {"query": "restaurants near Thanesar"})])],
+        [LlmEvent(text="Krishna Cafe 3 km आगे है, खुला है। लोग इसे पसंद करते हैं। Mezbaan भी अच्छा है।")],
+    ])
+    tools = StubToolBox({"web_search": ToolOutcome({"results": [{"title": "Krishna Cafe", "snippet": "4.1 of 5"}]})})
+    sink = RecordingSink()
+    new = await runner(llm, tools).run("SYS", [], "aaspaas kaunse restaurant khule hain", sink)
+    assert sink.spoken == [NOT_FROM_MAPS, "लोग इसे पसंद करते हैं।"]
+    assert "3 km" not in new[-1]["content"]
+
+
+async def test_distances_from_maps_are_spoken():
+    llm = FakeLlm([
+        [LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "food"})])],
+        [LlmEvent(text="Kanha Dhaba 4 km आगे है, खुला है।")],
+    ])
+    tools = StubToolBox({"find_places_ahead": ToolOutcome(
+        {"places": [{"name": "Kanha Dhaba", "km_ahead": 4.0, "open_now": True}]})})
+    sink = RecordingSink()
+    await runner(llm, tools).run("SYS", [], "dhaba?", sink)
+    assert sink.spoken == ["Kanha Dhaba 4 km आगे है, खुला है।"]
+
+
+async def test_an_active_route_in_the_context_counts_as_from_maps():
+    llm = FakeLlm([[LlmEvent(text="Delhi अभी 120 km दूर है।")]])
+    sink = RecordingSink()
+    await runner(llm).run("SYS", [], "kitna door?", sink, context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
+    assert sink.spoken == ["Delhi अभी 120 km दूर है।"]
