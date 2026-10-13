@@ -71,7 +71,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 store=store,
                 routes=RoutesClient(http, settings.google_maps_api_key),
                 places=PlacesClient(http, settings.google_maps_api_key),
-                search=WebSearch(http, settings.tavily_api_key) if settings.tavily_api_key else None,
+                search=WebSearch(http, settings.firecrawl_api_key) if settings.firecrawl_api_key else None,
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )

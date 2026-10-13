@@ -1,9 +1,9 @@
-"""Web search for anything that isn't about the road (news, scores, weather, facts), via Tavily."""
+"""Web search for anything that isn't about the road (news, scores, weather, facts), via Firecrawl."""
 from typing import Any
 
 import httpx
 
-TAVILY_URL = "https://api.tavily.com/search"
+SEARCH_URL = "https://api.firecrawl.dev/v2/search"
 SNIPPET_CHARS = 300
 
 
@@ -13,10 +13,16 @@ class WebSearch:
 
     async def search(self, query: str) -> dict[str, Any]:
         response = await self._http.post(
-            TAVILY_URL, headers={"Authorization": f"Bearer {self._key}"}, timeout=8.0,
-            json={"query": query, "search_depth": "basic", "max_results": 3, "include_answer": True})
+            SEARCH_URL, headers={"Authorization": f"Bearer {self._key}"}, timeout=10.0,
+            json={"query": query, "limit": 3, "country": "IN", "sources": ["news", "web"]})
         response.raise_for_status()
-        data = response.json()
-        return {"answer": data.get("answer") or "",
-                "results": [{"title": r.get("title", ""), "snippet": (r.get("content") or "")[:SNIPPET_CHARS]}
-                            for r in data.get("results", [])]}
+        data = response.json().get("data") or {}
+        results = []
+        for item in data.get("news", []):
+            result = {"title": item.get("title", ""), "snippet": (item.get("snippet") or "")[:SNIPPET_CHARS]}
+            if item.get("date"):
+                result["when"] = item["date"]
+            results.append(result)
+        for item in data.get("web", []):
+            results.append({"title": item.get("title", ""), "snippet": (item.get("description") or "")[:SNIPPET_CHARS]})
+        return {"results": results}
