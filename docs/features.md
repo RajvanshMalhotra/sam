@@ -46,6 +46,8 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Asks again when unclear, never parrots your words | Built |
 | Real jokes on request | Built |
 | Chats back without a pointless lookup when you're just reacting | Live |
+| Picks the right first tool for 80 % of 96 hand-labelled Hinglish requests (Evon, as live; many misses need earlier context) | Measured 14 Oct |
+| Laya (NandhaKishorM/laya) as a fast decision layer before Evon: 19–25 % on the same requests, zero-shot; not used unless fine-tuned on our labels | Measured, rejected |
 
 ## 3. Voice
 
