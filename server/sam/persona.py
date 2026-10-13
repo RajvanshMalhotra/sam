@@ -11,11 +11,12 @@ def system_prompt() -> str:
     return _FIXED
 
 
-def context_note(mode: Mode, now: datetime, trip_summary: str | None) -> str:
+def context_note(mode: Mode, now: datetime, trip_summary: str | None, near: str | None = None) -> str:
     """What changes turn to turn; sent after the fixed prompt and the worked examples."""
+    where = f"Car is near {near}; use this town in web searches about the area.\n" if near else ""
     return (f"Mode: {features(mode).persona_hint}\n"
             f"Now: {now:%A %d %B %Y, %H:%M}. Search results may be old; check their dates against today.\n"
-            f"Trip: {trip_summary or 'No active route.'}")
+            f"{where}Trip: {trip_summary or 'No active route.'}")
 
 
 _FIXED = f"""You are Sam, a friendly co-passenger riding in the car with the driver.

@@ -364,3 +364,15 @@ async def test_trip_events_are_logged_but_never_what_was_said(tmp_path):
     assert "neend" not in text and "rajvansh" not in text
     assert TripLog.verify(next(tmp_path.glob("*.jsonl")), b"k" * 32) is None
     await session.close()
+
+
+async def test_evon_is_told_which_town_the_car_is_in():
+    llm = FakeLlm([[LlmEvent(text="Brahma Sarovar.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 29.9695, "lng": 76.8783, "speed_kmh": 0}')
+    await session.handle_text('{"type": "debug.text", "text": "ghoomne layak kya hai?"}')
+    await session.idle()
+    notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
+    assert any("Car is near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
+    await session.close()

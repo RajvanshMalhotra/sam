@@ -18,6 +18,7 @@ class StubNavigator:
     """Implements the slice of Navigator that ToolBox uses."""
     def __init__(self, error=None):
         self.error, self.route, self.stops, self.prefetched = error, None, [], 0
+        self.position = None
 
     async def start(self, destination_text):
         if self.error:
@@ -214,10 +215,23 @@ async def test_a_destination_maps_cannot_find_is_reported_not_searched_near_the_
     assert out.result == {"error": "destination_not_found"}
 
 
-def test_places_worth_visiting_can_be_found():
-    # "Kurukshetra mein aur shaant jagah?" had no category, so Evon repeated the user's own place back
+def test_places_worth_visiting_come_from_web_search_not_places():
+    # Places matched "peaceful" against business names (a yoga academy, a Reiki centre); travel pages
+    # answer "shaant jagah, scenic beauty" well. Places stays for road services with a distance.
     from sam.google_places import CATEGORY_QUERIES
-    assert CATEGORY_QUERIES["sights"] == "tourist attraction"
-    spec = next(t for t in TOOLS if t["function"]["name"] == "find_places_ahead")["function"]
-    assert "sights" in spec["parameters"]["properties"]["category"]["enum"]
-    assert "places to visit" in spec["description"]
+    assert "sights" not in CATEGORY_QUERIES
+    spec = {t["function"]["name"]: t["function"]["description"] for t in TOOLS}
+    assert "places worth visiting" in spec["web_search"]
+    assert "places worth visiting" in spec["find_places_ahead"]       # ...pointing to web_search
+
+
+async def test_the_town_the_car_is_already_in_is_not_a_destination():
+    # told the car is near Thanesar, Evon filled destination="Thanesar" for "petrol pump paas mein?" and
+    # "Kurukshetra mein shaant jagah" -- a route to where you already are
+    for town in ("Thanesar", "kurukshetra"):
+        nav = StubNavigator()
+        nav.position = (29.9695, 76.8783)
+        toolbox, spawned = box(nav)
+        out = await toolbox.run(call("find_places_ahead", category="fuel", destination=town))
+        assert nav.route is None and out.navigate is None and "route" not in out.result and not spawned
+        assert out.result["places"]

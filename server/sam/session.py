@@ -19,6 +19,7 @@ from sam.protocol import (
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
+from sam.towns import nearest_town
 from sam.memory import Memory, NoMemory
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
@@ -181,7 +182,9 @@ class Session:
 
     async def _run_turn(self, text: str) -> None:
         try:
-            system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary())
+            pos = self._nav.position
+            system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary(),
+                                                            near=nearest_town(*pos) if pos else None)
             if is_drowsy(text):
                 self._log("safety_alert", kind="drowsy")
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model

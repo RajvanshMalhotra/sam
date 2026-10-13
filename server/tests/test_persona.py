@@ -39,3 +39,10 @@ def test_sam_says_plainly_what_it_cannot_do_instead_of_inventing_a_substitute():
     # asked to open Spotify, Evon offered "the radio", which Sam doesn't have
     p = system_prompt()
     assert "can't do that yet" in p
+
+
+def test_context_names_the_town_the_car_is_in():
+    # without it Evon searched "tourist places near Exampletown", the town from its worked examples
+    c = context_note(Mode.SIMPLE, NIGHT, None, near="Thanesar, Kurukshetra district, Haryana")
+    assert "Car is near Thanesar, Kurukshetra district, Haryana" in c
+    assert "Car is near" not in context_note(Mode.SIMPLE, NIGHT, None)

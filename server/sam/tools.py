@@ -16,6 +16,7 @@ from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
 from sam.references import REFERENCES, Reference
 from sam.memory import Memory, NoMemory
+from sam.towns import nearest_town
 from sam.web_search import WebSearch
 
 log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
@@ -39,8 +40,7 @@ TOOLS: list[dict] = [
         ["destination"]),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics, hotels, or places to visit (sights: temples, lakes, parks, "
-        "monuments; put what they want in query, e.g. 'peaceful temple').",
+        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use web_search.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
          "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
@@ -72,7 +72,8 @@ TOOLS: list[dict] = [
         ["id"]),
     _fn("web_search",
         "Search the web for anything not about the road: news, cricket scores, weather, facts, "
-        "opening hours or events. Answer in one or two spoken sentences.",
+        "opening hours, events, or places worth visiting (peaceful, scenic, famous spots; include the town). "
+        "Answer in one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
 ]
@@ -199,8 +200,7 @@ class ToolBox:
             return ToolOutcome({"error": "unknown_category"})
         result: dict[str, Any] = {}
         navigate = None
-        route = self._nav.route
-        if destination and (route is None or route.label.casefold() != destination.strip().casefold()):
+        if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)
             result["route"], navigate = started.result, started.navigate
         found = await self._nav.find_ahead(category, query)
@@ -212,6 +212,15 @@ class ToolBox:
             for a in found
         ]
         return ToolOutcome(result, navigate=navigate)
+
+    def _already_at(self, destination: str) -> bool:
+        """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein"."""
+        wanted = destination.strip().casefold()
+        route, pos = self._nav.route, self._nav.position
+        if route is not None and route.label.casefold() == wanted:
+            return True
+        town = nearest_town(*pos) if pos else None
+        return town is not None and wanted in [part.removesuffix(" district") for part in town.casefold().split(", ")]
 
     async def _add_stop(self, place_id: str) -> ToolOutcome:
         place = self._nav.add_stop(place_id)
