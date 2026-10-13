@@ -1,0 +1,21 @@
+{
+  "_about": "Phrases that make a line overheard in Trip/Date mode worth a closer listen. Matched, case-insensitively, on the page's rough on-device transcript (Hinglish in Roman letters or Devanagari, as Vosk writes it). A match only sends that line's audio to Prisma; Evon still decides. Tested in tests/test_hearing.py.",
+  "preference": [
+    "pasa?nd", "favou?rite", "\\bfav\\b", "\\blove\\b", "\\bloves\\b", "\\bhate\\b", "\\bhates\\b",
+    "\\bkaa?sh\\b", "bilkul nahi?n? (?:pasand|chahiye)", "mast (?:thi|tha|hai)", "zabardast", "bekaa?r", "bakwaa?s",
+    "\\bveg hi\\b", "vegetarian", "non.?veg", "\\bjain\\b", "allerg", "nahi?n? (?:khaa?t[aie]|pee?t[aie])",
+    "पसंद", "पसन्द", "फेवरेट", "फ़ेवरेट", "(?:^|\\s)लव(?:\\s|$)", "काश", "वेज", "शाकाहारी", "मस्त (?:थी|था|है)", "बेकार", "बकवास",
+    "नहीं खात", "नहीं पीत", "एलर्जी"
+  ],
+  "want": [
+    "bhoo?kh?", "pyaa?s", "washroom", "toilet", "\\bloo\\b", "bathroom", "restroom", "peshaa?b", "\\bsusu\\b",
+    "petrol", "diesel", "\\bfuel\\b", "\\bcng\\b", "\\batm\\b", "\\bcash\\b", "chai pee?(?:t|n|y)", "coffee pee?(?:t|n|y)",
+    "kuch kha", "khaa?na kha", "\\bruk(?:o|na|ein|en|te|enge|iye)\\b", "\\brok(?:o|na|iye)\\b", "break le",
+    "भूख", "प्यास", "वॉशरूम", "वाशरूम", "टॉयलेट", "पेट्रोल", "डीजल", "डीज़ल", "एटीएम", "कैश", "चाय पी", "कॉफी पी",
+    "कुछ खा", "खाना खा", "रुको", "रुकना", "रुकें", "रुकिए", "रोको", "रोकना", "रोकिए"
+  ],
+  "occasion": [
+    "birthday", "\\bb'?day\\b", "anniversary", "janam ?din", "janm ?din", "saal ?gira?h", "engagement",
+    "बर्थडे", "बर्थ डे", "जन्मदिन", "सालगिरह", "एनिवर्सरी", "सगाई"
+  ]
+}

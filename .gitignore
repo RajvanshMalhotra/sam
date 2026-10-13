@@ -10,3 +10,5 @@ android/local.properties
 .superpowers/
 server/var/
 *.jks
+server/sam/web/vosk/
+.claude/

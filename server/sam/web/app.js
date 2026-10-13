@@ -2,6 +2,7 @@
 // (ListenController + EndpointDetector + UtteranceGate in android/app/src/main/java/ai/sam/app).
 import { loadModels, OwwPipeline, WakeDetector } from "./oww.js";
 import { SileroVad } from "./vad.js";
+import { Hearing } from "./hearing.js";
 
 const $ = (id) => document.getElementById(id);
 const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
@@ -61,6 +62,78 @@ class Player {
   }
 }
 
+// ---- overhearing (Trip/Date mode): lines said in the car without "Hey Sam" -----------------
+// Each utterance the VAD finds gets a rough on-device transcript (Vosk, Hindi), checked against our phrase list
+// (hearing.js, phrases.json); only matching lines go to the server, as audio, with a little of what came before.
+// The rough transcript never leaves the page. Loaded lazily: the Vosk model is ~42 MB.
+const VOSK_JS = "https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js";
+const VOSK_MODEL = "vosk/vosk-model-small-hi-0.22.tar.gz";   // fetch with server/hearing/fetch_vosk.sh
+const PRE_ROLL_FRAMES = Math.round(2000 / FRAME_MS);          // 2 s before the line, so Prisma hears its start
+
+class Overhear {
+  static async load() {
+    await new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = VOSK_JS; s.onload = ok; s.onerror = () => fail(new Error("couldn't load vosk-browser"));
+      document.head.append(s);
+    });
+    const [hearing, model] = await Promise.all([Hearing.load("phrases.json"), Vosk.createModel(new URL(VOSK_MODEL, location.href).href)]);
+    return new Overhear(hearing, model);
+  }
+
+  constructor(hearing, model) {
+    this.hearing = hearing;
+    this.rec = new model.KaldiRecognizer(16000);
+    this.rec.on("result", (m) => { this.heard += " " + m.result.text; if (this.done) { this.done(this.heard.trim()); this.done = null; } });
+    this.endpoint = new Endpoint({ silenceMsToEnd: 700, maxUtteranceMs: 15000 });
+    this.reset();
+  }
+
+  reset() { this.recent = []; this.line = null; this.speechRun = 0; }
+
+  feed(frame, speech) {                     // → the finished line's frames, or null
+    if (this.done) return null;             // still transcribing the last line (~0.1 s); don't mix them up
+    if (!this.line) {
+      this.recent.push(frame);
+      if (this.recent.length > PRE_ROLL_FRAMES) this.recent.shift();
+      this.speechRun = speech >= SPEECH ? this.speechRun + 1 : 0;
+      if (this.speechRun < SPEECH_FRAMES) return null;
+      this.line = this.recent; this.recent = []; this.heard = ""; this.endpoint.reset();
+      for (const f of this.line) this.accept(f);
+      return null;
+    }
+    this.line.push(frame); this.accept(frame);
+    if (this.endpoint.feed(speech) === "continue") return null;
+    const line = this.line;
+    this.reset();
+    return line;
+  }
+
+  accept(frame) { this.rec.acceptWaveformFloat(Float32Array.from(frame, (s) => s / 32768), 16000); }
+
+  transcript() { return new Promise((ok) => { this.done = ok; this.rec.retrieveFinalResult(); }); }
+}
+
+let overhear = null, overhearLoading = false;
+async function startOverhearing() {
+  if (overhear || overhearLoading) return;
+  overhearLoading = true; say("sys", "Loading on-device listening (Vosk Hindi, ~42 MB)…");
+  try { overhear = await Overhear.load(); say("sys", "Listening for likes, needs and dates — on this device until something counts"); }
+  catch (err) { say("sys", `On-device listening unavailable: ${esc(String(err))}`); }
+  overhearLoading = false;
+}
+
+async function judgeLine(frames) {
+  const text = await overhear.transcript();
+  if (!text) return;
+  const { kind, trigger, phrase } = overhear.hearing.classify(text);
+  say("sys", `Heard (rough, on this device): “${esc(text)}” → ${trigger ? `<b>${kind}</b> (“${esc(phrase)}”), sending` : "nothing, stays here"}`);
+  if (!trigger || mode === "simple" || state !== "idle" || player.busy() || ws?.readyState !== 1) return;
+  send({ type: "event.trigger", kind });
+  for (const f of frames) ws.send(f.buffer.slice(0));
+  send({ type: "audio.end" });
+}
+
 // ---- page state ------------------------------------------------------------------
 let connectedThisTrip = false;
 let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
@@ -84,6 +157,8 @@ function showState() {
 }
 function setMode(m) {
   mode = m; $("modePill").textContent = `mode: ${m}`;
+  if (m !== "simple" && wanted) startOverhearing();
+  overhear?.reset();
   document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
 }
 
@@ -126,6 +201,7 @@ function onMessage(m) {
       break;
     }
     case "debug.transcript": say("you", esc(m.text)); break;
+    case "debug.overheard": say("you", `<em>overheard:</em> ${esc(m.text)} <span class="small">→ ${m.verdict}</span>`); break;
     case "debug.latency": $("latency").textContent = Object.entries(m.stages).map(([k, v]) => `${k} ${v}`).join(" · "); break;
     case "error": say("sys", `Server: ${esc(m.message)}`); break;
   }
@@ -231,9 +307,10 @@ async function pump() {
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
         if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
+        overhear?.reset();                               // "Hey Sam" wins over a line being overheard
         listen(); player.earcon(); say("you", "<em>Hey Sam…</em>");
       } else if (busy) {
-        state = "idle";
+        state = "idle"; overhear?.reset();               // never overhear Sam's own voice
       } else if (samJustStopped) {
         state = "follow_up"; followUpMs = 0; preRoll = [];
       } else if (state === "follow_up") {
@@ -244,6 +321,9 @@ async function pump() {
           for (const f of preRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
           preRoll = [];
         } else if (followUpMs >= FOLLOW_UP_MS) state = "idle";
+      } else if (overhear && mode !== "simple") {
+        const line = overhear.feed(frame, speech);
+        if (line) judgeLine(line);
       }
     } else {
       if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
@@ -316,6 +396,7 @@ $("start").onclick = async () => {
       await startMic();
     }
     wanted = true; connectedThisTrip = false; connect();
+    if (mode !== "simple") startOverhearing();
     $("start").textContent = "End trip";
   } catch (err) {
     say("sys", `Couldn't start: ${esc(String(err))}`);

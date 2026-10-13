@@ -23,6 +23,13 @@ class Wake(BaseModel):
     type: Literal["event.wake"] = "event.wake"
 
 
+class Trigger(BaseModel):
+    """Overheard without "Hey Sam" (Trip/Date mode): the phone's rough transcript matched one of our phrases.
+    Its audio follows, then audio.end; the rough transcript stays on the phone."""
+    type: Literal["event.trigger"] = "event.trigger"
+    kind: Literal["preference", "want", "occasion"]
+
+
 class AudioEnd(BaseModel):
     type: Literal["audio.end"] = "audio.end"
 
@@ -47,7 +54,7 @@ class SetMode(BaseModel):
 
 
 PhoneMessage = Annotated[
-    Union[TripStart, TripEnd, Wake, AudioEnd, Context, DebugText, SetMode],
+    Union[TripStart, TripEnd, Wake, Trigger, AudioEnd, Context, DebugText, SetMode],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -112,6 +119,13 @@ class Transcript(BaseModel):
     """What Prisma heard, so the phone or test page can show it."""
     type: Literal["debug.transcript"] = "debug.transcript"
     text: str
+
+
+class Overheard(BaseModel):
+    """What Sam made of a line it overheard (event.trigger), so the test page can show it."""
+    type: Literal["debug.overheard"] = "debug.overheard"
+    text: str
+    verdict: Literal["remember", "act", "ignore"]
 
 
 class Latency(BaseModel):

@@ -75,13 +75,15 @@ quota resets. Everything else works at any time.
       (`./scripts/hpc.sh 'tail -f /tmp/research_1/server.log | grep sam.tools'`)
 - [ ] Gnani budget: when used up, Sam says "Sam's daily speech limit is used up" instead of "didn't hear"
 
-## B. Being built now
+## B. New: built today, ready to test
 
 ### Overhearing in Trip and Date mode (no "Hey Sam")
 A fixed phrase list we wrote ("pasand", "favourite", "hate", "kaash", "birthday", "anniversary",
 "bhook", "washroom", "petrol"…) is checked on the page's own rough transcript. Only a matching line's
 audio goes to Prisma; Evon double-checks it, then Sam saves it silently or, in Trip mode, helps.
 Measured: 95 % of what gets saved is right; it catches about 4 in 10 such lines (85 % of birthdays and anniversaries).
+Test page only for now. Switching to Trip or Date mode loads the on-device recogniser (~44 MB, once);
+the page log shows what it heard on the device and whether the line was sent.
 - [ ] Trip mode, said to a friend rather than Sam: "Priya ka birthday 14 tarikh ko hai" → saved
 - [ ] "Mujhe momos bahut pasand hai" → saved (check with "kya yaad hai?")
 - [ ] Trip mode: "yaar bhook lagi hai" → Sam offers food stops (Maps hours only)
@@ -94,9 +96,12 @@ Measured: 95 % of what gets saved is right; it catches about 4 in 10 such lines 
       slider = how fast), pausing where you added a stop, so reminders and stops can be tested at a desk
 
 ### Learning from what you do (nobody has to tell Sam anything)
-- [ ] After you stop at a place Sam suggested, it is remembered ("Stopped at Suraj Dhaba on the way to Delhi")
-- [ ] Turning a suggestion down twice ("nahi, sarovar nahi") is remembered as a dislike, not offered again on the next trip
-- [ ] After a stop, Sam asks once: "Yahan ki chai kaisi lagi?"; your answer is remembered
+Needs Maps (after 12:30 pm IST). Start a route, ask for dhabas, add one ("pehla wala add karo"), press
+**Drive along route**: the car parks there for 2½ minutes, then drives on.
+- [ ] Any mode: the stop is remembered ("kya yaad hai?" → "Stopped at … on the way to …")
+- [ ] Trip mode: on driving off, Sam asks "… कैसा लगा?"; answer without "Hey Sam" ("chai bahut achhi thi")
+      and check "kya yaad hai?"
+- [ ] Simple and Date mode: Sam never asks
 
 ## C. Planned (in this order)
 
@@ -107,6 +112,7 @@ Measured: 95 % of what gets saved is right; it catches about 4 in 10 such lines 
 5. Observant Sam: spots a friend's pickup, plays your Spotify playlist, switches to Trip mode
 6. Trip moments: the funniest moments (group laughter), top 3 at the end
 7. Smaller app download
-8. Later: proactive stop suggestions and the break nudge (Guardian), crash detection that starts the
+8. Learning from suggestions turned down, and routines from trip history (no one has to say anything)
+9. Later: proactive stop suggestions and the break nudge (Guardian), crash detection that starts the
    SOS, birthdays from your calendar and contacts, hands-free calling, keyword detectors on the phone
    instead of the rough transcript

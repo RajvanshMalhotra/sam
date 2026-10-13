@@ -21,7 +21,8 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Interrupt Sam mid-answer with "Hey Sam" (needs a clear "Hey Sam", so Sam's own voice doesn't cut it off) | Live |
 | Follow-ups without the wake word for 5 s after an answer; nothing is sent until you actually speak | Live |
 | Long requests heard to the end (the timeout starts when you stop talking) | Built |
-| Trigger phrases in Trip/Date mode without the wake word ("mujhe … pasand hai", "bhook lagi hai", "birthday") | Designed (spec §5) |
+| Overhearing in Trip/Date mode without the wake word: a fixed phrase list ("pasand", "kaash", "birthday", "bhook", "washroom", "petrol"…) checked on the page's rough on-device transcript (Vosk Hindi); only a matching line's audio goes to Prisma, then Evon decides. Measured on 880 car lines: catches ~4 in 10 such lines (85 % of birthdays and anniversaries), 95 % of what's saved is right | Built (test page; phone later) |
+| Date mode: overheard likes and dates saved silently; Trip mode: an overheard need ("bhook lagi hai") is answered as if asked | Built |
 | Which passenger is speaking, by voice | Idea (later; needs consent) |
 
 ## 2. Understanding and answering
@@ -70,7 +71,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Simple, Trip and Date modes, switched by voice, button or app | Live |
 | Simple: wake word only, answers and safety | Live |
 | Trip: plus proactive stops, suggestions, commentary | Designed (spec §3, §6.4) |
-| Date: near-silent, captures preferences, holds surprises | Designed (spec §3, §5) |
+| Date: near-silent, captures preferences (overhearing, Built), holds surprises (Designed) | Built in part (spec §3, §5) |
 
 ## 6. Navigation and the road
 
@@ -131,6 +132,9 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | People, relations and consent records; under-18s only with parental consent | Designed (spec §6.3, §9) |
 | Birthdays and anniversaries from the phone's calendar and contacts become timely suggestions ("Tulips?" when there's a florist on the route) | Designed (spec §5, §6.3) |
 | Surprise holding: gift ideas never spoken while that person is in the car | Designed (spec §5) |
+| Learns from stops it watches: two minutes at a place Sam found is remembered with nobody saying anything ("Stopped at Suraj Dhaba on the way to Delhi") | Built |
+| On driving off, Sam asks once how it was ("Suraj Dhaba कैसा लगा?", Trip mode) and files the answer under that place | Built |
+| Learns from what it notices rather than what it's told: suggestions turned down, routines from trip history | Idea (next) |
 | End-of-trip recap that feeds memory | Backlog (spec §13) |
 
 ## 10. Learning and routines
@@ -199,10 +203,11 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Feature | Status |
 |---|---|
 | Browser test console: the same protocol and wake word as the phone, live map, transcripts, timings | Live |
+| "Drive along route" on the test page: the car follows the real route at 10× speed and parks at added stops | Built |
 | Public link for friends through a tunnel | Live |
 | Wake word and speech detector checked number-for-number against the Python originals | Live |
 | Replay harness: whole conversations through Evon and Google with no Gnani cost | Live |
-| 298 server tests and 71 app tests | Live |
+| 333 server tests and 71 app tests | Live |
 | Diagnostics: per-turn step logs; signal for a stuck-task dump | Live |
 
 ## Decided against (and why)

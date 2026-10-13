@@ -9,12 +9,13 @@ from pydantic import BaseModel, ValidationError
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.gnani import GnaniBudgetExceeded
-from sam.modes import Mode
+from sam.hearing import judge
+from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
 from sam.protocol import (
-    AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Priority, SetMode,
-    SosRequest, Transcript, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+    AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
+    SosRequest, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
@@ -49,7 +50,7 @@ class Session:
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
-        self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
+        self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
         self._stt_timeout, self._turn_timeout = stt_timeout, turn_timeout
         self.trip: Trip | None = None
@@ -60,6 +61,7 @@ class Session:
         self._remembering: asyncio.Task | None = None
         self._visits = VisitWatch(clock=clock)
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
+        self._overhearing: asyncio.Task | None = None
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory,
                               user=lambda: self.trip.user_id if self.trip else "")
@@ -91,6 +93,8 @@ class Session:
             self._audio_bytes = 0
             self._audio = asyncio.Queue()
             self._start_turn(self._listen(self._audio))
+        elif isinstance(msg, Trigger):
+            self._on_trigger(msg)
         elif isinstance(msg, AudioEnd):
             log.info("end of speech after %.1f s of audio", self._audio_bytes / 32000)
             if self._audio is not None:
@@ -171,18 +175,21 @@ class Session:
             self._speech.task_done()
         self._turn = asyncio.create_task(coro)
 
-    async def _listen(self, queue: asyncio.Queue) -> None:
+    async def _transcribe(self, queue: asyncio.Queue) -> str:
         async def chunks() -> AsyncIterator[bytes]:
             while (chunk := await queue.get()) is not None:
                 yield chunk
 
+        # the user may talk as long as the phone allows; the timeout starts once they stop (audio.end)
+        async with asyncio.timeout(self._stt_timeout + MAX_LISTEN_S) as deadline:
+            self._stt_deadline = deadline
+            if self._audio is not queue:                 # audio.end already arrived
+                deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
+            return await self._stt.transcribe(chunks())
+
+    async def _listen(self, queue: asyncio.Queue) -> None:
         try:
-            # the user may talk as long as the phone allows; the timeout starts once they stop (audio.end)
-            async with asyncio.timeout(self._stt_timeout + MAX_LISTEN_S) as deadline:
-                self._stt_deadline = deadline
-                if self._audio is not queue:                 # audio.end already arrived
-                    deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
-                text = await self._stt.transcribe(chunks())
+            text = await self._transcribe(queue)
         except GnaniBudgetExceeded:
             log.warning("speech-to-text skipped: Gnani daily limit reached")
             await self._send(ErrorMsg(message="Sam's daily speech limit is used up; it resets at midnight."))
@@ -197,6 +204,35 @@ class Session:
         if text.strip():
             await self._send(Transcript(text=text))
             await self._run_turn(text)
+
+    def _on_trigger(self, msg: Trigger) -> None:
+        # the phone sends these only in Trip/Date mode while nobody is talking to Sam; this is the backstop
+        if not features(self.mode).trigger_phrases or self._audio is not None:
+            log.info("overheard line dropped (%s mode, listening: %s)", self.mode.value, self._audio is not None)
+            return                                       # its audio is dropped too: nothing is listening
+        log.info("overheard a possible %s: listening", msg.kind)
+        self._audio_bytes = 0
+        self._audio = asyncio.Queue()
+        self._overhearing = asyncio.create_task(self._overhear(self._audio))
+
+    async def _overhear(self, queue: asyncio.Queue) -> None:
+        try:
+            text = await self._transcribe(queue)
+        except Exception as e:                           # nobody asked, so a failure is never apologised for
+            log.warning("overheard line not transcribed: %s", e.__class__.__name__)
+            return
+        if not text.strip():
+            return
+        verdict = await judge(self._llm, text)
+        if verdict == "act" and (self.mode is not Mode.TRIP or (self._turn and not self._turn.done())):
+            verdict = "remember"                         # Date mode never speaks up; nor does Sam talk over himself
+        log.info("overheard line: %s", verdict)
+        await self._send(Overheard(text=text, verdict=verdict))
+        if verdict == "remember":                        # Memory keeps only lasting trip facts; the rest is dropped
+            self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, text))
+        elif verdict == "act":                           # answered as if they had asked
+            self.timer.start()
+            self._start_turn(self._run_turn(text))
 
     async def _run_turn(self, text: str) -> None:
         if is_sos(text):
@@ -307,13 +343,13 @@ class Session:
     # ---- lifecycle -----------------------------------------------------------
 
     async def idle(self) -> None:
-        for task in (self._turn, self._resume, self._remembering):
+        for task in (self._overhearing, self._turn, self._resume, self._remembering):
             if task:
                 await asyncio.gather(task, return_exceptions=True)
         await self._speech.join()
 
     async def close(self) -> None:
-        tasks = [t for t in (self._turn, self._resume, self._speaker) if t]
+        tasks = [t for t in (self._turn, self._overhearing, self._resume, self._speaker) if t]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
