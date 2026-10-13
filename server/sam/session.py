@@ -18,6 +18,7 @@ from sam.protocol import (
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
+from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox, asks_for_reminder, speakable, spoken_minutes
 from sam.towns import nearest_town
@@ -48,7 +49,7 @@ class Session:
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
-                 memory: Memory | None = None, triplog: TripLog | None = None):
+                 memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -63,7 +64,7 @@ class Session:
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._overhearing: asyncio.Task | None = None
         self._triplog = triplog
-        self._tools = ToolBox(navigator, search, memory=self._memory,
+        self._tools = ToolBox(navigator, search, memory=self._memory, food=food,
                               user=lambda: self.trip.user_id if self.trip else "")
         self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None

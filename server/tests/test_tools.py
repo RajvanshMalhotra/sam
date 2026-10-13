@@ -60,7 +60,7 @@ def call(name, **args):
 
 def test_tool_specs_are_well_formed():
     names = {t["function"]["name"] for t in TOOLS}
-    assert names == {"start_navigation", "find_places_ahead", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
+    assert names == {"start_navigation", "find_places_ahead", "find_food", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
     assert all(t["type"] == "function" and "parameters" in t["function"] for t in TOOLS)
 
 
@@ -243,3 +243,41 @@ def test_a_long_route_is_thinned_for_the_phone_but_keeps_both_ends():
     road = [(i / 10000, 0.0) for i in range(5001)]
     path = thin(road)
     assert len(path) <= 400 and path[0] == road[0] and path[-1] == road[-1]
+
+
+class StubSwiggy:
+    def __init__(self, found=(), error=None):
+        self.found, self.error, self.asked = list(found), error, []
+
+    async def search(self, query, at, limit=5):
+        self.asked.append((query, at))
+        if self.error:
+            raise self.error
+        return self.found
+
+
+async def test_find_food_searches_swiggy_at_the_car_for_the_dish_they_named():
+    from sam.swiggy import Restaurant
+    nav = StubNavigator()
+    nav.position = (29.97, 76.88)
+    swiggy = StubSwiggy([Restaurant("r1", "SUBWAY", 3.1, True, 4.0, "Pipli", ["Salads"], ["Veggie Delite Salad"]),
+                         Restaurant("r2", "Nook", 6.0, False, 4.6, opens_at="11:00")])
+    tools = ToolBox(nav, food=swiggy)
+    out = await tools.run(call("find_food", query="salad"))
+    assert swiggy.asked == [("salad", (29.97, 76.88))]
+    assert out.result["restaurants"][0] == {"name": "Subway", "area": "Pipli", "km_away": 3.1, "open_now": True,
+                                           "rating": 4.0, "serves": ["Salads"], "dishes": ["Veggie Delite Salad"]}
+    assert out.result["restaurants"][1]["opens_at"] == "11:00"
+
+
+async def test_find_food_falls_back_to_maps_without_swiggy():
+    from sam.swiggy import SwiggyUnavailable
+    for swiggy in (None, StubSwiggy(error=SwiggyUnavailable("not logged in"))):
+        nav = StubNavigator()
+        nav.position = (29.97, 76.88)
+        out = await ToolBox(nav, food=swiggy).run(call("find_food", query="salad"))
+        assert out.result["places"][0]["name"] == "HP Pump" and "restaurants" not in out.result
+
+
+async def test_find_food_is_offered_to_evon():
+    assert "find_food" in [t["function"]["name"] for t in TOOLS]

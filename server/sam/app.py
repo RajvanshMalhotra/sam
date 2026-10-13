@@ -22,6 +22,7 @@ from sam.google_routes import RoutesClient
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
+from sam.swiggy import SwiggyAuth, SwiggyFood
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
 
@@ -52,6 +53,7 @@ class Deps:
     search: WebSearch | None = None
     memory: Memory = field(default_factory=NoMemory)
     triplog: TripLog | None = None
+    food: SwiggyFood | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
 
@@ -111,6 +113,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 search=WebSearch(http, settings.firecrawl_api_key) if settings.firecrawl_api_key else None,
                 memory=memory_from(settings),
                 triplog=triplog_from(settings),
+                food=SwiggyFood(http, SwiggyAuth(http, Path(settings.swiggy_token_path))),
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )
@@ -143,6 +146,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
+            food=d.food,
         )
         try:
             while True:

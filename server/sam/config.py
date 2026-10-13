@@ -28,4 +28,5 @@ class Settings(BaseSettings):
     triplog_key: str = ""   # hex; enables the tamper-evident trip-event log. Keep it out of the data folder.
     triplog_dir: str = "var/triplog"
     log_tools: bool = False  # testing only: logs every tool call with its arguments (conversation content)
+    swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

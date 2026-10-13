@@ -17,6 +17,7 @@ from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
+from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory
 from sam.towns import nearest_town
 from sam.web_search import WebSearch
@@ -53,6 +54,18 @@ TOOLS: list[dict] = [
                                         "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there and "
                                         "searches along it."}},
         ["category"]),
+    _fn("find_food",
+        "Find restaurants near the car that serve what the user wants to eat, with distance from the car, rating, "
+        "whether they are open now and matching dishes (from Swiggy). Use when they want to eat or drink something "
+        "now: a dish, cuisine or chain ('salad', 'Subway', 'biryani', 'kuch meetha'). Not when they only tell you a "
+        "taste ('main vegetarian hoon', 'cheesecake pasand hai'): just acknowledge that. For dhabas along a highway route, "
+        "fuel or anything else, use find_places_ahead; you may call both at once. To go to one, start_navigation "
+        "with its name and area.",
+        {"query": {"type": "string",
+                   "description": "One term for what they want, not their sentence: 'salad', 'Subway', 'North "
+                                  "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
+                                  "lunch or dinner, 'snacks' otherwise."}},
+        ["query"]),
     _fn("add_stop",
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
@@ -146,8 +159,10 @@ class ToolBox:
     def __init__(self, navigator: Navigator, search: WebSearch | None = None,
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
                  clock: Callable[[], float] = time.monotonic,
-                 memory: Memory | None = None, user: Callable[[], str] = lambda: ""):
+                 memory: Memory | None = None, user: Callable[[], str] = lambda: "",
+                 food: SwiggyFood | None = None):
         self._nav = navigator
+        self._food = food
         self._search = search
         self._memory = memory or NoMemory()
         self._user = user
@@ -159,6 +174,7 @@ class ToolBox:
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
+            "find_food": self._find_food,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
@@ -279,6 +295,28 @@ class ToolBox:
             for a in found
         ]
         return ToolOutcome(result, navigate=navigate)
+
+    async def _find_food(self, query: str) -> ToolOutcome:
+        """Swiggy knows what places serve and whether they're open; without it (no login, an error, no GPS), Maps."""
+        pos = self._nav.position
+        if self._food is None or pos is None:
+            return await self._find_places_ahead("food", query)
+        try:
+            found = await self._food.search(query, pos)
+        except SwiggyUnavailable as e:
+            log.warning("swiggy unavailable, using Maps: %s", e)
+            return await self._find_places_ahead("food", query)
+        if not found:
+            return ToolOutcome({"restaurants": [], "note": f"nothing on Swiggy for {query} near here"})
+        restaurants = []
+        for r in found:
+            item = {"name": speakable(r.name), "area": r.area, "km_away": r.km_away, "open_now": r.open_now,
+                    "rating": r.rating, "serves": r.cuisines, "dishes": r.dishes}
+            if r.opens_at and not r.open_now:
+                item["opens_at"] = r.opens_at
+            restaurants.append({k: v for k, v in item.items() if v not in (None, [])})
+        return ToolOutcome({"restaurants": restaurants,
+                            "note": "km_away is straight from the car, not along the route"})
 
     def _already_at(self, destination: str) -> bool:
         """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein".

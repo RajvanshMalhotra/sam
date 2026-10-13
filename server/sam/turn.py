@@ -19,7 +19,7 @@ FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "
 # Distances, directions and "open" are only ever Maps facts. With nothing from Maps in the conversation (Maps down,
 # so Evon fell back to web search), Evon said "Krishna Cafe 3 km आगे है, खुला है" from a TripAdvisor list (2026-10-14).
 NOT_FROM_MAPS = "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ।"
-_MAPS_FACT = re.compile(r'"(?:km_ahead|distance_km|remaining_km|open_now)"')
+_MAPS_FACT = re.compile(r'"(?:km_ahead|km_away|distance_km|remaining_km|open_now)"')
 _NEEDS_MAPS = re.compile(r"\d+(?:[.,]\d+)?\s*(?:km|किलोमीटर|kilomet)|आगे है|खुला|खुले|खुली|\bopen\b", re.IGNORECASE)
 # Talking over Sam stops him and becomes the next request; one that only says "stop" needs no answer
 _HUSH = re.compile(
