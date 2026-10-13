@@ -97,6 +97,11 @@ class ModeChanged(BaseModel):
     mode: Mode
 
 
+class SosRequest(BaseModel):
+    """The driver asked for help by voice: the phone starts its cancellable SOS countdown."""
+    type: Literal["sos.request"] = "sos.request"
+
+
 class ErrorMsg(BaseModel):
     type: Literal["error"] = "error"
     message: str

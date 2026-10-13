@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from sam.modes import Mode
 from sam.protocol import (
-    Context, DebugText, Navigate, NavPoint, Priority, TripStart, UtteranceStart,
+    Context, DebugText, Navigate, NavPoint, Priority, SosRequest, TripStart, UtteranceStart,
     parse_phone_message,
 )
 
@@ -43,3 +43,7 @@ def test_server_messages_serialise_with_type():
     assert '"type":"utterance.start"' in start.model_dump_json()
     nav = Navigate(destination=NavPoint(lat=15.36, lng=75.12, label="Hubli"), waypoints=[])
     assert nav.model_dump()["type"] == "navigate"
+
+
+def test_sos_request_is_just_its_type():
+    assert SosRequest().model_dump_json() == '{"type":"sos.request"}'
