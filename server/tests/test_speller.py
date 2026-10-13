@@ -24,7 +24,7 @@ async def test_sentences_that_need_nothing_skip_the_llm():
 
 
 class BrokenLlm:
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, tool_choice=None):
         raise RuntimeError("evon down")
         yield
 

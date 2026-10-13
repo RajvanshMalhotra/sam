@@ -124,7 +124,7 @@ class SlowLlm:
     def __init__(self, delay, first):
         self.delay, self.first, self.rounds = delay, first, 0
 
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, tool_choice=None):
         self.rounds += 1
         if self.rounds == 1:
             await asyncio.sleep(self.delay)

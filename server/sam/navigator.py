@@ -115,6 +115,16 @@ class Navigator:
             places = await self._fetch(category, query)
         return self._rank(places, limit)
 
+    async def find_on_route(self, name: str) -> PlaceAhead | None:
+        """A place the user names ("Mannat dhaba"), anywhere on the rest of the route, not just the corridor."""
+        if self.route is None:
+            raise NoRoute()
+        places = await self._places.search_along(name, self.route.points[self._route_idx():], limit=5)
+        for p in places:
+            self._known[p.id] = p
+        ranked = self._rank(places, 1)
+        return ranked[0] if ranked else None
+
     def _rank(self, places: list[Place], limit: int) -> list[PlaceAhead]:
         if self.route:
             idx = self._route_idx()

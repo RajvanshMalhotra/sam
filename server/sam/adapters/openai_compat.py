@@ -20,10 +20,13 @@ class OpenAICompatLlm:
         self._enable_thinking = enable_thinking
         self._max_tokens = max_tokens
 
-    async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AsyncIterator[LlmEvent]:
+    async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                     tool_choice: str | None = None) -> AsyncIterator[LlmEvent]:
         kwargs: dict[str, Any] = {}
         if tools:
             kwargs["tools"] = tools
+        if tool_choice:
+            kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
         stream = await self._client.chat.completions.create(
             model=self._model,
             messages=messages,

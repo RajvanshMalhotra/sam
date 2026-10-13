@@ -46,3 +46,11 @@ def test_context_names_the_town_the_car_is_in():
     c = context_note(Mode.SIMPLE, NIGHT, None, near="Thanesar, Kurukshetra district, Haryana")
     assert "Car is near Thanesar, Kurukshetra district, Haryana" in c
     assert "Car is near" not in context_note(Mode.SIMPLE, NIGHT, None)
+
+
+def test_rules_from_the_kurukshetra_conversation():
+    p = system_prompt()
+    assert "never suggest it again" in p            # Brahma Sarovar, after "sarovar nahi jaana"
+    assert "wider search" in p                      # "pahad aaspas?" deserves Morni Hills, not "nothing found"
+    assert "maps_unavailable" in p                  # Maps quota out was reported as "GPS abhi nahi mil raha"
+    assert "something they like" in p               # "I like Big Chill cheesecake" got a web search

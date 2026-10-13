@@ -21,7 +21,8 @@ class SttAdapter(Protocol):
 
 
 class LlmAdapter(Protocol):
-    def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AsyncIterator[LlmEvent]: ...
+    def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+               tool_choice: str | None = None) -> AsyncIterator[LlmEvent]: ...  # tool_choice: a tool it must call
 
 
 class TtsAdapter(Protocol):

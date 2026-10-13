@@ -60,3 +60,13 @@ async def test_malformed_tool_arguments_are_flagged_not_raised():
                                      "function": {"name": "trip_status", "arguments": "{oops"}}]}))
     events = [e async for e in llm.stream([{"role": "user", "content": "kitna door?"}], tools=[])]
     assert events[-1].tool_calls[0].arguments == {"_invalid_json": "{oops"}
+
+
+async def test_a_tool_can_be_required_by_name():
+    llm, seen = llm_replying(sse({"role": "assistant", "content": ""}))
+    tools = [{"type": "function", "function": {"name": "remind_before_stop", "parameters": {}}}]
+    _ = [e async for e in llm.stream([{"role": "user", "content": "x"}], tools=tools, tool_choice="remind_before_stop")]
+    body = json.loads(seen[-1].content)
+    assert body["tool_choice"] == {"type": "function", "function": {"name": "remind_before_stop"}}
+    _ = [e async for e in llm.stream([{"role": "user", "content": "x"}], tools=tools)]
+    assert "tool_choice" not in json.loads(seen[-1].content)

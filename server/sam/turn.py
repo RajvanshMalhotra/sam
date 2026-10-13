@@ -70,7 +70,7 @@ class TurnRunner:
         self._filler_spoken = False
 
     async def run(self, system: str, history: list[dict[str, Any]], user_text: str,
-                  sink: TurnSink, context: str | None = None) -> list[dict[str, Any]]:
+                  sink: TurnSink, context: str | None = None, force_tool: str | None = None) -> list[dict[str, Any]]:
         note = [{"role": "system", "content": context}] if context else []
         messages = [{"role": "system", "content": system}, *EXAMPLES, *note, *history,
                     {"role": "user", "content": user_text}]
@@ -80,7 +80,8 @@ class TurnRunner:
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
             text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
-                                                   tools=[] if last else TOOLS)
+                                                   tools=[] if last else TOOLS,
+                                                   tool_choice=force_tool if round_no == 0 else None)
             if last:
                 calls = []  # a model that still asks for tools is ignored, so history stays valid
             assistant = _assistant_message(text, calls)
@@ -118,7 +119,8 @@ class TurnRunner:
         await sink.speak(filler, Priority.ANSWER)
 
     async def _stream_round(self, messages: list[dict[str, Any]], sink: TurnSink,
-                            watch_deadline: bool, tools: list[dict]) -> tuple[str, list[ToolCall]]:
+                            watch_deadline: bool, tools: list[dict],
+                            tool_choice: str | None = None) -> tuple[str, list[ToolCall]]:
         splitter = SentenceSplitter()
         said: list[str] = []
         calls: list[ToolCall] = []
@@ -147,7 +149,7 @@ class TurnRunner:
 
         watchdog = asyncio.create_task(filler_if_slow()) if watch_deadline else None
         try:
-            await self._consume(messages, tools, splitter, say, calls, first_output)
+            await self._consume(messages, tools, splitter, say, calls, first_output, tool_choice)
         finally:
             if watchdog:
                 watchdog.cancel()
@@ -158,8 +160,9 @@ class TurnRunner:
         return " ".join(said), calls
 
     async def _consume(self, messages: list[dict[str, Any]], tools: list[dict], splitter: SentenceSplitter,
-                       say, calls: list[ToolCall], first_output: asyncio.Event) -> None:
-        async for event in self._llm.stream(messages, tools):
+                       say, calls: list[ToolCall], first_output: asyncio.Event,
+                       tool_choice: str | None = None) -> None:
+        async for event in self._llm.stream(messages, tools, tool_choice):
             if event.text or event.tool_calls:
                 first_output.set()
             if event.text:

@@ -18,7 +18,7 @@ from sam.protocol import (
 )
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox
+from sam.tools import ToolBox, asks_for_reminder, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import Memory, NoMemory
 from sam.triplog import TripLog
@@ -192,7 +192,11 @@ class Session:
             if memories := await self._memory.recall(self.trip.user_id, text):
                 context += "\nWhat you remember about them from before:\n" + "\n".join(f"- {m}" for m in memories)
             async with asyncio.timeout(self._turn_timeout):
-                new = await self._runner.run(system, trim_history(self.history), text, self, context=context)
+                # a reminder request: Evon must set it first, or it plans the route and then just promises it
+                force = "remind_before_stop" if asks_for_reminder(text) else None
+                self._tools.said_minutes = spoken_minutes(text) if force else None
+                new = await self._runner.run(system, trim_history(self.history), text, self, context=context,
+                                             force_tool=force)
             self.history = trim_history(self.history + new)
             reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
             if reply:   # learned in the background; never holds up the answer

@@ -23,16 +23,18 @@ class FakeLlm:
         self._replies = list(replies)
         self.received: list[list[dict[str, Any]]] = []
         self.tools_seen: list[list[dict[str, Any]]] = []
+        self.tool_choices: list[str | None] = []
 
-    async def stream(self, messages, tools) -> AsyncIterator[LlmEvent]:
+    async def stream(self, messages, tools, tool_choice=None) -> AsyncIterator[LlmEvent]:
         self.received.append(copy.deepcopy(messages))
         self.tools_seen.append(tools)
+        self.tool_choices.append(tool_choice)
         for event in self._replies.pop(0):
             yield event
 
 
 class EchoLlm:
-    async def stream(self, messages, tools) -> AsyncIterator[LlmEvent]:
+    async def stream(self, messages, tools, tool_choice=None) -> AsyncIterator[LlmEvent]:
         last_user = next(m["content"] for m in reversed(messages) if m["role"] == "user")
         yield LlmEvent(text=f"Aapne kaha: {last_user}.")
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
 from sam.protocol import Navigate, NavPoint
+from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.memory import Memory, NoMemory
 from sam.towns import nearest_town
@@ -40,7 +42,8 @@ TOOLS: list[dict] = [
         ["destination"]),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use web_search.",
+        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use web_search; "
+        "to be reminded before a place, use remind_before_stop.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
          "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
@@ -54,10 +57,16 @@ TOOLS: list[dict] = [
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
     _fn("remind_before_stop",
-        "Remind the user shortly before they reach a place found earlier (e.g. 'Mannat aane se 5 minute pehle "
+        "Remind the user shortly before they reach a place on the route ('Mannat dhaba aane se 10 minute pehle "
         "bata dena'). Sam speaks up by itself when the time comes.",
-        {"place_id": {"type": "string"}, "minutes_before": {"type": "integer", "description": "default 5"}},
-        ["place_id"]),
+        {"place": {"type": "string", "description": "The place they named, e.g. 'Mannat dhaba'"},
+         "place_id": {"type": "string", "description": "Or a place_id found earlier"},
+         "minutes_before": {"type": "integer",
+                            "description": "As they said it: 'paanch' 5, 'dus' 10, 'pandrah' 15, 'aadha ghanta' 30. Default 5"},
+         "destination": {"type": "string",
+                         "description": "Where the user says they are going, if they said it in this request "
+                                        "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there first."}},
+        []),
     _fn("what_i_remember", "List what Sam remembers about the user from past trips, when they ask.", {}, []),
     _fn("forget_memory",
         "Forget one remembered fact (by id from what_i_remember) or everything, when the user asks.",
@@ -88,6 +97,32 @@ class ToolOutcome:
     quote: Reference | None = None
 
 
+_REMINDER = re.compile(r"\b(?:remind\w*|yaad\s+dila\w*|(?:pehle|pahle|pehele)\s+(?:bata|bol)\w*)", re.IGNORECASE)
+
+
+def asks_for_reminder(text: str) -> bool:
+    """'Mannat aane se 10 minute pehle bata dena', 'remind karva dena', 'yaad dila dena'."""
+    return bool(_REMINDER.search(text))
+
+
+_NUMBER_WORDS = {"ek": 1, "do": 2, "teen": 3, "chaar": 4, "char": 4, "paanch": 5, "panch": 5, "chhe": 6, "che": 6,
+                 "saat": 7, "aath": 8, "nau": 9, "das": 10, "dus": 10, "pandrah": 15, "pandra": 15, "bees": 20,
+                 "pachees": 25, "pachchis": 25, "tees": 30}
+_MINUTES = re.compile(r"\b(\d{1,3}|" + "|".join(_NUMBER_WORDS) + r")\s*(?:minute|minutes|min|mins|mint)\b"
+                      r"|\b(aadha|aadhe|ek)\s+ghant", re.IGNORECASE)
+
+
+def spoken_minutes(text: str) -> int | None:
+    """Minutes as the user said them; Evon read "dus minute" as 2. "paanch dus minute" (5-10) gives 10."""
+    m = _MINUTES.search(text)
+    if not m:
+        return None
+    if m.group(2):
+        return 30 if m.group(2).lower().startswith("aadh") else 60
+    word = m.group(1).lower()
+    return int(word) if word.isdigit() else _NUMBER_WORDS[word]
+
+
 QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets annoying fast
 _BY_ID = {r.id: r for r in REFERENCES}
 
@@ -110,6 +145,7 @@ class ToolBox:
         self._clock = clock
         self._last_quote = float("-inf")
         self._reminders: dict[str, int] = {}  # place_id → minutes before arrival
+        self.said_minutes: int | None = None   # from the user's own words this turn; beats the model's number
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
@@ -174,10 +210,30 @@ class ToolBox:
             result["suggested_stops"] = suggestions  # offered, not added: add_stop needs the user's yes
         return ToolOutcome(result, navigate=self._navigate())
 
-    async def _remind_before_stop(self, place_id: str, minutes_before: int = 5) -> ToolOutcome:
-        place = self._nav.place(place_id)
-        self._reminders[place_id] = max(1, int(minutes_before))
-        return ToolOutcome({"will_remind": _speakable(place.name), "minutes_before": self._reminders[place_id]})
+    async def _remind_before_stop(self, place_id: str | None = None, place: str | None = None,
+                                  minutes_before: int = 5, destination: str | None = None) -> ToolOutcome:
+        if not (place_id or place):
+            return ToolOutcome({"error": "invalid_arguments"})
+        result: dict[str, Any] = {}
+        navigate = None
+        if destination and not self._already_at(destination):
+            started = await self._start_navigation(destination)   # clears old reminders: a new trip
+            result["route"], navigate = started.result, started.navigate
+        found = None
+        if place_id:
+            try:
+                found = self._nav.place(place_id)
+            except UnknownPlace:
+                if not place:        # Evon sometimes adds an id borrowed from the worked examples
+                    raise
+        if found is None:
+            ahead = await self._nav.find_on_route(place)
+            if ahead is None:
+                return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
+            found = ahead.place
+        self._reminders[found.id] = max(1, int(self.said_minutes or minutes_before))
+        result |= {"will_remind": _speakable(found.name), "minutes_before": self._reminders[found.id]}
+        return ToolOutcome(result, navigate=navigate)
 
     def due_reminders(self) -> list[tuple[str, int]]:
         """(place name, minutes away) for reminders whose time has come; each fires once."""
@@ -214,7 +270,10 @@ class ToolBox:
         return ToolOutcome(result, navigate=navigate)
 
     def _already_at(self, destination: str) -> bool:
-        """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein"."""
+        """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein".
+        A town from the worked examples counts too: it isn't anywhere."""
+        if EXAMPLE_MARKER.casefold() in destination.casefold():
+            return True
         wanted = destination.strip().casefold()
         route, pos = self._nav.route, self._nav.position
         if route is not None and route.label.casefold() == wanted:

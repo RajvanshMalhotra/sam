@@ -91,7 +91,7 @@ class HangingStt:
 
 
 class HangingLlm:
-    async def stream(self, messages, tools):
+    async def stream(self, messages, tools, tool_choice=None):
         await asyncio.sleep(3600)
         yield None
 
@@ -375,4 +375,30 @@ async def test_evon_is_told_which_town_the_car_is_in():
     await session.idle()
     notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
     assert any("Car is near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
+    await session.close()
+
+
+async def test_a_reminder_request_makes_evon_set_the_reminder_first():
+    # left to choose, Evon set up the route and then promised the reminder without setting it (0/10)
+    llm = FakeLlm([[LlmEvent(text="ठीक है।")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "Mannat aane se 10 minute pehle bata dena"}')
+    await session.idle()
+    assert llm.tool_choices[0] == "remind_before_stop"
+    await session.handle_text('{"type": "debug.text", "text": "Delhi chalo"}')
+    await session.idle()
+    assert llm.tool_choices[1] is None
+    await session.close()
+
+
+async def test_the_session_hands_the_spoken_minutes_to_the_toolbox():
+    session, wire = make(llm=FakeLlm([[LlmEvent(text="ठीक है।")], [LlmEvent(text="ठीक है।")]]))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "Mannat se dus minute pehle bata dena"}')
+    await session.idle()
+    assert session._tools.said_minutes == 10
+    await session.handle_text('{"type": "debug.text", "text": "Delhi chalo"}')
+    await session.idle()
+    assert session._tools.said_minutes is None
     await session.close()
