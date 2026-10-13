@@ -200,7 +200,7 @@ class Session:
             self.history = trim_history(self.history + new)
             reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
             if reply:   # learned in the background; never holds up the answer
-                self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, text, reply))
+                self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, text))
         except asyncio.CancelledError:
             raise
         except Exception:

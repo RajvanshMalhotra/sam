@@ -30,11 +30,11 @@ async def test_slow_recall_is_skipped_so_the_answer_is_never_held_up():
     assert await Mem0Memory(FakeMem0(["x"], delay=1.0), timeout_s=0.05).recall("u", "q") == []
 
 
-async def test_remember_sends_the_exchange_for_this_user():
+async def test_remember_sends_only_the_users_words_for_this_user():
+    # Sam's replies stay out: Mem0 would store "User was recommended Suraj Dhaba" as a fact about them
     fake = FakeMem0()
-    await Mem0Memory(fake).remember("rajvansh", "mujhe masala chai pasand hai", "नोट कर लिया!")
-    assert fake.added == [([{"role": "user", "content": "mujhe masala chai pasand hai"},
-                            {"role": "assistant", "content": "नोट कर लिया!"}], "rajvansh")]
+    await Mem0Memory(fake).remember("rajvansh", "mujhe masala chai pasand hai")
+    assert fake.added == [([{"role": "user", "content": "mujhe masala chai pasand hai"}], "rajvansh")]
 
 
 @pytest.mark.parametrize("text", [
@@ -44,7 +44,7 @@ async def test_remember_sends_the_exchange_for_this_user():
 async def test_sensitive_things_are_never_stored(text):
     assert is_sensitive(text)
     fake = FakeMem0()
-    await Mem0Memory(fake).remember("u", text, "ठीक है।")
+    await Mem0Memory(fake).remember("u", text)
     assert fake.added == []
 
 
@@ -55,7 +55,7 @@ def test_ordinary_talk_is_not_sensitive(text):
 
 async def test_no_memory_remembers_nothing():
     m = NoMemory()
-    await m.remember("u", "a", "b")
+    await m.remember("u", "a")
     assert await m.recall("u", "a") == []
 
 
@@ -118,7 +118,7 @@ def test_everything_else_is_dropped(fact):
 
 async def test_facts_the_extractor_should_not_have_kept_are_deleted_at_once():
     fake = ExtractingMem0(["Likes masala chai", "Favourite colour is blue", "User is 24 years old"])
-    await Mem0Memory(fake).remember("u", "masala chai pasand hai, aur blue mera fav colour hai, 24 ka hoon", "ठीक है।")
+    await Mem0Memory(fake).remember("u", "masala chai pasand hai, aur blue mera fav colour hai, 24 ka hoon")
     assert fake.deleted == ["m1", "m2"]
     assert "expiration_date" in fake.add_kwargs[0]           # facts expire unless they stay useful
 

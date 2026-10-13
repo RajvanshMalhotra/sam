@@ -1,6 +1,7 @@
 """Long-term memory across trips, limited to what a co-passenger needs ("Rohan vegetarian hai").
 
-Mem0 (Apache 2.0), self-hosted: Evon extracts facts after each exchange, a local embedding model
+Mem0 (Apache 2.0), self-hosted: Evon extracts facts from what the user says (never from Sam's replies:
+Mem0 would keep Sam's own suggestions and guesses as facts about the user), a local embedding model
 indexes them in an on-disk Qdrant store, and the most relevant few come back before each turn.
 
 Data minimisation, three locks deep:
@@ -39,12 +40,15 @@ def is_sensitive(text: str) -> bool:
     return bool(_SENSITIVE.search(text))
 
 
-TRIP_ONLY = """You are the memory of Sam, an in-car co-passenger. Keep ONLY facts that help on future road trips:
-- food and drink preferences and dietary needs (vegetarian, Jain, allergies, "loves masala chai");
-- travel habits (how often they like a break, preferred kinds of stops);
-- regular travel companions by first name, with travel-relevant needs only ("Priya gets car-sick");
-- places they often drive to, by name only (never street addresses);
+TRIP_ONLY = """You are the memory of Sam, an in-car co-passenger. You only see what the user said. Keep ONLY lasting facts
+about the user that will still help on a FUTURE road trip, in the user's own meaning:
+- food and drink likes, dislikes and dietary needs ("vegetarian", "likes Big Chill cheesecake", "no paneer");
+- travel habits (how often they like a break, kinds of places they enjoy: "likes quiet, peaceful places");
+- regular companions by first name, with travel-relevant needs only ("sister Priya gets car-sick");
+- places they often drive to, by name only, only if they say it is regular ("drives to Delhi every week");
 - dates they explicitly ask Sam to remember (a named person's birthday or anniversary).
+Never record what they want right now on this trip: a search, a hotel or dhaba they asked for, a reminder,
+today's destination or route, or a question. Never add a detail they did not say. One fact per memory.
 Ignore everything else, even if the user says it: age, looks, favourite colours or other trivia, opinions,
 health beyond travel needs, religion, caste, politics, money, salary, bank or card details, ID numbers,
 phone numbers, emails, addresses, passwords and codes. If nothing qualifies, extract nothing."""
@@ -64,7 +68,7 @@ def keep_fact(fact: str) -> bool:
 
 class Memory(Protocol):
     async def recall(self, user_id: str, query: str) -> list[str]: ...
-    async def remember(self, user_id: str, user_text: str, sam_text: str) -> None: ...
+    async def remember(self, user_id: str, user_text: str) -> None: ...
     async def list(self, user_id: str) -> list[tuple[str, str]]: ...
     async def forget(self, user_id: str, memory_id: str | None = None) -> None: ...
 
@@ -73,7 +77,7 @@ class NoMemory:
     async def recall(self, user_id: str, query: str) -> list[str]:
         return []
 
-    async def remember(self, user_id: str, user_text: str, sam_text: str) -> None:
+    async def remember(self, user_id: str, user_text: str) -> None:
         return None
 
     async def list(self, user_id: str) -> list[tuple[str, str]]:
@@ -115,14 +119,13 @@ class Mem0Memory:
             return []
         return [m["memory"] for m in found.get("results", []) if m.get("memory") and keep_fact(m["memory"])]
 
-    async def remember(self, user_id: str, user_text: str, sam_text: str) -> None:
+    async def remember(self, user_id: str, user_text: str) -> None:
         if is_sensitive(user_text):
             log.info("memory: not storing an exchange with sensitive data")
             return
         expires = (dt.date.today() + dt.timedelta(days=KEEP_DAYS)).isoformat()
         try:
-            added = await self._mem0.add([{"role": "user", "content": user_text},
-                                          {"role": "assistant", "content": sam_text}],
+            added = await self._mem0.add([{"role": "user", "content": user_text}],
                                          user_id=user_id, expiration_date=expires)
             for m in added.get("results", []):
                 if m.get("event") in ("ADD", "UPDATE") and not keep_fact(m.get("memory", "")):
