@@ -310,3 +310,20 @@ async def test_due_reminders_are_spoken_as_the_car_moves():
     await session.idle()
     assert any("Mannat Sitara" in t and "5" in t for t in spoken(wire))
     await session.close()
+
+
+async def test_memories_reach_evon_and_the_exchange_is_remembered_afterwards():
+    from test_memory import FakeMem0
+    from sam.memory import Mem0Memory
+    mem0 = FakeMem0(["Likes masala chai, not filter coffee"])
+    llm = FakeLlm([[LlmEvent(text="Deepak Tea Stall 1 km आगे है, masala chai वहाँ मिलेगी।")]])
+    session, wire = make(llm=llm, memory=Mem0Memory(mem0))
+    await session.handle_text('{"type": "trip.start", "user_id": "rajvansh"}')
+    await session.handle_text('{"type": "debug.text", "text": "chai kahan milegi?"}')
+    await session.idle()
+    context = "\n".join(m["content"] for m in llm.received[0] if m["role"] == "system")
+    assert "Likes masala chai, not filter coffee" in context
+    assert mem0.added == [([{"role": "user", "content": "chai kahan milegi?"},
+                            {"role": "assistant", "content": "Deepak Tea Stall 1 km आगे है, masala chai वहाँ मिलेगी।"}],
+                           "rajvansh")]
+    await session.close()

@@ -18,6 +18,7 @@ from sam.protocol import (
 from sam.speech import TurnTimer
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox
+from sam.memory import Memory, NoMemory
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, is_drowsy
 from sam.speller import Speller
@@ -39,7 +40,8 @@ class Session:
     def __init__(self, send_text: Callable[[str], Awaitable[None]], send_bytes: Callable[[bytes], Awaitable[None]],
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
-                 stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None):
+                 stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
+                 memory: Memory | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._tts, self._store, self._nav = stt, tts, store, navigator
         self._clock, self._now = clock, now
@@ -48,6 +50,8 @@ class Session:
         self.mode = Mode.SIMPLE
         self.history: list[dict] = []
         self.timer = TurnTimer()
+        self._memory = memory or NoMemory()
+        self._remembering: asyncio.Task | None = None
         self._tools = ToolBox(navigator, search)
         self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
@@ -161,9 +165,14 @@ class Session:
             if is_drowsy(text):
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
                 context = f"{context}\n{DROWSY_HINT}"
+            if memories := await self._memory.recall(self.trip.user_id, text):
+                context += "\nWhat you remember about them from before:\n" + "\n".join(f"- {m}" for m in memories)
             async with asyncio.timeout(self._turn_timeout):
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context)
             self.history = trim_history(self.history + new)
+            reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
+            if reply:   # learned in the background; never holds up the answer
+                self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, text, reply))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -234,7 +243,7 @@ class Session:
     # ---- lifecycle -----------------------------------------------------------
 
     async def idle(self) -> None:
-        for task in (self._turn, self._resume):
+        for task in (self._turn, self._resume, self._remembering):
             if task:
                 await asyncio.gather(task, return_exceptions=True)
         await self._speech.join()

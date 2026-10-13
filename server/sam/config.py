@@ -20,4 +20,9 @@ class Settings(BaseSettings):
     tts_language: str = "hi-en"
     tts_cache_dir: str = "var/tts_cache"
     corridor_km: float = 50.0
+    memory_enabled: bool = False      # long-term memory (Mem0); needs the embedding server below
+    embed_base_url: str = "http://localhost:8001/v1"
+    embed_model: str = "BAAI/bge-m3"  # multilingual: Hindi, Hinglish and English in one space
+    embed_dims: int = 1024
+    memory_path: str = "var/memory"
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

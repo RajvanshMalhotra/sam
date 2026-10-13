@@ -10,6 +10,7 @@ dependencies = [
   "httpx>=0.27",
   "openai>=1.50",
   "asyncpg>=0.29",
+  "mem0ai>=1.0",
 ]
 
 [dependency-groups]
