@@ -78,8 +78,13 @@ def triplog_from(settings: Settings) -> TripLog | None:
     return TripLog(Path(settings.triplog_dir), bytes.fromhex(settings.triplog_key)) if settings.triplog_key else None
 
 
+def log_tools(on: bool) -> None:
+    logging.getLogger("sam.tools").setLevel(logging.INFO if on else logging.WARNING)
+
+
 def create_app(deps: Deps | None = None, settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    log_tools(settings.log_tools)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

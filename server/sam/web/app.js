@@ -241,6 +241,8 @@ $("say").onsubmit = (e) => {
 };
 $("start").onclick = async () => {
   if (wanted) { stop(); return; }
+  // an empty token would be an empty WebSocket subprotocol, which the browser refuses outright
+  if (!$("token").value.trim()) { say("sys", "Enter the access token first."); $("token").focus(); return; }
   try { localStorage.setItem("sam.token", $("token").value.trim()); } catch {}
   $("start").disabled = true; $("state").textContent = "Loading the wake word…";
   try {

@@ -27,4 +27,5 @@ class Settings(BaseSettings):
     memory_path: str = "var/memory"
     triplog_key: str = ""   # hex; enables the tamper-evident trip-event log. Keep it out of the data folder.
     triplog_dir: str = "var/triplog"
+    log_tools: bool = False  # testing only: logs every tool call with its arguments (conversation content)
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

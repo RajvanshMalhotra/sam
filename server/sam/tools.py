@@ -1,4 +1,6 @@
 import asyncio
+import json
+import logging
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -16,6 +18,8 @@ from sam.references import REFERENCES, Reference
 from sam.memory import Memory, NoMemory
 from sam.web_search import WebSearch
 
+log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
+
 
 def _fn(name: str, description: str, properties: dict, required: list[str]) -> dict:
     return {"type": "function", "function": {
@@ -26,17 +30,24 @@ def _fn(name: str, description: str, properties: dict, required: list[str]) -> d
 
 TOOLS: list[dict] = [
     _fn("start_navigation",
-        "Start navigation to a destination the user names (city, area or place). Opens Google Maps. If they "
-        "also want breaks on the way (chai, food, fuel...), pass stop_for and offer the suggested stops.",
+        "Start navigation whenever the user says where they are going ('Delhi ja raha hoon', 'Mysuru chalo'), "
+        "even inside a longer request about food, stops or reminders. Opens Google Maps. If they also want "
+        "breaks on the way (chai, dhaba, fuel, hotel...), pass stop_for and offer the suggested stops.",
         {"destination": {"type": "string", "description": "e.g. 'Hubli' or 'Lalbagh, Bengaluru'"},
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
                       "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
         ["destination"]),
     _fn("find_places_ahead",
-        "Find places on the road ahead (next 50 km, or nearby if no route). Use for any question about "
-        "fuel, food, coffee, washrooms, ATMs, hospitals, mechanics or hotels.",
+        "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
+        "washrooms, ATMs, hospitals, mechanics or hotels.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
-         "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"}},
+         "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
+         # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
+         # reliably fills this slot (26/30 vs 2/12 measured 2026-10-13), so either choice starts the route
+         "destination": {"type": "string",
+                         "description": "Where the user says they are going, if they said it in this request "
+                                        "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there and "
+                                        "searches along it."}},
         ["category"]),
     _fn("add_stop",
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
@@ -111,6 +122,12 @@ class ToolBox:
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
+        out = await self._run(call)
+        log.info("tool %s(%s) -> %s", call.name, json.dumps(call.arguments, ensure_ascii=False),
+                 json.dumps(out.result, ensure_ascii=False))
+        return out
+
+    async def _run(self, call: ToolCall) -> ToolOutcome:
         handler = self._handlers.get(call.name)
         if handler is None:
             return ToolOutcome({"error": "unknown_tool"})
@@ -175,17 +192,25 @@ class ToolBox:
                 due.append((_speakable(self._nav.place(place_id).name), minutes))
         return due
 
-    async def _find_places_ahead(self, category: str, query: str | None = None) -> ToolOutcome:
+    async def _find_places_ahead(self, category: str, query: str | None = None,
+                                 destination: str | None = None) -> ToolOutcome:
         if category not in CATEGORY_QUERIES:
             return ToolOutcome({"error": "unknown_category"})
+        result: dict[str, Any] = {}
+        navigate = None
+        route = self._nav.route
+        if destination and (route is None or route.label.casefold() != destination.strip().casefold()):
+            started = await self._start_navigation(destination)
+            result["route"], navigate = started.result, started.navigate
         found = await self._nav.find_ahead(category, query)
         if not found:
-            return ToolOutcome({"places": [], "note": "nothing found ahead"})
-        return ToolOutcome({"places": [
+            return ToolOutcome({**result, "places": [], "note": "nothing found ahead"}, navigate=navigate)
+        result["places"] = [
             {"place_id": a.place.id, "name": _speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
              "open_now": a.place.open_now, "rating": a.place.rating}
             for a in found
-        ]})
+        ]
+        return ToolOutcome(result, navigate=navigate)
 
     async def _add_stop(self, place_id: str) -> ToolOutcome:
         place = self._nav.add_stop(place_id)

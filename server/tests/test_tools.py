@@ -33,6 +33,9 @@ class StubNavigator:
             raise self.error
         return [PlaceAhead(PUMP, 33.4, 27)]
 
+    def place(self, place_id):
+        return PUMP
+
     def add_stop(self, place_id):
         if self.route is None:
             raise NoRoute()
@@ -157,3 +160,55 @@ async def test_shouty_place_names_are_spoken_as_words_not_letters():
     toolbox, _ = box(ShoutyNavigator())
     out = await toolbox.run(call("find_places_ahead", category="coffee"))
     assert [p["name"] for p in out.result["places"]] == ["Chai And Coffee House", "HP Pump"]
+
+
+async def test_tool_calls_are_logged_only_when_switched_on(caplog):
+    # SAM_LOG_TOOLS turns this on for testing; by default the server keeps no conversation content in its logs
+    import logging
+    from sam.app import log_tools
+    toolbox, _ = box(StubNavigator())
+    with caplog.at_level(logging.INFO):
+        log_tools(False)
+        await toolbox.run(call("set_mode", mode="date"))
+        assert "set_mode" not in caplog.text
+        log_tools(True)
+        await toolbox.run(call("set_mode", mode="date"))
+    assert 'tool set_mode({"mode": "date"}) -> {"mode": "date"}' in caplog.text
+
+
+async def test_naming_a_destination_while_asking_for_places_starts_the_route_and_searches_along_it():
+    # Evon picks find_places_ahead for "Delhi ja raha hoon, raaste mein dhabe" but fills in where they're going
+    nav = StubNavigator()
+    toolbox, spawned = box(nav)
+    out = await toolbox.run(call("find_places_ahead", category="food", destination="Hubli"))
+    assert nav.route is ROUTE and len(spawned) == 1                       # route started, corridor prefetched
+    assert out.navigate.destination.label == "Hubli"
+    assert out.result["route"] == {"destination": "Hubli", "distance_km": 111, "duration_minutes": 90}
+    assert out.result["places"][0]["name"] == "HP Pump"
+    for coro in spawned:
+        coro.close()
+
+
+async def test_the_same_destination_again_does_not_restart_the_route():
+    nav = StubNavigator()
+    toolbox, spawned = box(nav)
+    await toolbox.run(call("start_navigation", destination="Hubli"))
+    await toolbox.run(call("remind_before_stop", place_id="p1"))
+    out = await toolbox.run(call("find_places_ahead", category="food", destination="hubli"))
+    assert out.navigate is None and "route" not in out.result and len(spawned) == 1
+    assert toolbox._reminders == {"p1": 5}                                 # the reminder survives
+    for coro in spawned:
+        coro.close()
+
+
+async def test_places_near_the_car_need_no_destination():
+    nav = StubNavigator()
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("find_places_ahead", category="fuel"))
+    assert nav.route is None and out.navigate is None and "route" not in out.result
+
+
+async def test_a_destination_maps_cannot_find_is_reported_not_searched_near_the_car():
+    toolbox, _ = box(StubNavigator(error=RouteNotFound("Atlantis")))
+    out = await toolbox.run(call("find_places_ahead", category="food", destination="Atlantis"))
+    assert out.result == {"error": "destination_not_found"}
