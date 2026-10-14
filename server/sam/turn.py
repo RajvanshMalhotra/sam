@@ -18,6 +18,8 @@ from sam.tools import TOOLS, ToolBox
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
 REPEATED = ("You just said that in your last answer, word for word. They want something different: look it up again "
             "another way, or say in one line that you found nothing else.")
+_MARKUP = re.compile(r"<tool_call>.*?(?:</tool_call>|\Z)|\{\s*\"name\"\s*:.*?\}\s*\}|</?tool_call>|<\|[^|>]*\|>"
+                     r"|</?function[^>]*>", re.DOTALL)
 NOT_REMINDED = "Reminder set नहीं हो पाया; जगह का नाम एक बार फिर बताइए।"
 # "2 minute पहले बताऊँगा" said with no reminder set (2026-10-14): a promise only remind_before_stop can make
 _PROMISES_REMINDER = re.compile(r"(?:minute|मिनट)\s*(?:पहले|pehle|pahle)|\bremind\b|याद\s*दिला", re.IGNORECASE)
@@ -219,6 +221,9 @@ class TurnRunner:
         first_output = asyncio.Event()
 
         async def say(sentence: str) -> None:
+            sentence = _MARKUP.sub(" ", sentence).strip()   # Evon sometimes writes a tool call as text
+            if not sentence or sentence.startswith("{") or sentence.startswith("["):
+                return
             if EXAMPLE_MARKER in sentence:           # the model borrowed a place from the worked examples
                 return
             if _norm(sentence) in self._last_answer:   # never the last answer again, word for word

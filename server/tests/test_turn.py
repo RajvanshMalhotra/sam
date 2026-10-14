@@ -372,3 +372,13 @@ async def test_a_hinglish_rewrite_still_written_in_latin_letters_gets_respelled(
     llm = Llm()
     out = await Speller(llm).to_hinglish("No thrilling places ahead, but RK Dhaba 4 km away.")
     assert out == "नहीं thrilling जगह आगे, लेकिन RK Dhaba 4 km दूर है।" and len(llm.prompts) == 2
+
+
+async def test_tool_call_markup_in_the_reply_is_never_spoken():
+    # Evon wrote "<tool_call>" as text in its answer and the page showed it (2026-10-14)
+    llm = FakeLlm([[LlmEvent(text="<tool_call>\n"), LlmEvent(text='{"name": "web_search", "arguments": {}}\n'),
+                    LlmEvent(text="</tool_call>\nKunti Ghat 2.5 km दूर है।")]])
+    sink = RecordingSink()
+    await TurnRunner(llm, StubToolBox({}), TurnTimer()).run("SYS", [], "jagah", sink,
+                                                            context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
+    assert sink.spoken == ["Kunti Ghat 2.5 km दूर है।"]
