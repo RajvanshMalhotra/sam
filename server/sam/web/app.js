@@ -12,12 +12,13 @@ const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking sta
 const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up turn
 // Talking over Sam stops him (not in Date mode) and is the next request; "bas karo" alone gets no answer.
 // Stricter than a follow-up: his own voice leaking past echo cancellation must not cut him off.
-const BARGE_SPEECH = 0.8, BARGE_FRAMES = 8;   // ~250 ms of clear speech
+// A short "stop" never gave 8 confident frames in a row (2026-10-14): 6 of the last 10 (~0.2 s in 0.3 s) now do.
+const BARGE_SPEECH = 0.6, BARGE_FRAMES = 6, BARGE_WINDOW = 10;
 
 // ---- end of speech (EndpointDetector): from the VAD's speech probability --------------
 const SPEECH = 0.5, SILENCE = 0.35;      // hysteresis: in-between frames neither end nor extend
 class Endpoint {
-  constructor({ silenceMsToEnd = 1000, noSpeechTimeoutMs = 6000, maxUtteranceMs = 20000 } = {}) {
+  constructor({ silenceMsToEnd = 1000, noSpeechTimeoutMs = 6000, maxUtteranceMs = 40000 } = {}) {
     Object.assign(this, { silenceMsToEnd, noSpeechTimeoutMs, maxUtteranceMs });
   }
   reset() { this.elapsed = 0; this.silence = 0; this.heard = false; }
@@ -400,6 +401,7 @@ async function pump() {
     showWakeInfo(busy);
     noteNearMiss(heard, busy);
     wasBusy = busy;
+    if (!busy) bargeRoll = [];                     // only speech over Sam counts
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
         bargeRoll = [];
@@ -409,10 +411,11 @@ async function pump() {
       } else if (busy) {
         state = "idle"; overhear?.reset();               // never overhear Sam's own voice
         if (mode !== "date") {
-          if (speech >= BARGE_SPEECH) bargeRoll.push(frame); else bargeRoll = [];
-          if (bargeRoll.length >= BARGE_FRAMES) {        // the user is talking over Sam
+          bargeRoll.push({ frame, voiced: speech >= BARGE_SPEECH });
+          if (bargeRoll.length > BARGE_WINDOW) bargeRoll.shift();
+          if (bargeRoll.filter((b) => b.voiced).length >= BARGE_FRAMES) {   // the user is talking over Sam
             player.stop(); say("sys", "Interrupted Sam"); listen(); say("you", "<em>(over Sam)</em>");
-            for (const f of bargeRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
+            for (const b of bargeRoll) { endpoint.feed(b.voiced ? SPEECH : 0); ws?.readyState === 1 && ws.send(b.frame.buffer.slice(0)); }
             bargeRoll = [];
           }
         }

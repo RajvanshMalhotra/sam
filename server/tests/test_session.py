@@ -542,3 +542,30 @@ async def test_a_real_request_starting_with_ruko_is_still_answered():
     await session.idle()
     assert spoken(wire) == ["Theek hai."]
     await session.close()
+
+
+async def test_talking_on_before_sam_has_answered_continues_the_same_request():
+    # a long request cut at a pause, then "aur sunset achha ho": the second part alone lost the question (2026-10-14)
+    gate = asyncio.Event()
+
+    class Llm(FakeLlm):
+        async def stream(self, messages, tools=None, tool_choice=None):
+            self.received.append([dict(m) for m in messages])
+            if len(self.received) == 1:
+                await gate.wait()                       # still thinking when they carry on
+            yield LlmEvent(text="Jyotisar dekh lijiye.")
+
+    llm = Llm([])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "Kurukshetra mein koi peaceful jagah batao"}')
+    await asyncio.sleep(0.05)
+    await session.handle_text('{"type": "debug.text", "text": "aur sunset achha dikhe"}')
+    await session.idle()
+    asked = lambda: [m[-1]["content"] for m in llm.received if m[0]["content"].startswith("You are Sam")]   # not the speller
+    assert asked()[-1] == "Kurukshetra mein koi peaceful jagah batao aur sunset achha dikhe"
+    assert spoken(wire) == ["Jyotisar dekh lijiye."]
+    await session.handle_text('{"type": "debug.text", "text": "dhanyavaad"}')   # answered: a fresh request
+    await session.idle()
+    assert asked()[-1] == "dhanyavaad"
+    await session.close()

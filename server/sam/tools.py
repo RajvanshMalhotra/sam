@@ -144,6 +144,28 @@ QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets an
 _BY_ID = {r.id: r for r in REFERENCES}
 
 
+# "mein delhi ja raha hoon, beech mein dhaba batana": Evon searched near the car and never started Delhi
+# (2026-10-14). The destination in their own words starts the route when a stop search leaves it out.
+_GOING = re.compile(r"([a-z][a-z.\- ]*?)\s+(?:ja\s+rah[aie]\s+(?:hoon|hu|hun|hain|hai|h)\b|jaa\s+rah[aie]\b|"
+                    r"jaana\s+hai|jana\s+hai|chalna\s+hai|le\s+chalo|chalo)\b", re.IGNORECASE)
+_FILLER_WORDS = {"yaar", "yar", "mein", "main", "me", "hum", "ham", "abhi", "kal", "aaj", "toh", "to", "mujhe", "hume",
+                 "humein", "bhai", "ok", "okay", "acha", "achha", "accha", "sam", "hey", "phir", "fir", "ab", "bas", "ki",
+                 "ke", "ka", "ko", "se", "par", "pe", "na", "jaldi", "and", "i", "am", "we", "are"}
+_NOT_A_PLACE = {"ghar", "aage", "peeche", "wapas", "bahar", "andar", "washroom", "toilet", "bathroom", "upar", "neeche",
+                "office", "raaste", "rasta", "jaldi", "khaane", "khana"}
+
+
+def going_to(text: str) -> str | None:
+    if not (m := _GOING.search(text)):
+        return None
+    words = m.group(1).split()[-3:]
+    while words and words[0].lower() in _FILLER_WORDS:
+        words.pop(0)
+    if not words or any(w.lower() in _NOT_A_PLACE for w in words):
+        return None
+    return " ".join(words)
+
+
 def thin(points: list, most: int = 400) -> list:
     """Every n-th point of a route, ends kept: enough to follow the road, small enough to send."""
     step = max(1, -(-len(points) // most))
@@ -171,6 +193,7 @@ class ToolBox:
         self._last_quote = float("-inf")
         self._reminders: dict[str, int] = {}  # place_id → minutes before arrival
         self.said_minutes: int | None = None   # from the user's own words this turn; beats the model's number
+        self.said_destination: str | None = None   # "X ja raha hoon" in this turn's words
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
@@ -243,6 +266,8 @@ class ToolBox:
             return ToolOutcome({"error": "invalid_arguments"})
         result: dict[str, Any] = {}
         navigate = None
+        if not destination and self._nav.route is None:
+            destination = self.said_destination
         if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)   # clears old reminders: a new trip
             result["route"], navigate = started.result, started.navigate
@@ -283,6 +308,8 @@ class ToolBox:
             return ToolOutcome({"error": "unknown_category"})
         result: dict[str, Any] = {}
         navigate = None
+        if not destination and self._nav.route is None:
+            destination = self.said_destination
         if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)
             result["route"], navigate = started.result, started.navigate
@@ -294,13 +321,15 @@ class ToolBox:
              "open_now": a.place.open_now, "rating": a.place.rating}
             for a in found
         ]
+        if query:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
+            result["note"] = f"Maps knows names and kinds of place, not menus: don't say any of these serve {query}."
         return ToolOutcome(result, navigate=navigate)
 
     async def _find_food(self, query: str) -> ToolOutcome:
         """Swiggy knows what places serve and whether they're open; without it (no login, an error, no GPS), Maps."""
         pos = self._nav.position
-        if self._food is None or pos is None:
-            return await self._find_places_ahead("food", query)
+        if self._food is None or pos is None or (self.said_destination and self._nav.route is None):
+            return await self._find_places_ahead("food", query)    # on the way somewhere: along the route
         try:
             found = await self._food.search(query, pos)
         except SwiggyUnavailable as e:

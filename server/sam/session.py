@@ -20,14 +20,14 @@ from sam.protocol import (
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, speakable, spoken_minutes
+from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
-from sam.turn import DIDNT_HEAR, TOO_SLOW, TurnRunner, is_hush, trim_history
+from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
@@ -35,7 +35,8 @@ log = logging.getLogger(__name__)
 REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
 HOW_WAS_IT = "{name} कैसा लगा?"
 ANSWER_WINDOW_S = 60.0  # a reply this soon after "कैसा लगा?" is about that place
-MAX_LISTEN_S = 30.0  # the phone ends an utterance at 20 s; this is only a backstop
+CONTINUE_WINDOW_S = 30.0
+MAX_LISTEN_S = 50.0  # the phone ends an utterance at 40 s (a 20 s cap cut long requests mid-sentence); a backstop
 
 ANSWER_TTL_S = 30.0
 RESUME_RETRY_S = 30.0
@@ -62,6 +63,7 @@ class Session:
         self._remembering: asyncio.Task | None = None
         self._visits = VisitWatch(clock=clock)
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
+        self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._overhearing: asyncio.Task | None = None
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory, food=food,
@@ -242,6 +244,11 @@ class Session:
             self._start_turn(self._run_turn(text))
 
     async def _run_turn(self, text: str) -> None:
+        # Talking on before Sam has answered (a pause ended the request, or they talked over "हम्म…") continues
+        # the same request: the second half alone ("aur sunset achha dikhe") loses the question.
+        if self._unanswered and self._clock() - self._unanswered[1] <= CONTINUE_WINDOW_S:
+            text = f"{self._unanswered[0]} {text}"
+        self._unanswered = (text, self._clock())
         if is_sos(text):
             await self._sos()
             await self._speech.put(_LATENCY_REPORT)
@@ -268,9 +275,11 @@ class Session:
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None
                 self._tools.said_minutes = spoken_minutes(text) if force else None
+                self._tools.said_destination = going_to(text)
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context,
                                              force_tool=force)
             self.history = trim_history(self.history + new)
+            self._unanswered = None
             reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
             if reply:   # learned in the background; never holds up the answer
                 self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, self._about(text)))
@@ -313,6 +322,8 @@ class Session:
     # ---- TurnSink ------------------------------------------------------------
 
     async def speak(self, text: str, priority: Priority) -> None:
+        if text not in FILLERS:                          # a real answer has started: the request is answered
+            self._unanswered = None
         await self._speech.put((text, priority, None))
 
     async def quote(self, ref: Reference) -> None:

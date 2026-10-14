@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from dataclasses import replace
 
@@ -281,3 +282,27 @@ async def test_find_food_falls_back_to_maps_without_swiggy():
 
 async def test_find_food_is_offered_to_evon():
     assert "find_food" in [t["function"]["name"] for t in TOOLS]
+
+
+@pytest.mark.parametrize("text,place", [
+    ("yaar mein delhi ja raha hoon toh beech mein badhiya dhaba batana", "delhi"),
+    ("hum chandigarh ja rahe hain raaste mein chai", "chandigarh"),
+    ("kurukshetra university jaana hai, kuch khaane ko", "kurukshetra university"),
+    ("Mysuru chalo", "Mysuru"),
+    ("ghar ja raha hoon", None), ("bhook lagi hai", None), ("aage chalo", None), ("washroom jaana hai", None),
+])
+def test_where_they_said_they_are_going(text, place):
+    from sam.tools import going_to
+    assert going_to(text) == place
+
+
+async def test_a_stop_search_starts_the_route_they_named_in_the_same_breath():
+    # "mein delhi ja raha hoon ... dhaba batana": Evon searched near the car and never started Delhi (2026-10-14)
+    nav = StubNavigator()
+    toolbox, spawned = box(nav)
+    toolbox.said_destination = "Hubli"
+    out = await toolbox.run(call("find_places_ahead", category="food", query="biryani"))
+    assert out.result["route"]["destination"] == "Hubli" and out.navigate is not None
+    assert "menu" in out.result["note"]
+    for coro in spawned:
+        coro.close()

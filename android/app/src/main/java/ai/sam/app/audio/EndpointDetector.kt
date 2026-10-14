@@ -10,7 +10,7 @@ class EndpointDetector(
     private val frameMs: Int = 32,
     private val silenceMsToEnd: Int = 1000,
     private val noSpeechTimeoutMs: Int = 6000,
-    private val maxUtteranceMs: Int = 20000,
+    private val maxUtteranceMs: Int = 40000,
 ) {
     enum class Result { CONTINUE, END, NO_SPEECH }
 
