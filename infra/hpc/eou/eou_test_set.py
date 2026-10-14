@@ -1,0 +1,27 @@
+# (what Prisma has so far, finished?) — Latin-script Hinglish as Prisma writes it; cut points are real pause spots
+E = [
+ ("mysuru chalo", 1), ("koi achha dhaba batao", 1), ("kitna time aur lagega", 1), ("chai kahan milegi", 1),
+ ("mujhe washroom jaana hai", 1), ("aaj india ka match hai kya", 1), ("ek joke sunao", 1), ("date mode on karo", 1),
+ ("mere baare mein kya yaad hai", 1), ("sab bhool jao", 1), ("bas karo", 1), ("thank you sam", 1),
+ ("delhi ja raha hoon raaste mein achhe dhabe chahiye", 1), ("mannat dhaba se dus minute pehle bata dena", 1),
+ ("salad wala koi restaurant batao", 1), ("subway mil jaayega kya aaspaas", 1), ("kurukshetra ke paas koi hill station hai", 1),
+ ("brahma sarovar gaya tha bahut peaceful jagah thi aisi koi aur jagah batao", 1), ("hum chhe log hain", 1),
+ ("yaar finally traffic khul gaya", 1), ("kal mausam kaisa rahega shimla mein", 1), ("pehla wala add karo", 1),
+ ("mujhe big chill ka cheesecake pasand hai", 1), ("petrol khatam hone wala hai", 1), ("kya tum gaana chala sakti ho", 1),
+ ("haan theek hai", 1), ("nahi rehne do", 1), ("biryani kahan achhi milegi", 1), ("iss samay kaun se restaurant khule hain", 1),
+ ("what is the score", 1), ("take me to connaught place", 1), ("how far are we", 1), ("ok", 1), ("haan", 1),
+ ("achha suno koi aur aisi jagah hai kurukshetra mein jahan sunset achha dikhe", 1),
+ ("mujhe neend aa rahi hai", 1), ("accident ho gaya", 1), ("koi peaceful jagah batao jahan ek din mein ghoom sakein", 1),
+ ("veg khaana kahan milega", 1), ("kya yahan atm hai", 1),
+ # unfinished: cut where people pause to think
+ ("achha suno", 0), ("achha suno mujhe", 0), ("yaar mein delhi ja raha hoon toh", 0), ("delhi ja raha hoon aur", 0),
+ ("koi aur aisi jagah hai aas paas kurukshetra ke ya", 0), ("jahaan mein ek din mein ja sakun aur", 0),
+ ("brahma sarovar gaya tha toh it was very peaceful aisi shanti jagah thi", 0), ("mujhe ek", 0), ("koi achha sa", 0),
+ ("raaste mein", 0), ("mannat dhaba se", 0), ("mujhe lagta hai ki", 0), ("matlab", 0), ("you know", 0),
+ ("bhook lagi hai toh kuch aisa", 0), ("kya hum", 0), ("dekho na", 0), ("ek kaam karo", 0), ("pehle toh", 0),
+ ("salad ya phir", 0), ("i was thinking that", 0), ("can you", 0), ("so basically", 0), ("aur haan", 0),
+ ("woh jo kal", 0), ("mujhe ye jaanna tha ki", 0), ("chandigarh ke raaste mein koi aisa dhaba jahan", 0),
+ ("kitni der mein", 0), ("agar traffic", 0), ("hey sam mujhe", 0), ("kya tum mujhe", 0), ("main soch raha tha", 0),
+ ("ek baat bataao", 0), ("woh wala", 0), ("toh phir", 0), ("lekin", 0), ("aur kya he beauty hai usmein", 0),
+ ("matlab ki", 0), ("sunset spots jahan", 0), ("haan toh", 0),
+]

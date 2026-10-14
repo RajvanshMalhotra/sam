@@ -22,7 +22,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Near-miss wake scores shown in the page log | Built |
 | Silero speech detector decides when you've finished; waits through "umm" pauses (1 s of silence ends a turn, 20 s max) | Live |
 | Talking over Sam pauses him mid-word: a "haan" / "hmm" / "achha" lets him carry on, "bas karo" / "stop" ends him, anything else is the next request (Date mode: "Hey Sam" only) | Built (test page) |
-| A request that stops on "toh", "aur", "jahan"… waits 2.5 s for the rest instead of answering half a thought. Word rule chosen by measurement on 80 Latin-script Hinglish requests: 38/40 finished answered, 29/40 unfinished held (LiveKit's turn detector 31/23, Evon 19/39) | Built (test page) |
+| A request that stops mid-thought ("…ja raha hoon toh", "mujhe ek", "kya tum mujhe") waits 2.5 s for the rest. Word rule plus our own fine-tuned MuRIL detector (trained on ~19k Evon-written and hand-written Hinglish lines). On 80 test requests: 40/40 finished answered, 36/40 mid-thought held (word rule alone 38/31, LiveKit's turn detector 31/23, Evon 19/39); 8/9 of real transcripts before the "jahan pe" fix | Built (server; test page) |
 | Requests up to 40 s; talking on before Sam has answered joins the same request | Built |
 | Follow-ups without the wake word for 5 s after an answer; nothing is sent until you actually speak | Live |
 | Long requests heard to the end (the timeout starts when you stop talking) | Built |

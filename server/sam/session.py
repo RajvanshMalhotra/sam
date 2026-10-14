@@ -17,6 +17,7 @@ from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
+from sam.endpointing import TurnEnd
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
@@ -27,8 +28,7 @@ from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
-from sam.turn import (DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, sounds_unfinished,
-                      trim_history)
+from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
@@ -53,7 +53,8 @@ class Session:
                  *, stt: SttAdapter, llm: LlmAdapter, tts: TtsAdapter, store: TripStore, navigator: Navigator,
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
-                 memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None):
+                 memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
+                 turn_end: TurnEnd | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -68,6 +69,7 @@ class Session:
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
+        self._turn_end = turn_end or TurnEnd(None)
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
@@ -235,7 +237,7 @@ class Session:
         if not text.strip():
             return
         await self._send(Transcript(text=text))
-        if said_more and sounds_unfinished(text) and len(text) < MAX_HELD_CHARS:
+        if said_more and len(text) < MAX_HELD_CHARS and await self._turn_end.unfinished(text):
             log.info("request paused mid-thought: listening for the rest")
             self._held = (text, self._clock())
             await self._send(ListenMore())

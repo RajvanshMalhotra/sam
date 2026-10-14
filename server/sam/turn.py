@@ -55,7 +55,8 @@ def is_backchannel(text: str) -> bool:
 _DANGLING = {"toh", "to", "aur", "ki", "ke", "ka", "ya", "jo", "jahan", "jahaan", "matlab", "but", "and", "so", "that",
              "like", "phir", "lekin", "agar", "mujhe", "ek", "sa", "se", "mein", "ko", "hum", "kya", "jab", "woh", "wala",
              "suno", "na", "the", "or", "because", "kyunki", "tab", "the", "a", "an", "of", "for", "with", "my"}
-_DANGLING_PAIRS = {"you know", "i mean", "can you", "kya tum", "aur haan"}
+_DANGLING_PAIRS = {"you know", "i mean", "can you", "kya tum", "aur haan", "jahan pe", "jahaan pe", "jahan par", "jahaan par",
+                   "jis mein", "jisme", "jismein"}
 
 
 def sounds_unfinished(text: str) -> bool:

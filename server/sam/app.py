@@ -25,6 +25,7 @@ from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
 from sam.swiggy import SwiggyAuth, SwiggyFood
+from sam.endpointing import TurnEnd
 from sam.wake import PersonalWake
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
@@ -58,6 +59,7 @@ class Deps:
     triplog: TripLog | None = None
     food: SwiggyFood | None = None
     wake: PersonalWake | None = None
+    turn_end: TurnEnd | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
 
@@ -127,6 +129,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 triplog=triplog_from(settings),
                 food=SwiggyFood(http, SwiggyAuth(http, Path(settings.swiggy_token_path))),
                 wake=wake_from(settings),
+                turn_end=TurnEnd(Path(settings.eou_model_dir) if settings.eou_model_dir else None),
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
             )
@@ -198,7 +201,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
-            food=d.food,
+            food=d.food, turn_end=d.turn_end,
         )
         try:
             while True:
