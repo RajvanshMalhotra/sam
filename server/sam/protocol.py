@@ -116,6 +116,11 @@ class ModeChanged(BaseModel):
     mode: Mode
 
 
+class ListenMore(BaseModel):
+    """The request stopped mid-thought ("…ja raha hoon toh"): keep listening, without "Hey Sam", a little longer."""
+    type: Literal["listen.more"] = "listen.more"
+
+
 class BargeVerdict(BaseModel):
     """What talking over Sam meant: "resume" (a backchannel; Sam carries on where he paused) or "stop"."""
     type: Literal["barge.verdict"] = "barge.verdict"

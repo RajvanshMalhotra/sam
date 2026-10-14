@@ -21,7 +21,9 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | "Teach Sam your voice": ~10 of your "Hey Sam"s plus 30 s of talk train a personal check; Sam wakes on the shared model (anyone) or the personal one (you) | Built (test page) |
 | Near-miss wake scores shown in the page log | Built |
 | Silero speech detector decides when you've finished; waits through "umm" pauses (1 s of silence ends a turn, 20 s max) | Live |
-| Interrupt Sam mid-answer by just talking over it; "bas karo" / "stop" alone ends quietly, anything else is the next request (Date mode: "Hey Sam" only) | Built (test page) |
+| Talking over Sam pauses him mid-word: a "haan" / "hmm" / "achha" lets him carry on, "bas karo" / "stop" ends him, anything else is the next request (Date mode: "Hey Sam" only) | Built (test page) |
+| A request that stops on "toh", "aur", "jahan"… waits 2.5 s for the rest instead of answering half a thought. Word rule chosen by measurement on 80 Latin-script Hinglish requests: 38/40 finished answered, 29/40 unfinished held (LiveKit's turn detector 31/23, Evon 19/39) | Built (test page) |
+| Requests up to 40 s; talking on before Sam has answered joins the same request | Built |
 | Follow-ups without the wake word for 5 s after an answer; nothing is sent until you actually speak | Live |
 | Long requests heard to the end (the timeout starts when you stop talking) | Built |
 | Overhearing in Trip/Date mode without the wake word: a fixed phrase list ("pasand", "kaash", "birthday", "bhook", "washroom", "petrol"…) checked on the page's rough on-device transcript (Vosk Hindi); only a matching line's audio goes to Prisma, then Evon decides. Measured on 880 car lines: catches ~4 in 10 such lines (85 % of birthdays and anniversaries), 95 % of what's saved is right | Built (test page; phone later) |

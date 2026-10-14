@@ -47,6 +47,20 @@ def is_backchannel(text: str) -> bool:
     return bool(words) and bool(_BACKCHANNEL.fullmatch(" ".join(words.split()) + " "))
 
 
+# A pause after "…delhi ja raha hoon toh" is a breath, not the end. Measured on 80 Latin-script Hinglish
+# requests cut where people pause (2026-10-14): this word rule answers 38/40 finished ones and holds 29/40
+# unfinished ones; LiveKit's turn detector managed 31/23 (trained on Devanagari) and Evon 19/39.
+_DANGLING = {"toh", "to", "aur", "ki", "ke", "ka", "ya", "jo", "jahan", "jahaan", "matlab", "but", "and", "so", "that",
+             "like", "phir", "lekin", "agar", "mujhe", "ek", "sa", "se", "mein", "ko", "hum", "kya", "jab", "woh", "wala",
+             "suno", "na", "the", "or", "because", "kyunki", "tab", "the", "a", "an", "of", "for", "with", "my"}
+_DANGLING_PAIRS = {"you know", "i mean", "can you", "kya tum", "aur haan"}
+
+
+def sounds_unfinished(text: str) -> bool:
+    words = re.sub(r"[^\w\s'-]", " ", text.lower()).split()
+    return bool(words) and (words[-1] in _DANGLING or " ".join(words[-2:]) in _DANGLING_PAIRS)
+
+
 log = logging.getLogger(__name__)
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"

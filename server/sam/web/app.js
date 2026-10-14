@@ -16,6 +16,8 @@ const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up
 const BARGE_SPEECH = 0.6, BARGE_FRAMES = 6, BARGE_WINDOW = 10;
 const BARGE_SILENCE_MS = 700, BARGE_VERDICT_MS = 6000;   // a backchannel ends fast; no verdict in 6 s → Sam carries on
 let bargePending = false, bargeTimer = 0;
+const HOLD_MS = 2500;                      // after "…toh": this long to carry on before Sam answers what he has
+let holding = false, holdBuf = [];
 
 // ---- end of speech (EndpointDetector): from the VAD's speech probability --------------
 const SPEECH = 0.5, SILENCE = 0.35;      // hysteresis: in-between frames neither end nor extend
@@ -288,6 +290,12 @@ function onMessage(m) {
     case "mode.changed": setMode(m.mode); say("sys", `Mode: ${m.mode}`); break;
     case "utterance.start": if (player.begin(m)) say("sam", esc(m.text)); break;
     case "barge.verdict": settleBarge(m.verdict); break;
+    case "listen.more":                                   // stopped on "toh", "aur", "jahan": hear the rest, no "Hey Sam"
+      if (state !== "streaming" && !player.busy()) {
+        holding = true; state = "streaming"; endpoint.reset(); endpoint.noSpeechTimeoutMs = HOLD_MS;
+        send({ type: "event.wake" }); say("sys", "(go on…)"); showState();
+      }
+      break;
     case "utterance.end": player.end(); break;
     case "navigate": {
       const p = (x) => `${x.lat},${x.lng}`;
@@ -442,12 +450,18 @@ async function pump() {
         if (line) judgeLine(line);
       }
     } else {
-      if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
       const r = endpoint.feed(speech);
+      if (holding && !endpoint.heard) {                // waiting for the rest: silence isn't sent (no Prisma call)
+        holdBuf.push(frame); if (holdBuf.length > 10) holdBuf.shift();
+      } else if (ws?.readyState === 1) {
+        for (const f of holdBuf) ws.send(f.buffer.slice(0));
+        holdBuf = []; ws.send(frame.buffer.slice(0));
+      }
       if (r !== "continue") {
-        send({ type: "audio.end" }); state = "idle"; endpoint.silenceMsToEnd = 1000;
+        send({ type: "audio.end" }); state = "idle"; endpoint.silenceMsToEnd = 1000; endpoint.noSpeechTimeoutMs = 6000;
+        const held = holding; holding = false; holdBuf = [];
         if (bargePending) bargeTimer = setTimeout(() => settleBarge("resume"), BARGE_VERDICT_MS);
-        if (r === "no_speech") say("sys", "Didn't hear a question.");
+        if (r === "no_speech" && !held) say("sys", "Didn't hear a question.");
       }
     }
     showState();

@@ -626,3 +626,57 @@ async def test_a_real_request_over_sam_replaces_his_answer():
     assert verdicts == ["stop"]
     assert "Doosri baat." not in spoken(wire) and spoken(wire)[-1] == "Chai 2 minute pe hai."
     await session.close()
+
+
+class SeqStt:
+    def __init__(self, *said):
+        self.said, self.calls = list(said), 0
+
+    async def transcribe(self, audio, language_hint=None):
+        async for _ in audio:
+            pass
+        self.calls += 1
+        return self.said.pop(0)
+
+
+async def ask(session, audio=True):
+    await session.handle_text('{"type": "event.wake"}')
+    if audio:
+        await session.handle_audio(b"\x01\x00" * 512)
+    await session.handle_text('{"type": "audio.end"}')
+    await session.idle()
+
+
+def sam_heard(llm):
+    return [m[-1]["content"] for m in llm.received if m[0]["content"].startswith("You are Sam")]
+
+
+async def test_a_request_that_stops_on_toh_waits_for_the_rest():
+    llm = FakeLlm([[LlmEvent(text="Raaste mein Haveli hai.")]])
+    session, wire = make(stt=SeqStt("yaar main delhi ja raha hoon toh", "raaste mein achha dhaba batao"), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await ask(session)
+    assert "listen.more" in wire.types() and llm.received == []
+    await ask(session)
+    assert sam_heard(llm) == ["yaar main delhi ja raha hoon toh raaste mein achha dhaba batao"]
+    await session.close()
+
+
+async def test_if_they_say_nothing_more_the_held_request_is_answered():
+    llm = FakeLlm([[LlmEvent(text="Kaunsi jagah?")]])
+    stt = SeqStt("koi aisi jagah batao jahan")
+    session, wire = make(stt=stt, llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await ask(session)
+    await ask(session, audio=False)                     # the page heard nothing more
+    assert sam_heard(llm) == ["koi aisi jagah batao jahan"] and stt.calls == 1   # no speech-to-text for silence
+    await session.close()
+
+
+async def test_a_finished_request_is_answered_at_once():
+    llm = FakeLlm([[LlmEvent(text="Haan.")]])
+    session, wire = make(stt=SeqStt("chai kahan milegi"), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await ask(session)
+    assert "listen.more" not in wire.types() and sam_heard(llm) == ["chai kahan milegi"]
+    await session.close()

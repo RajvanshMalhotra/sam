@@ -14,7 +14,7 @@ from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
 from sam.protocol import (
-    AudioEnd, Barge, BargeVerdict, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
+    AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
@@ -27,7 +27,8 @@ from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
-from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
+from sam.turn import (DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, sounds_unfinished,
+                      trim_history)
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
@@ -36,6 +37,8 @@ REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रु
 HOW_WAS_IT = "{name} कैसा लगा?"
 ANSWER_WINDOW_S = 60.0  # a reply this soon after "कैसा लगा?" is about that place
 CONTINUE_WINDOW_S = 30.0
+HOLD_WINDOW_S = 15.0
+MAX_HELD_CHARS = 600   # a long monologue that keeps ending on "aur" gets answered anyway
 MAX_LISTEN_S = 50.0  # the phone ends an utterance at 40 s (a 20 s cap cut long requests mid-sentence); a backstop
 
 ANSWER_TTL_S = 30.0
@@ -64,6 +67,7 @@ class Session:
         self._visits = VisitWatch(clock=clock)
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
+        self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
@@ -188,16 +192,27 @@ class Session:
             self._speech.task_done()
 
     async def _transcribe(self, queue: asyncio.Queue) -> str:
+        head: list[bytes] = []
+
         async def chunks() -> AsyncIterator[bytes]:
+            for chunk in head:
+                yield chunk
             while (chunk := await queue.get()) is not None:
                 yield chunk
 
         # the user may talk as long as the phone allows; the timeout starts once they stop (audio.end)
-        async with asyncio.timeout(self._stt_timeout + MAX_LISTEN_S) as deadline:
-            self._stt_deadline = deadline
-            if self._audio is not queue:                 # audio.end already arrived
-                deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
-            return await self._stt.transcribe(chunks())
+        try:
+            async with asyncio.timeout(self._stt_timeout + MAX_LISTEN_S) as deadline:
+                self._stt_deadline = deadline
+                if self._audio is not queue:             # audio.end already arrived
+                    deadline.reschedule(asyncio.get_running_loop().time() + self._stt_timeout)
+                if self._held is not None:               # waiting for the rest of a request: silence costs no call
+                    if (first := await queue.get()) is None:
+                        return ""
+                    head.append(first)
+                return await self._stt.transcribe(chunks())
+        finally:
+            self._stt_deadline = None                    # a finished timer must never be moved by the next audio.end
 
     async def _listen(self, queue: asyncio.Queue) -> None:
         try:
@@ -213,9 +228,19 @@ class Session:
             await self._speech.put(_LATENCY_REPORT)
             return
         self.timer.mark("stt_final")
-        if text.strip():
-            await self._send(Transcript(text=text))
-            await self._run_turn(text)
+        held, self._held = self._held, None
+        said_more = bool(text.strip())
+        if held and self._clock() - held[1] <= HOLD_WINDOW_S:
+            text = f"{held[0]} {text}".strip()             # the rest of a request that paused mid-thought
+        if not text.strip():
+            return
+        await self._send(Transcript(text=text))
+        if said_more and sounds_unfinished(text) and len(text) < MAX_HELD_CHARS:
+            log.info("request paused mid-thought: listening for the rest")
+            self._held = (text, self._clock())
+            await self._send(ListenMore())
+            return
+        await self._run_turn(text)
 
     def _on_barge(self) -> None:
         """Talking over Sam: the phone has paused him; hear it out, then resume or stop. Nothing is cut yet."""
