@@ -294,3 +294,33 @@ async def test_an_active_route_in_the_context_counts_as_from_maps():
     sink = RecordingSink()
     await runner(llm).run("SYS", [], "kitna door?", sink, context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
     assert sink.spoken == ["Delhi अभी 120 km दूर है।"]
+
+
+async def test_sam_never_says_his_last_answer_again_word_for_word():
+    # asked again for *other* places, Evon repeated "Brahma Sarovar is a beautiful sunset spot." (2026-10-14)
+    history = [{"role": "user", "content": "aisi jagah batao"},
+               {"role": "assistant", "content": "Brahma Sarovar is a beautiful sunset spot. People love the golden hour there."}]
+    llm = FakeLlm([[LlmEvent(text="Brahma Sarovar is a beautiful sunset spot. People love the golden hour there.")],
+                   [LlmEvent(text="इसके अलावा Jyotisar अच्छा है।")]])
+    sink = RecordingSink()
+    await runner(llm).run("SYS", history, "maine poocha aur koi jagah", sink)
+    assert sink.spoken == ["इसके अलावा Jyotisar अच्छा है।"]
+    assert any("last answer" in m["content"] for m in llm.received[1] if m["role"] == "system")
+
+
+async def test_an_english_reply_to_hinglish_is_said_in_hinglish():
+    class Speller:
+        async def respell(self, s):
+            return s
+
+        async def to_hinglish(self, s):
+            return "Jyotisar एक अच्छी जगह है।"
+
+    llm = FakeLlm([[LlmEvent(text="Jyotisar is a lovely place.")]])
+    sink = RecordingSink()
+    await TurnRunner(llm, StubToolBox({}), TurnTimer(), speller=Speller()).run("SYS", [], "koi aur jagah batao yaar", sink)
+    assert sink.spoken == ["Jyotisar एक अच्छी जगह है।"]
+    sink = RecordingSink()
+    llm = FakeLlm([[LlmEvent(text="Jyotisar is a lovely place.")]])
+    await TurnRunner(llm, StubToolBox({}), TurnTimer(), speller=Speller()).run("SYS", [], "any other nice place?", sink)
+    assert sink.spoken == ["Jyotisar is a lovely place."]           # they spoke English: English is right

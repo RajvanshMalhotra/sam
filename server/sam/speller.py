@@ -24,6 +24,20 @@ _PROMPT = ("Rewrite the user's sentence for a Hindi speech engine: write every H
            "Output only the rewritten sentence.")
 
 
+_HINGLISH_PROMPT = ("Say the user's sentence the way a friendly woman from Delhi would say it in Hinglish: Hindi words in "
+                    "Devanagari, English words, names, brands and numbers in Latin letters. Keep every fact; add "
+                    "nothing. Output only the sentence.")
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+
+
+def spoke_hinglish(text: str) -> bool:
+    return bool(_DEVANAGARI.search(text)) or needs_respelling(text)
+
+
+def all_english(sentence: str) -> bool:
+    return not _DEVANAGARI.search(sentence) and not needs_respelling(sentence) and len(_WORD.findall(sentence)) >= 3
+
+
 def needs_respelling(sentence: str) -> bool:
     return any(w.lower() in ROMAN_HINDI for w in _WORD.findall(sentence))
 
@@ -32,15 +46,22 @@ class Speller:
     def __init__(self, llm: LlmAdapter, timeout_s: float = 1.5):
         self._llm, self._timeout = llm, timeout_s
 
+    async def to_hinglish(self, sentence: str) -> str:
+        """They spoke Hinglish and Evon answered in English (after English web results): say it their way."""
+        return await self._rewrite(_HINGLISH_PROMPT, sentence, 3)
+
     async def respell(self, sentence: str) -> str:
         if not needs_respelling(sentence):
             return sentence
+        return await self._rewrite(_PROMPT, sentence, 2)
+
+    async def _rewrite(self, prompt: str, sentence: str, most: int) -> str:
         try:
             async with asyncio.timeout(self._timeout):
                 parts = [e.text async for e in self._llm.stream(
-                    [{"role": "system", "content": _PROMPT}, {"role": "user", "content": sentence}], [])]
+                    [{"role": "system", "content": prompt}, {"role": "user", "content": sentence}], [])]
         except Exception:
             return sentence
         out = "".join(parts).strip()
-        # a respelling is about as long as the sentence; anything else is the model going off-script
-        return out if out and len(out) <= 2 * len(sentence) + 10 else sentence
+        # a rewrite is about as long as the sentence; anything else is the model going off-script
+        return out if out and len(out) <= most * len(sentence) + 10 else sentence

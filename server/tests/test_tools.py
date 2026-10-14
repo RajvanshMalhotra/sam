@@ -61,7 +61,7 @@ def call(name, **args):
 
 def test_tool_specs_are_well_formed():
     names = {t["function"]["name"] for t in TOOLS}
-    assert names == {"start_navigation", "find_places_ahead", "find_food", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
+    assert names == {"start_navigation", "find_places_ahead", "find_food", "find_places_to_visit", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
     assert all(t["type"] == "function" and "parameters" in t["function"] for t in TOOLS)
 
 
@@ -217,14 +217,23 @@ async def test_a_destination_maps_cannot_find_is_reported_not_searched_near_the_
     assert out.result == {"error": "destination_not_found"}
 
 
-def test_places_worth_visiting_come_from_web_search_not_places():
-    # Places matched "peaceful" against business names (a yoga academy, a Reiki centre); travel pages
-    # answer "shaant jagah, scenic beauty" well. Places stays for road services with a distance.
+def test_places_worth_visiting_have_their_own_tool_not_web_search():
+    # Places once matched "peaceful" against business names (a yoga academy), so sights went to web search; but
+    # web search for "sunset spots near Kurukshetra" returned only Instagram posts about Brahma Sarovar
+    # (2026-10-14). Now a Maps search by kind of place, kept only if Google types it as a sight.
     from sam.google_places import CATEGORY_QUERIES
     assert "sights" not in CATEGORY_QUERIES
     spec = {t["function"]["name"]: t["function"]["description"] for t in TOOLS}
-    assert "places worth visiting" in spec["web_search"]
-    assert "places worth visiting" in spec["find_places_ahead"]       # ...pointing to web_search
+    assert "find_places_to_visit" in spec["web_search"] and "places worth visiting" in spec["find_places_to_visit"]
+
+
+async def test_a_business_that_only_matched_the_words_is_not_a_sight():
+    from sam.google_places import Place as P
+    nav = VisitNavigator({"": [(P("y", "Peaceful Yoga Academy", (0, 0), 4.9, None, types=("gym",)), 1.0),
+                               (P("j", "Jyotisar", (0, 0), 4.6, None, types=("tourist_attraction",)), 8.0)]})
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("find_places_to_visit", kind=""))
+    assert [p["name"] for p in out.result["places"]] == ["Jyotisar"]
 
 
 async def test_the_town_the_car_is_already_in_is_not_a_destination():
@@ -306,3 +315,37 @@ async def test_a_stop_search_starts_the_route_they_named_in_the_same_breath():
     assert "menu" in out.result["note"]
     for coro in spawned:
         coro.close()
+
+
+class VisitNavigator(StubNavigator):
+    def __init__(self, found):
+        super().__init__()
+        self.position, self.found, self.asked = (29.96, 76.83), found, []
+
+    async def find_near(self, query, radius_km=60, limit=8):
+        self.asked.append(query)
+        return self.found.get(query.replace("tourist attractions", "").replace("tourist attraction", "").strip(), [])
+
+
+def sight(name, km, rating=4.5):
+    return (Place(name.lower().replace(" ", "_"), name, (0.0, 0.0), rating, None, f"{name}, Haryana"), km)
+
+
+async def test_places_to_visit_come_from_maps_and_skip_where_they_have_been():
+    # "kal brahmasaravar gaya, aur aisi jagah batao": web search only had Instagram posts about Brahma Sarovar,
+    # and Evon recommended it twice (2026-10-14)
+    nav = VisitNavigator({"sunset point": [sight("Brahma Sarovar", 2.1), sight("Jyotisar", 8.4)],
+                          "": [sight("Brahma Sarovar", 2.1), sight("Sannihit Sarovar", 3.0), sight("Jyotisar", 8.4)]})
+    toolbox, _ = box(nav)
+    toolbox.said_text = "yaar main kal brahmasaravar gaya achhi jagah thi aur aisi jagah batao"
+    out = await toolbox.run(call("find_places_to_visit", kind="sunset point", exclude=["Kalpana Chawla Planetarium"]))
+    names = [p["name"] for p in out.result["places"]]
+    assert names == ["Jyotisar", "Sannihit Sarovar"] and out.result["places"][0]["km_away"] == 8.4
+    assert len(nav.asked) == 2                                    # the kind they asked for, and attractions overall
+
+
+async def test_places_to_visit_say_so_when_nothing_new_is_found():
+    nav = VisitNavigator({"lake": [sight("Brahma Sarovar", 2.1)]})
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("find_places_to_visit", kind="lake", exclude=["Brahma Sarovar"]))
+    assert out.result["places"] == [] and "nothing new" in out.result["note"]

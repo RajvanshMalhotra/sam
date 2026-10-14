@@ -562,7 +562,8 @@ async def test_talking_on_before_sam_has_answered_continues_the_same_request():
     await asyncio.sleep(0.05)
     await session.handle_text('{"type": "debug.text", "text": "aur sunset achha dikhe"}')
     await session.idle()
-    asked = lambda: [m[-1]["content"] for m in llm.received if m[0]["content"].startswith("You are Sam")]   # not the speller
+    asked = lambda: [next(x["content"] for x in reversed(m) if x["role"] == "user")      # not the speller's calls
+                     for m in llm.received if m[0]["content"].startswith("You are Sam")]
     assert asked()[-1] == "Kurukshetra mein koi peaceful jagah batao aur sunset achha dikhe"
     assert spoken(wire) == ["Jyotisar dekh lijiye."]
     await session.handle_text('{"type": "debug.text", "text": "dhanyavaad"}')   # answered: a fresh request

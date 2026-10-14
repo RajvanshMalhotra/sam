@@ -7,7 +7,7 @@ from sam.geo import LatLng, encode_polyline
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 _FIELD_MASK = ("places.id,places.displayName,places.location,places.rating,"
-               "places.currentOpeningHours.openNow,places.formattedAddress")
+               "places.currentOpeningHours.openNow,places.formattedAddress,places.types")
 
 CATEGORY_QUERIES: dict[str, str] = {
     "fuel": "petrol pump",
@@ -21,6 +21,14 @@ CATEGORY_QUERIES: dict[str, str] = {
 }
 
 
+# Google place types that are somewhere to go and see; a matching business name ("Peaceful Yoga Academy") isn't
+SIGHT_TYPES = frozenset({
+    "tourist_attraction", "park", "national_park", "state_park", "natural_feature", "lake", "beach", "hiking_area",
+    "historical_landmark", "historical_place", "monument", "museum", "art_gallery", "hindu_temple", "place_of_worship",
+    "church", "mosque", "gurudwara", "zoo", "botanical_garden", "garden", "amusement_park", "aquarium",
+    "cultural_landmark", "observation_deck", "scenic_spot", "planetarium", "wildlife_park", "wildlife_refuge"})
+
+
 @dataclass(frozen=True)
 class Place:
     id: str
@@ -29,6 +37,7 @@ class Place:
     rating: float | None
     open_now: bool | None
     address: str | None = None
+    types: tuple[str, ...] = ()
 
 
 class PlacesClient:
@@ -47,8 +56,8 @@ class PlacesClient:
         return await self._search({
             "textQuery": query,
             "pageSize": limit,
-            "locationBias": {"circle": {
-                "center": {"latitude": center[0], "longitude": center[1]}, "radius": radius_m,
+            "locationBias": {"circle": {   # Google refuses a circle over 50 km (asked for 150 km: maps_unavailable)
+                "center": {"latitude": center[0], "longitude": center[1]}, "radius": min(radius_m, 50_000),
             }},
         })
 
@@ -67,6 +76,7 @@ class PlacesClient:
                 rating=p.get("rating"),
                 open_now=p.get("currentOpeningHours", {}).get("openNow"),
                 address=p.get("formattedAddress"),
+                types=tuple(p.get("types", ())),
             )
             for p in resp.json().get("places", [])
         ]

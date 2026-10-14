@@ -78,3 +78,12 @@ async def test_search_near_biases_to_circle():
     body = json.loads(call.calls.last.request.content)
     assert body["locationBias"]["circle"]["radius"] == 5000
     assert places == []
+
+
+@respx.mock
+async def test_a_wide_search_keeps_the_circle_google_accepts():
+    # within_km=150 sent a 150 km circle; Google answered 400 and Sam said "Maps abhi nahi chal raha" (2026-10-14)
+    call = respx.post(PLACES_URL).mock(return_value=httpx.Response(200, json={}))
+    async with httpx.AsyncClient() as http:
+        await PlacesClient(http, "KEY").search_near("lake", (29.97, 76.88), radius_m=150_000)
+    assert json.loads(call.calls.last.request.content)["locationBias"]["circle"]["radius"] == 50_000

@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from sam.adapters.base import ToolCall
-from sam.google_places import CATEGORY_QUERIES
+from sam.google_places import CATEGORY_QUERIES, SIGHT_TYPES
 from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
@@ -43,7 +43,7 @@ TOOLS: list[dict] = [
         ["destination"]),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use web_search; "
+        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use find_places_to_visit; "
         "to be reminded before a place, use remind_before_stop.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
          "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
@@ -66,6 +66,16 @@ TOOLS: list[dict] = [
                                   "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
                                   "lunch or dinner, 'snacks' otherwise."}},
         ["query"]),
+    _fn("find_places_to_visit",
+        "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
+        "temples, forts, hills, museums ('ghoomne ki jagah', 'peaceful / scenic / romantic spot', 'aur aisi jagah'). "
+        "Put in exclude every place they say they have already been to or don't want.",
+        {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
+                                                   "'fort', 'hill station', 'museum'"},
+         "exclude": {"type": "array", "items": {"type": "string"},
+                     "description": "Places they have already visited or turned down"},
+         "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"}},
+        ["kind"]),
     _fn("add_stop",
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
@@ -94,7 +104,7 @@ TOOLS: list[dict] = [
         ["id"]),
     _fn("web_search",
         "Search the web for anything not about the road: news, cricket scores, weather, facts, "
-        "opening hours, events, or places worth visiting (peaceful, scenic, famous spots; include the town). "
+        "opening hours, events, or facts about a place. To find which places to visit, use find_places_to_visit. "
         "Answer in one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
@@ -166,6 +176,11 @@ def going_to(text: str) -> str | None:
     return " ".join(words)
 
 
+def _squash(name: str) -> str:
+    """"Brahma Sarovar" and Prisma's "brahmasaravar" are the same place: letters only, no vowels."""
+    return re.sub(r"[^a-z]|[aeiou]", "", name.lower())
+
+
 def thin(points: list, most: int = 400) -> list:
     """Every n-th point of a route, ends kept: enough to follow the road, small enough to send."""
     step = max(1, -(-len(points) // most))
@@ -194,10 +209,12 @@ class ToolBox:
         self._reminders: dict[str, int] = {}  # place_id → minutes before arrival
         self.said_minutes: int | None = None   # from the user's own words this turn; beats the model's number
         self.said_destination: str | None = None   # "X ja raha hoon" in this turn's words
+        self.said_text: str = ""                    # this turn's words: places named in them are ones they know
         self._handlers = {
             "start_navigation": self._start_navigation,
             "find_places_ahead": self._find_places_ahead,
             "find_food": self._find_food,
+            "find_places_to_visit": self._find_places_to_visit,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
@@ -346,6 +363,29 @@ class ToolBox:
             restaurants.append({k: v for k, v in item.items() if v not in (None, [])})
         return ToolOutcome({"restaurants": restaurants,
                             "note": "km_away is straight from the car, not along the route"})
+
+    async def _find_places_to_visit(self, kind: str, exclude: list[str] | None = None,
+                                    within_km: int = 60) -> ToolOutcome:
+        """Two Maps searches at once (what they asked for, and attractions overall), merged, minus what they know."""
+        within = max(5, min(int(within_km or 60), 200))
+        queries = [f"{kind.strip()} tourist attraction", "tourist attractions"] if kind.strip() else ["tourist attractions"]
+        results = await asyncio.gather(*(self._nav.find_near(q, within) for q in queries))
+        known = [_squash(x) for x in (exclude or [])]
+        said = _squash(self.said_text)
+        seen: set[str] = set()
+        places = []
+        for place, km in (r for found in results for r in found):
+            if place.types and not SIGHT_TYPES.intersection(place.types):
+                continue                               # a business that only matched the words
+            key = _squash(place.name)
+            if key in seen or (len(key) >= 4 and (key in said or any(k and (k in key or key in k) for k in known))):
+                continue
+            seen.add(key)
+            places.append({"name": speakable(place.name), "km_away": km, "rating": place.rating})
+        if not places:
+            return ToolOutcome({"places": [], "note": f"nothing new found within {within} km; say so"})
+        return ToolOutcome({"places": places[:5], "note": "Real places from Maps (km_away is straight from the car). "
+                                                          "Suggest two or three, each with a short reason."})
 
     def _already_at(self, destination: str) -> bool:
         """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein".

@@ -11,11 +11,13 @@ from sam.protocol import Navigate, Priority
 from sam.persona import EXAMPLE_MARKER, EXAMPLES
 from sam.references import REFERENCES, Reference
 from sam.speech import SentenceSplitter, TurnTimer
-from sam.speller import Speller
+from sam.speller import Speller, all_english, spoke_hinglish
 from sam.tools import TOOLS, ToolBox
 
 # said only when a lookup or Evon is actually slow, rotated so Sam never sounds like a recording
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
+REPEATED = ("You just said that in your last answer, word for word. They want something different: look it up again "
+            "another way, or say in one line that you found nothing else.")
 # Distances, directions and "open" are only ever Maps facts. With nothing from Maps in the conversation (Maps down,
 # so Evon fell back to web search), Evon said "Krishna Cafe 3 km आगे है, खुला है" from a TripAdvisor list (2026-10-14).
 NOT_FROM_MAPS = "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ।"
@@ -126,6 +128,11 @@ class TurnRunner:
         self._filler_spoken = False
         self._quoted: set[str] = set()
         self._said_not_from_maps = False
+        self._hinglish = spoke_hinglish(user_text)
+        last = next((m.get("content") or "" for m in reversed(history) if m["role"] == "assistant" and m.get("content")), "")
+        self._last_answer = {_norm(x) for x in re.split(r"(?<=[.!?।])\s+", last) if x.strip()}
+        self._repeated = self._spoke = False
+        retried = False
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
             from_maps = "km" in (context or "") or any(   # this conversation only: the worked examples have Maps results
@@ -139,6 +146,12 @@ class TurnRunner:
             assistant = _assistant_message(text, calls)
             messages.append(assistant)
             new.append(assistant)
+            if not calls and self._repeated and not self._spoke and not retried and not last:
+                # asked again for something *else*, Evon said its last answer word for word (2026-10-14)
+                retried = True
+                messages.pop(), new.pop()
+                messages.append({"role": "system", "content": REPEATED})
+                continue
             if not calls:
                 return new
             lookups = asyncio.gather(*(self._toolbox.run(c) for c in calls))
@@ -181,6 +194,9 @@ class TurnRunner:
         async def say(sentence: str) -> None:
             if EXAMPLE_MARKER in sentence:           # the model borrowed a place from the worked examples
                 return
+            if _norm(sentence) in self._last_answer:   # never the last answer again, word for word
+                self._repeated = True
+                return
             if not from_maps and _NEEDS_MAPS.search(sentence):
                 log.info("not said, no Maps data for it: %s", sentence)
                 if self._said_not_from_maps:
@@ -194,8 +210,11 @@ class TurnRunner:
                     await sink.quote(ref)
                 return
             if len(said) < MAX_SENTENCES:
-                if self._speller:
+                if self._speller and self._hinglish and all_english(sentence):
+                    sentence = await self._speller.to_hinglish(sentence)
+                elif self._speller:
                     sentence = await self._speller.respell(sentence)
+                self._spoke = True
                 said.append(sentence)
                 self._timer.mark("first_sentence")
                 await sink.speak(sentence, Priority.ANSWER)
