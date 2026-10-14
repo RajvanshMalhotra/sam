@@ -14,7 +14,7 @@ from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import context_note, system_prompt
 from sam.protocol import (
-    AudioEnd, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
+    AudioEnd, Barge, BargeVerdict, Context, DebugText, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.speech import TurnTimer
@@ -27,7 +27,7 @@ from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller
-from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_hush, trim_history
+from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
 
@@ -65,6 +65,7 @@ class Session:
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._overhearing: asyncio.Task | None = None
+        self._barging: asyncio.Task | None = None
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory, food=food,
                               user=lambda: self.trip.user_id if self.trip else "")
@@ -99,6 +100,8 @@ class Session:
         elif isinstance(msg, Stop):
             log.info("stopped by the user")
             self._hush()
+        elif isinstance(msg, Barge):
+            self._on_barge()
         elif isinstance(msg, Trigger):
             self._on_trigger(msg)
         elif isinstance(msg, AudioEnd):
@@ -213,6 +216,34 @@ class Session:
         if text.strip():
             await self._send(Transcript(text=text))
             await self._run_turn(text)
+
+    def _on_barge(self) -> None:
+        """Talking over Sam: the phone has paused him; hear it out, then resume or stop. Nothing is cut yet."""
+        if self._audio is not None:
+            return
+        log.info("barge: listening")
+        self._audio_bytes = 0
+        self._audio = asyncio.Queue()
+        self._barging = asyncio.create_task(self._barge(self._audio))
+
+    async def _barge(self, queue: asyncio.Queue) -> None:
+        try:
+            text = await self._transcribe(queue)
+        except Exception as e:
+            log.warning("barge not transcribed: %s", e.__class__.__name__)
+            text = ""
+        if not text.strip() or is_backchannel(text):
+            log.info("barge: backchannel, Sam carries on")
+            await self._send(BargeVerdict(verdict="resume"))
+            return
+        await self._send(BargeVerdict(verdict="stop"))
+        if is_hush(text):
+            log.info("barge: stop")
+            self._hush()
+            return
+        log.info("barge: a new request")
+        self.timer.start()
+        self._start_turn(self._run_turn(text))
 
     def _on_trigger(self, msg: Trigger) -> None:
         # the phone sends these only in Trip/Date mode while nobody is talking to Sam; this is the backstop
@@ -378,13 +409,16 @@ class Session:
     # ---- lifecycle -----------------------------------------------------------
 
     async def idle(self) -> None:
-        for task in (self._overhearing, self._turn, self._resume, self._remembering):
+        for task in (self._overhearing, self._barging):   # either may start a turn
+            if task:
+                await asyncio.gather(task, return_exceptions=True)
+        for task in (self._turn, self._resume, self._remembering):
             if task:
                 await asyncio.gather(task, return_exceptions=True)
         await self._speech.join()
 
     async def close(self) -> None:
-        tasks = [t for t in (self._turn, self._overhearing, self._resume, self._speaker) if t]
+        tasks = [t for t in (self._turn, self._overhearing, self._barging, self._resume, self._speaker) if t]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

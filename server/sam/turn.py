@@ -35,6 +35,18 @@ def is_hush(text: str) -> bool:
     return bool(words) and bool(_HUSH.fullmatch(" ".join(words.split())))
 
 
+# "haan", "hmm", "achha" said while Sam talks are listening noises, not an interruption
+_BACKCHANNEL = re.compile(
+    r"(?:(?:haan|haa|han|ha|hmm+|hm+|mm+|achha|accha|acha|ok|okay|theek\s+hai|thik\s+hai|sahi|sahi\s+hai|ji|"
+    r"right|yes|yeah|yep|nice|wah|waah|cool|oh+|uh\s+huh|got\s+it|"
+    r"हाँ|हां|हम्म|हम|अच्छा|ओके|ठीक\s*है|सही|सही\s*है|जी|वाह)\s*)+", re.IGNORECASE)
+
+
+def is_backchannel(text: str) -> bool:
+    words = re.sub(r"[^\w\s\u0900-\u097F]", " ", text).strip()
+    return bool(words) and bool(_BACKCHANNEL.fullmatch(" ".join(words.split()) + " "))
+
+
 log = logging.getLogger(__name__)
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"

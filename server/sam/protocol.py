@@ -28,6 +28,12 @@ class Stop(BaseModel):
     type: Literal["event.stop"] = "event.stop"
 
 
+class Barge(BaseModel):
+    """The user started talking over Sam. The phone pauses Sam's audio and streams theirs, then audio.end;
+    the server answers with barge.verdict: resume (a "haan", "hmm") or stop."""
+    type: Literal["event.barge"] = "event.barge"
+
+
 class Trigger(BaseModel):
     """Overheard without "Hey Sam" (Trip/Date mode): the phone's rough transcript matched one of our phrases.
     Its audio follows, then audio.end; the rough transcript stays on the phone."""
@@ -59,7 +65,7 @@ class SetMode(BaseModel):
 
 
 PhoneMessage = Annotated[
-    Union[TripStart, TripEnd, Wake, Stop, Trigger, AudioEnd, Context, DebugText, SetMode],
+    Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -108,6 +114,12 @@ class Navigate(BaseModel):
 class ModeChanged(BaseModel):
     type: Literal["mode.changed"] = "mode.changed"
     mode: Mode
+
+
+class BargeVerdict(BaseModel):
+    """What talking over Sam meant: "resume" (a backchannel; Sam carries on where he paused) or "stop"."""
+    type: Literal["barge.verdict"] = "barge.verdict"
+    verdict: Literal["resume", "stop"]
 
 
 class SosRequest(BaseModel):

@@ -569,3 +569,60 @@ async def test_talking_on_before_sam_has_answered_continues_the_same_request():
     await session.idle()
     assert asked()[-1] == "dhanyavaad"
     await session.close()
+
+
+class Talking(FakeLlm):
+    """Sam is mid-answer: the first sentence is out, the second waits until the test lets it go."""
+    def __init__(self, later=()):
+        super().__init__([])
+        self.gate, self.later, self.turns = asyncio.Event(), list(later), 0
+
+    async def stream(self, messages, tools=None, tool_choice=None):
+        self.received.append([dict(m) for m in messages])
+        if not messages[0]["content"].startswith("You are Sam"):
+            yield LlmEvent(text=messages[-1]["content"])              # the speller: unchanged
+            return
+        self.turns += 1
+        if self.turns > 1:
+            yield LlmEvent(text=self.later.pop(0))
+            return
+        yield LlmEvent(text="Pehli baat. ")
+        await self.gate.wait()
+        yield LlmEvent(text="Doosri baat.")
+
+
+async def barge(said, later=()):
+    llm = Talking(later)
+    session, wire = make(stt=FakeStt(said), llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "kuch batao"}')
+    await asyncio.sleep(0.05)
+    await session.handle_text('{"type": "event.barge"}')
+    await session.handle_audio(b"\x01\x00" * 512)
+    await session.handle_text('{"type": "audio.end"}')
+    await asyncio.sleep(0.05)
+    llm.gate.set()
+    await session.idle()
+    verdicts = [f["verdict"] for f in wire.frames if isinstance(f, dict) and f["type"] == "barge.verdict"]
+    return session, wire, verdicts
+
+
+async def test_a_backchannel_over_sam_lets_him_carry_on():
+    for said in ["haan", "Hmm.", "achha achha", "ok", "हाँ जी", "theek hai"]:
+        session, wire, verdicts = await barge(said)
+        assert verdicts == ["resume"], said
+        assert spoken(wire) == ["Pehli baat.", "Doosri baat."], said
+        await session.close()
+
+
+async def test_stop_over_sam_ends_him_and_nothing_new_starts():
+    session, wire, verdicts = await barge("bas karo")
+    assert verdicts == ["stop"] and "Doosri baat." not in spoken(wire)
+    await session.close()
+
+
+async def test_a_real_request_over_sam_replaces_his_answer():
+    session, wire, verdicts = await barge("ruko, pehle chai ki jagah batao", later=["Chai 2 minute pe hai."])
+    assert verdicts == ["stop"]
+    assert "Doosri baat." not in spoken(wire) and spoken(wire)[-1] == "Chai 2 minute pe hai."
+    await session.close()

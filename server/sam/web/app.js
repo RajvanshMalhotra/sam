@@ -14,6 +14,8 @@ const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up
 // Stricter than a follow-up: his own voice leaking past echo cancellation must not cut him off.
 // A short "stop" never gave 8 confident frames in a row (2026-10-14): 6 of the last 10 (~0.2 s in 0.3 s) now do.
 const BARGE_SPEECH = 0.6, BARGE_FRAMES = 6, BARGE_WINDOW = 10;
+const BARGE_SILENCE_MS = 700, BARGE_VERDICT_MS = 6000;   // a backchannel ends fast; no verdict in 6 s → Sam carries on
+let bargePending = false, bargeTimer = 0;
 
 // ---- end of speech (EndpointDetector): from the VAD's speech probability --------------
 const SPEECH = 0.5, SILENCE = 0.35;      // hysteresis: in-between frames neither end nor extend
@@ -57,7 +59,10 @@ class Player {
     this.open = false; this.next = 0;
     for (const src of this.sources) src.stop();
     this.sources.clear();
+    this.ctx.resume();                     // in case he was paused for a barge
   }
+  pause() { this.ctx.suspend(); }               // the user is talking over Sam: hold him mid-word
+  resume() { this.ctx.resume(); }
   busy() { return this.open || this.ctx.currentTime < this.next; }
   earcon() {
     const o = this.ctx.createOscillator(), g = this.ctx.createGain();
@@ -282,6 +287,7 @@ function onMessage(m) {
   switch (m.type) {
     case "mode.changed": setMode(m.mode); say("sys", `Mode: ${m.mode}`); break;
     case "utterance.start": if (player.begin(m)) say("sam", esc(m.text)); break;
+    case "barge.verdict": settleBarge(m.verdict); break;
     case "utterance.end": player.end(); break;
     case "navigate": {
       const p = (x) => `${x.lat},${x.lng}`;
@@ -404,7 +410,7 @@ async function pump() {
     if (!busy) bargeRoll = [];                     // only speech over Sam counts
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
-        bargeRoll = [];
+        bargeRoll = []; bargePending = false; clearTimeout(bargeTimer);
         if (busy) { player.stop(); say("sys", "Interrupted Sam"); }
         overhear?.reset();                               // "Hey Sam" wins over a line being overheard
         listen(); player.earcon(); say("you", "<em>Hey Sam…</em>");
@@ -413,8 +419,10 @@ async function pump() {
         if (mode !== "date") {
           bargeRoll.push({ frame, voiced: speech >= BARGE_SPEECH });
           if (bargeRoll.length > BARGE_WINDOW) bargeRoll.shift();
-          if (bargeRoll.filter((b) => b.voiced).length >= BARGE_FRAMES) {   // the user is talking over Sam
-            player.stop(); say("sys", "Interrupted Sam"); listen(); say("you", "<em>(over Sam)</em>");
+          if (!bargePending && bargeRoll.filter((b) => b.voiced).length >= BARGE_FRAMES) {   // talking over Sam
+            // pause, don't stop: a "haan" or "hmm" lets him carry on; the server decides (barge.verdict)
+            player.pause(); bargePending = true; say("you", "<em>(over Sam)</em>");
+            state = "streaming"; endpoint.reset(); endpoint.silenceMsToEnd = BARGE_SILENCE_MS; send({ type: "event.barge" });
             for (const b of bargeRoll) { endpoint.feed(b.voiced ? SPEECH : 0); ws?.readyState === 1 && ws.send(b.frame.buffer.slice(0)); }
             bargeRoll = [];
           }
@@ -437,7 +445,8 @@ async function pump() {
       if (ws?.readyState === 1) ws.send(frame.buffer.slice(0));
       const r = endpoint.feed(speech);
       if (r !== "continue") {
-        send({ type: "audio.end" }); state = "idle";
+        send({ type: "audio.end" }); state = "idle"; endpoint.silenceMsToEnd = 1000;
+        if (bargePending) bargeTimer = setTimeout(() => settleBarge("resume"), BARGE_VERDICT_MS);
         if (r === "no_speech") say("sys", "Didn't hear a question.");
       }
     }
@@ -452,6 +461,13 @@ function showWakeInfo(busy) {
   if (wake.lastScore >= peak || now - peakAt > 2000) { peak = wake.lastScore; peakAt = now; }
   $("wakeInfo").textContent = `“Hey Sam” best ${peak.toFixed(2)} (needs ${busy ? BARGE_IN_SCORE : wake.threshold})`
     + ` · ${frames.length * FRAME_MS} ms behind the mic · ${busy ? "Sam speaking" : "Sam quiet"}`;
+}
+
+function settleBarge(verdict) {
+  if (!bargePending) return;
+  bargePending = false; clearTimeout(bargeTimer);
+  if (verdict === "resume") { player.resume(); say("sys", "(just a “haan”: Sam carries on)"); }
+  else { player.stop(); say("sys", "Interrupted Sam"); }
 }
 
 // a "Hey Sam" that scored but didn't fire goes in the log, so a miss can be told from not being heard at all
