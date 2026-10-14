@@ -5,6 +5,7 @@ import re
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
@@ -48,7 +49,9 @@ TOOLS: list[dict] = [
         "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use find_places_to_visit; "
         "to be reminded before a place, use remind_before_stop.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
-         "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat' or 'clean washroom'"},
+         "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat', 'clean washroom', "
+                                                    "'pet-friendly hotel': a chain or brand they name, or one you know "
+                                                    "they want."},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
          # reliably fills this slot (26/30 vs 2/12 measured 2026-10-13), so either choice starts the route
          "destination": {"type": "string",
@@ -66,7 +69,8 @@ TOOLS: list[dict] = [
         {"query": {"type": "string",
                    "description": "One term for what they want, not their sentence: 'salad', 'Subway', 'North "
                                   "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
-                                  "lunch or dinner, 'snacks' otherwise."}},
+                                  "lunch or dinner, 'snacks' otherwise. Fold in what you know they need or "
+                                  "love when it fits."}},
         ["query"]),
     _fn("find_places_to_visit",
         "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
@@ -75,7 +79,8 @@ TOOLS: list[dict] = [
         "Put in exclude every place they say they have already been to or don't want.",
         {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
                                                    "'fort', 'hill station', 'museum', 'adventure park', "
-                                                   "'amusement park', 'ruins'"},
+                                                   "'amusement park', 'ruins'; if they don't say, the kind of "
+                                                   "place you know they enjoy"},
          "exclude": {"type": "array", "items": {"type": "string"},
                      "description": "Places they have already visited or turned down"},
          "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"},
@@ -90,6 +95,8 @@ TOOLS: list[dict] = [
         "bata dena'). Sam speaks up by itself when the time comes.",
         {"place": {"type": "string", "description": "The place they named, e.g. 'Mannat dhaba'"},
          "place_id": {"type": "string", "description": "Or a place_id found earlier"},
+         "every": {"type": "boolean",
+                   "description": "True when they want it for each one on the way ('jab bhi koi Starbucks aaye')"},
          "minutes_before": {"type": "integer",
                             "description": "As they said it: 'paanch' 5, 'dus' 10, 'pandrah' 15, 'aadha ghanta' 30. Default 5"},
          "destination": {"type": "string",
@@ -188,6 +195,22 @@ def going_to(text: str) -> str | None:
 def _squash(name: str) -> str:
     """"Brahma Sarovar" and Prisma's "brahmasaravar" are the same place: letters only, no vowels."""
     return re.sub(r"[^a-z]|[aeiou]", "", name.lower())
+
+
+_KINDS = {"dhaba", "dhabha", "hotel", "cafe", "restaurant", "pump", "petrol", "station", "coffee", "shop", "store", "wala",
+          "wali", "the", "and", "ka", "ki", "ke"}
+
+
+def same_place(named: str, actual: str) -> bool:
+    """Is the place Maps found the one they named? Maps returns other places when it has no match ("Starbucks" gave
+    Cafe Aroma). Prisma's spelling varies ("Manna dhaba" for Mannat Dhaba), so close is enough; a name that is only
+    a kind of place ("dhaba") matches any."""
+    words = [w for w in re.findall(r"[a-z]+", named.lower()) if w not in _KINDS and len(w) >= 3]
+    if not words:
+        return True
+    have, whole = re.findall(r"[a-z]+", actual.lower()), _squash(actual)
+    return any(len(_squash(w)) >= 3 and _squash(w) in whole
+               or any(SequenceMatcher(None, w, h).ratio() >= 0.75 for h in have) for w in words)
 
 
 def thin(points: list, most: int = 400) -> list:
@@ -299,7 +322,8 @@ class ToolBox:
         return ToolOutcome(result, navigate=self._navigate(), say=say)
 
     async def _remind_before_stop(self, place_id: str | None = None, place: str | None = None,
-                                  minutes_before: int = 5, destination: str | None = None) -> ToolOutcome:
+                                  minutes_before: int = 5, destination: str | None = None,
+                                  every: bool = False) -> ToolOutcome:
         if not (place_id or place):
             return ToolOutcome({"error": "invalid_arguments"})
         result: dict[str, Any] = {}
@@ -309,23 +333,30 @@ class ToolBox:
         if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)   # clears old reminders: a new trip
             result["route"], navigate = started.result, started.navigate
-        found = None
-        if place_id:
+        found = []
+        if place_id and not every:
             try:
-                found = self._nav.place(place_id)
+                by_id = self._nav.place(place_id)
+                # an id from another place is dropped: "starbucks" came with Cafe Aroma's id (2026-10-14)
+                found = [by_id] if not place or same_place(place, by_id.name) else []
             except UnknownPlace:
                 if not place:        # Evon sometimes adds an id borrowed from the worked examples
                     raise
-        if found is None:
-            ahead = await self._nav.find_on_route(place)
-            if ahead is None:
+        if not found:
+            named = [a.place for a in await self._nav.find_on_route(place) if same_place(place, a.place.name)]
+            if not named:
                 return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
-            found = ahead.place
-        self._reminders[found.id] = max(1, int(self.said_minutes or minutes_before))
-        name, minutes = speakable(found.name), self._reminders[found.id]
-        result |= {"will_remind": name, "minutes_before": minutes}
+            found = named if every else named[:1]
+        minutes = max(1, int(self.said_minutes or minutes_before))
+        for p in found:
+            self._reminders[p.id] = minutes
+        names = [speakable(p.name) for p in found]
+        result |= {"will_remind": names if every else names[0], "minutes_before": minutes}
         route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if "route" in result else ""
-        return ToolOutcome(result, navigate=navigate, say=f"{route}{name} से {minutes} minute पहले बता दूँगी।")
+        if every:
+            return ToolOutcome(result, navigate=navigate, say=f"{route}रास्ते में हर {speakable(place.strip().title())} से "
+                                                               f"{minutes} minute पहले बता दूँगी।")
+        return ToolOutcome(result, navigate=navigate, say=f"{route}{names[0]} से {minutes} minute पहले बता दूँगी।")
 
     def due_reminders(self) -> list[tuple[str, int]]:
         """(place name, minutes away) for reminders whose time has come; each fires once."""

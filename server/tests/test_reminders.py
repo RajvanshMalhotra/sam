@@ -156,3 +156,34 @@ async def test_a_plain_route_is_confirmed_from_the_route_itself():
     box = ToolBox(nav, spawn=lambda coro: coro.close())
     out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur"}))
     assert out.say.startswith("Testpur का रास्ता Maps में खोल दिया")
+
+
+CAFE = Place("cafe", "Cafe Aroma By Aman", (0.4, 0.0), 5.0, True)
+STARBUCKS = Place("sb1", "Starbucks", (0.5, 0.0), 4.3, True)
+STARBUCKS_2 = Place("sb2", "Starbucks Coffee", (0.8, 0.0), 4.1, True)
+
+
+async def test_the_place_they_named_beats_an_id_borrowed_from_another_place():
+    # "jab bhi Starbucks aaye, dus minute pahle bata dena" right after a coffee search: Evon passed Cafe Aroma's
+    # place_id with place "starbucks", and Sam promised (and fired) a reminder for Cafe Aroma (2026-10-14)
+    nav, _ = await started(StubPlaces(places=[CAFE, STARBUCKS]))
+    await nav.find_ahead("coffee")
+    box = ToolBox(nav)
+    out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "starbucks", "place_id": "cafe"}))
+    assert out.result["will_remind"] == "Starbucks"
+    assert list(box._reminders) == ["sb1"]
+
+
+async def test_a_search_that_only_finds_other_places_is_not_the_named_place():
+    nav, _ = await started(StubPlaces(places=[CAFE]))
+    out = await ToolBox(nav).run(ToolCall("c1", "remind_before_stop", {"place": "Starbucks"}))
+    assert out.result == {"error": "place_not_found_on_route"}
+
+
+async def test_a_reminder_can_be_for_every_one_on_the_way():
+    # "jab jab bhi koi naya Starbucks aaye, dus minute pahle bata dena"
+    nav, _ = await started(StubPlaces(places=[STARBUCKS_2, CAFE, STARBUCKS]))
+    box = ToolBox(nav)
+    out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "starbucks", "every": True, "minutes_before": 10}))
+    assert out.result["will_remind"] == ["Starbucks", "Starbucks Coffee"]
+    assert set(box._reminders) == {"sb1", "sb2"} and "हर" in out.say

@@ -24,7 +24,7 @@ from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
-from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
+from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything, recall_note
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
@@ -333,7 +333,7 @@ class Session:
                 context = f"{context}\n{DROWSY_HINT}"
             memories, hint = await asyncio.gather(self._memory.recall(self.trip.user_id, text), self._hint.guess(text))
             if memories:
-                context += "\nWhat you remember about them from before:\n" + "\n".join(f"- {m}" for m in memories)
+                context += "\n" + recall_note(memories)
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
             async with asyncio.timeout(self._turn_timeout):

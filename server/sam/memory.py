@@ -80,6 +80,17 @@ _NOT_FOR_SAM = re.compile(
     re.IGNORECASE)
 
 
+# Recalled memories are similar to the request, not necessarily about it: "User needs good dhabas on the way to
+# Delhi" pulled "Delhi for a day, kya dekhein" to a food search. Framed as lasting background that is used only
+# when it bears on the request (with a worked pair in persona.EXAMPLES), memories were ignored when they should be
+# 98% of the time instead of 89%, and used when they should be 36% instead of 22% (2026-10-14, mem_eval).
+def recall_note(memories: list[str]) -> str:
+    return ("What you know about them from past trips: lasting tastes and needs, not what they are asking for now, "
+            "and some may be out of date. When one bears on this request, use it without being asked: put it in the "
+            "tool call (someone who loves Haldiram's gets a Haldiram's search) or mention it in a few words. "
+            "Ignore the ones that don't.\n" + "\n".join(f"- {m}" for m in memories))
+
+
 def keep_fact(fact: str) -> bool:
     return not (is_sensitive(fact) or _NOT_FOR_SAM.search(fact))
 
