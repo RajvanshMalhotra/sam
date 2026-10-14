@@ -5,7 +5,7 @@ import numpy as np, torch
 from torch.utils.data import DataLoader
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 sys.path.insert(0, "/tmp/research_1")
-from eou_set import E
+from eou_test_set import E
 from eou_hand import H
 
 BASE = "google/muril-base-cased"

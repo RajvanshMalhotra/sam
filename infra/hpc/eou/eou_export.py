@@ -4,7 +4,7 @@ import numpy as np, onnxruntime as ort, torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 sys.path.insert(0, "/tmp/research_1")
-from eou_set import E
+from eou_test_set import E
 src, out = sys.argv[1], sys.argv[2]
 tok = AutoTokenizer.from_pretrained(src)
 model = AutoModelForSequenceClassification.from_pretrained(src).eval()
