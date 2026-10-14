@@ -172,6 +172,18 @@ _NOT_A_PLACE = {"ghar", "aage", "peeche", "wapas", "bahar", "andar", "washroom",
                 "office", "raaste", "rasta", "jaldi", "khaane", "khana"}
 
 
+_SIGHT_PLACE = re.compile(r"\b(?:jagah\w*|jagahon|places?|spots?|ghoom\w*|ghum\w*|explor\w*|visit\w*|dekhne)\b", re.I)
+_SIGHT_KIND = re.compile(r"\b(?:thrill\w*|peaceful|shant\w*|shanti|scenic|romantic|fun|adventur\w*|abandon\w*|sunset\w*|"
+                         r"nature|view\w*|beauty|ghoomne|ghumane|explor\w*|visit\w*|maza|mazaa|offbeat|dekhne)\b", re.I)
+_FOOD = re.compile(r"\b(?:khana|khaana|khane|khaane|bhook\w*|dhaba|chai|coffee|nashta|restaurant|food|eat|lunch|dinner|"
+                   r"breakfast|biryani|thali|cafe|snack\w*)\b", re.I)
+
+
+def asks_for_sights(text: str) -> bool:
+    """'koi aur aisi thrilling places hai': Evon sent this to the food search twice (2026-10-14)."""
+    return bool(_SIGHT_PLACE.search(text) and _SIGHT_KIND.search(text) and not _FOOD.search(text))
+
+
 _ASKS_FOR_STOPS = re.compile(   # whole words: "chalte" contains "halt"
     r"\b(?:khana|khaana|khane|khaane|bhook|bhookh|dhaba|chai|coffee|nashta|naashta|break|rukna|rukenge|ruk\s|petrol|fuel|"
     r"cng|diesel|washroom|toilet|bathroom|hotel|restaurant|food|eat|lunch|dinner|breakfast|snack|cafe|atm|mechanic|"

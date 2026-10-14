@@ -21,7 +21,7 @@ from sam.endpointing import TurnEnd
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
+from sam.tools import ToolBox, asks_for_reminder, asks_for_sights, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
@@ -333,9 +333,11 @@ class Session:
                 context += "\nWhat you remember about them from before:\n" + "\n".join(f"- {m}" for m in memories)
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
-                force = "remind_before_stop" if asks_for_reminder(text) else None
+                force = ("remind_before_stop" if asks_for_reminder(text)
+                         else "find_places_to_visit" if asks_for_sights(text) else None)
                 self._tools.said_minutes = spoken_minutes(text) if force else None
                 self._tools.said_destination = going_to(text)
+                self._tools.said_text = text      # places they name, and stops they ask for, come from their words
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context,
                                              force_tool=force)
             self.history = trim_history(self.history + new)

@@ -17,7 +17,10 @@ const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up
 // A short "stop" never gave 8 confident frames in a row (2026-10-14): 6 of the last 10 (~0.2 s in 0.3 s) now do.
 const BARGE_SPEECH = 0.6, BARGE_FRAMES = 6, BARGE_WINDOW = 10;
 const BARGE_SILENCE_MS = 700, BARGE_VERDICT_MS = 6000;   // a backchannel ends fast; no verdict in 6 s → Sam carries on
-let bargePending = false, bargeTimer = 0;
+// Pausing on every 0.2 s of speech was too touchy (2026-10-14): Sam keeps talking through a short "haan" or a
+// passenger's word, and only pauses once someone has talked over him this long. A short "bas" still stops him.
+const BARGE_PAUSE_MS = 600;
+let bargePending = false, bargeTimer = 0, bargePaused = false, bargeVoicedMs = 0;
 const HOLD_MS = 2500;                      // after "…toh": this long to carry on before Sam answers what he has
 let holding = false, holdBuf = [];
 
@@ -430,8 +433,8 @@ async function pump() {
           bargeRoll.push({ frame, voiced: speech >= BARGE_SPEECH });
           if (bargeRoll.length > BARGE_WINDOW) bargeRoll.shift();
           if (!bargePending && bargeRoll.filter((b) => b.voiced).length >= BARGE_FRAMES) {   // talking over Sam
-            // pause, don't stop: a "haan" or "hmm" lets him carry on; the server decides (barge.verdict)
-            player.pause(); bargePending = true; say("you", "<em>(over Sam)</em>");
+            // listen without pausing yet: a "haan" lets him carry on; the server decides (barge.verdict)
+            bargePending = true; bargePaused = false; bargeVoicedMs = 0;
             state = "streaming"; endpoint.reset(); endpoint.silenceMsToEnd = BARGE_SILENCE_MS; send({ type: "event.barge" });
             for (const b of bargeRoll) { endpoint.feed(b.voiced ? SPEECH : 0); ws?.readyState === 1 && ws.send(b.frame.buffer.slice(0)); }
             bargeRoll = [];
@@ -454,6 +457,9 @@ async function pump() {
       }
     } else {
       const r = endpoint.feed(speech);
+      if (bargePending && !bargePaused && speech >= SPEECH && (bargeVoicedMs += FRAME_MS) >= BARGE_PAUSE_MS) {
+        player.pause(); bargePaused = true; say("you", "<em>(over Sam)</em>");   // they mean it: hold Sam
+      }
       if (holding && !endpoint.heard) {                // waiting for the rest: silence isn't sent (no Prisma call)
         holdBuf.push(frame); if (holdBuf.length > 10) holdBuf.shift();
       } else if (ws?.readyState === 1) {
@@ -483,7 +489,7 @@ function showWakeInfo(busy) {
 function settleBarge(verdict) {
   if (!bargePending) return;
   bargePending = false; clearTimeout(bargeTimer);
-  if (verdict === "resume") { player.resume(); say("sys", "(just a “haan”: Sam carries on)"); }
+  if (verdict === "resume") { if (bargePaused) { player.resume(); say("sys", "(just a “haan”: Sam carries on)"); } }
   else if (verdict === "stop") { stoppedByUser = true; player.stop(); say("sys", "Stopped: go on, no “Hey Sam” needed"); }
   else { player.stop(); say("sys", "Interrupted Sam"); }   // "replace": the new request is answered next
 }

@@ -688,3 +688,22 @@ async def test_what_was_said_over_sam_is_shown():
     shown = [f["text"] for f in wire.frames if isinstance(f, dict) and f["type"] == "debug.transcript"]
     assert "ruko, pehle chai ki jagah batao" in shown
     await session.close()
+
+
+async def test_hai_ji_is_a_backchannel_too():
+    # Prisma writes "haan ji" as "hai ji"; it stopped Sam and was answered as a request (2026-10-14)
+    for said in ["hai ji", "haan ji", "ji", "hai na", "accha ji", "hai"]:
+        session, wire, verdicts = await barge(said)
+        assert verdicts == ["resume"], said
+        await session.close()
+
+
+async def test_the_tools_hear_this_turns_words():
+    # said_text was never set, so "Brahmasarovar gaya" was never excluded and asked-for stops were dropped (2026-10-14)
+    llm = FakeLlm([[LlmEvent(text="Theek hai.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "delhi chalo raaste mein dhaba chahiye"}')
+    await session.idle()
+    assert session._tools.said_text == "delhi chalo raaste mein dhaba chahiye"
+    await session.close()

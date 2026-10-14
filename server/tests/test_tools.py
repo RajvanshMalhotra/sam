@@ -393,3 +393,14 @@ async def test_the_town_the_car_is_in_is_not_where_they_want_to_go():
     toolbox, _ = box(nav)
     out = await toolbox.run(call("start_navigation", destination="Thanesar"))
     assert out.result["error"] == "already_there" and nav.route is None
+
+
+@pytest.mark.parametrize("text,sights", [
+    ("yeah mein kal brahmasarovar ho kya koi aur aisi thrilling places hai abhi raat ke sadhe teen dost nikle gadi bhee", True),
+    ("koi peaceful jagah batao ghoomne ke liye", True), ("sunset dekhne ki achhi jagah", True),
+    ("koi achha dhaba batao", False), ("thrilling dhaba jahan biryani mile", False), ("delhi chalo", False),
+])
+def test_requests_for_places_to_visit_are_recognised(text, sights):
+    # Evon sent "thrilling places" to the food search twice (2026-10-14); these force the places-to-visit search
+    from sam.tools import asks_for_sights
+    assert asks_for_sights(text) is sights

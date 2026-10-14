@@ -52,9 +52,10 @@ def is_hush(text: str) -> bool:
     return bool(words) and bool(_HUSH.fullmatch(" ".join(words.split())))
 
 
-# "haan", "hmm", "achha" said while Sam talks are listening noises, not an interruption
+# "haan", "hmm", "achha" said while Sam talks are listening noises, not an interruption ("hai ji" is how Prisma
+# writes "haan ji")
 _BACKCHANNEL = re.compile(
-    r"(?:(?:haan|haa|han|ha|hmm+|hm+|mm+|achha|accha|acha|ok|okay|theek\s+hai|thik\s+hai|sahi|sahi\s+hai|ji|"
+    r"(?:(?:haan|haa|han|ha|hai|haina|na|hmm+|hm+|mm+|achha|accha|acha|ok|okay|theek\s+hai|thik\s+hai|sahi|sahi\s+hai|ji|"
     r"right|yes|yeah|yep|nice|wah|waah|cool|oh+|uh\s+huh|got\s+it|"
     r"हाँ|हां|हम्म|हम|अच्छा|ओके|ठीक\s*है|सही|सही\s*है|जी|वाह)\s*)+", re.IGNORECASE)
 
