@@ -324,7 +324,12 @@ class VisitNavigator(StubNavigator):
 
     async def find_near(self, query, radius_km=60, limit=8):
         self.asked.append(query)
-        return self.found.get(query.replace("tourist attractions", "").replace("tourist attraction", "").strip(), [])
+        found = self.found.get(query.replace("tourist attractions", "").replace("tourist attraction", "").strip(), [])
+        self.known = {**getattr(self, "known", {}), **{p.id: p for p, _ in found}}
+        return found
+
+    def place(self, place_id):
+        return self.known[place_id]
 
 
 def sight(name, km, rating=4.5):
@@ -360,3 +365,31 @@ async def test_a_set_reminder_carries_its_own_confirmation():
     assert out.result["minutes_before"] == 10 and out.say == "HP Pump से 10 minute पहले बता दूँगी।"
     for coro in spawned:
         coro.close()
+
+
+async def test_wahin_chalo_goes_to_the_place_sam_just_suggested():
+    # "chalo chalte vahin pe" after Raja Karn Ka Kila was suggested: places-to-visit had no ids, so Evon routed
+    # to "Thanesar", the town the car was already in (2026-10-14)
+    nav = VisitNavigator({"ruins": [sight("Raja Karn Ka Kila", 1.7)]})
+    nav.started_at = []
+
+    async def start_at(place):
+        nav.started_at.append(place.name)
+        nav.route = ROUTE
+        return replace(ROUTE, label=place.name)
+    nav.start_at = start_at
+    toolbox, spawned = box(nav)
+    found = await toolbox.run(call("find_places_to_visit", kind="ruins"))
+    place_id = found.result["places"][0]["place_id"]
+    out = await toolbox.run(call("start_navigation", place_id=place_id))
+    assert nav.started_at == ["Raja Karn Ka Kila"] and out.result["destination"] == "Raja Karn Ka Kila"
+    for coro in spawned:
+        coro.close()
+
+
+async def test_the_town_the_car_is_in_is_not_where_they_want_to_go():
+    nav = StubNavigator()
+    nav.position = (29.97, 76.83)                          # Thanesar
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("start_navigation", destination="Thanesar"))
+    assert out.result["error"] == "already_there" and nav.route is None

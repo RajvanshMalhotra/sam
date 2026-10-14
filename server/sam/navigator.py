@@ -63,7 +63,17 @@ class Navigator:
         pos = self._require_position()
         found = await self._places.search_near(query, pos, radius_m=radius_km * 1000, limit=limit)
         out = [(p, round(haversine_m(pos, p.location) / 1000, 1)) for p in found]
+        for p, _ in out:
+            self._known[p.id] = p                              # so "wahin chalo" can go there by place_id
         return [(p, km) for p, km in out if km <= radius_km]   # the radius only biases Maps; this enforces it
+
+    async def start_at(self, place: Place) -> Route:
+        """A route to a place Sam already found ("wahin chalo")."""
+        origin = self._require_position()
+        self._generation += 1
+        generation = self._generation
+        route = replace(await self._routes.compute(origin, place.location, place.name), address=place.address)
+        return self._use(route, generation)
 
     async def start(self, destination_text: str) -> Route:
         """Resolve the spoken destination to a real place first, so Sam can name where it's going."""
@@ -78,7 +88,10 @@ class Navigator:
                 raise RouteNotFound(destination_text)
             place = matches[0]
             route = replace(await self._routes.compute(origin, place.location, place.name), address=place.address)
-        if generation != self._generation:
+        return self._use(route, generation)
+
+    def _use(self, route: Route, generation: int) -> Route:
+        if generation != self._generation:      # a newer start() won: this route is only reported
             return route
         self.route = route
         self._cum = cumulative_m(route.points)

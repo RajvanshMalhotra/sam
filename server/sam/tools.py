@@ -38,9 +38,11 @@ TOOLS: list[dict] = [
         "even inside a longer request about food, stops or reminders. Opens Google Maps. If they also want "
         "breaks on the way (chai, dhaba, fuel, hotel...), pass stop_for and offer the suggested stops.",
         {"destination": {"type": "string", "description": "e.g. 'Hubli' or 'Lalbagh, Bengaluru'"},
+         "place_id": {"type": "string", "description": "To go to a place you just suggested ('wahin chalo', 'pehla "
+                                                       "wala'): its place_id, instead of destination"},
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
                       "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
-        ["destination"]),
+        []),
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
         "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use find_places_to_visit; "
@@ -170,6 +172,12 @@ _NOT_A_PLACE = {"ghar", "aage", "peeche", "wapas", "bahar", "andar", "washroom",
                 "office", "raaste", "rasta", "jaldi", "khaane", "khana"}
 
 
+_ASKS_FOR_STOPS = re.compile(   # whole words: "chalte" contains "halt"
+    r"\b(?:khana|khaana|khane|khaane|bhook|bhookh|dhaba|chai|coffee|nashta|naashta|break|rukna|rukenge|ruk\s|petrol|fuel|"
+    r"cng|diesel|washroom|toilet|bathroom|hotel|restaurant|food|eat|lunch|dinner|breakfast|snack|cafe|atm|mechanic|"
+    r"stop|stops|halt|parantha|paratha|biryani|thali)", re.IGNORECASE)
+
+
 def going_to(text: str) -> str | None:
     if not (m := _GOING.search(text)):
         return None
@@ -265,22 +273,35 @@ class ToolBox:
             path=thin(route.points),
         )
 
-    async def _start_navigation(self, destination: str, stop_for: list[str] | None = None) -> ToolOutcome:
-        route = await self._nav.start(destination)
+    async def _start_navigation(self, destination: str | None = None, stop_for: list[str] | None = None,
+                                place_id: str | None = None) -> ToolOutcome:
+        if place_id:
+            route = await self._nav.start_at(self._nav.place(place_id))
+        elif not destination:
+            return ToolOutcome({"error": "invalid_arguments"})
+        elif self._in_town(destination):   # "wahin chalo" became the town the car is in (2026-10-14)
+            return ToolOutcome({"error": "already_there", "note": "The car is already in that town: they mean a "
+                                "place. Use the place_id of the place they picked from your last suggestions."})
+        else:
+            route = await self._nav.start(destination)
         self._spawn(self._nav.prefetch())
         self._reminders.clear()
         result = {"destination": route.label, "distance_km": round(route.distance_m / 1000),
                   "duration_minutes": round(route.duration_s / 60)}
         if route.address:
             result["address"] = route.address
-        wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES]
+        # Evon adds a food stop to a plain "chalo" (2026-10-14): only kinds of stop their own words ask for
+        wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES] if _ASKS_FOR_STOPS.search(self.said_text) else []
         found = await asyncio.gather(*(self._nav.find_ahead(c, limit=1) for c in wanted), return_exceptions=True)
         suggestions = [{"for": c, "place_id": hits[0].place.id, "name": speakable(hits[0].place.name),
                         "km_ahead": hits[0].km_ahead, "rating": hits[0].place.rating}
                        for c, hits in zip(wanted, found) if isinstance(hits, list) and hits]
         if suggestions:
             result["suggested_stops"] = suggestions  # offered, not added: add_stop needs the user's yes
-        return ToolOutcome(result, navigate=self._navigate())
+            return ToolOutcome(result, navigate=self._navigate())
+        say = (f"{result['destination']} का रास्ता Maps में खोल दिया, {result['distance_km']} km, "
+               f"लगभग {result['duration_minutes']} minute।")
+        return ToolOutcome(result, navigate=self._navigate(), say=say)
 
     async def _remind_before_stop(self, place_id: str | None = None, place: str | None = None,
                                   minutes_before: int = 5, destination: str | None = None) -> ToolOutcome:
@@ -388,11 +409,16 @@ class ToolBox:
             if key in seen or (len(key) >= 4 and (key in said or any(k and (k in key or key in k) for k in known))):
                 continue
             seen.add(key)
-            places.append({"name": speakable(place.name), "km_away": km, "rating": place.rating})
+            places.append({"place_id": place.id, "name": speakable(place.name), "km_away": km, "rating": place.rating})
         if not places:
             return ToolOutcome({"places": [], "note": f"nothing new found within {within} km; say so"})
         return ToolOutcome({"places": places[:5], "note": "Real places from Maps (km_away is straight from the car). "
                                                           "Suggest two or three, each with a short reason."})
+
+    def _in_town(self, destination: str) -> bool:
+        town = nearest_town(*self._nav.position) if self._nav.position else None
+        wanted = destination.strip().casefold()
+        return town is not None and wanted in [part.removesuffix(" district") for part in town.casefold().split(", ")[:1]]
 
     def _already_at(self, destination: str) -> bool:
         """Heading there already, or in that town now: Evon fills in the car's own town for "paas mein".

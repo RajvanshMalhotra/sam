@@ -40,6 +40,7 @@ async def test_navigation_can_suggest_stops_along_the_route_in_one_step():
     nav = Navigator(StubRoutes(), StubPlaces())
     nav.update_position((0.2, 0.0), 70.0)
     box = ToolBox(nav, spawn=lambda coro: coro.close())
+    box.said_text = "Testpur ja raha hoon, raaste mein coffee aur khaana"
     out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur", "stop_for": ["coffee", "food"]}))
     assert out.navigate is not None and out.result["destination"] == "Testpur"
     assert [(s["for"], s["name"]) for s in out.result["suggested_stops"]] == [("coffee", "Near Pump"), ("food", "Near Pump")]
@@ -145,3 +146,14 @@ async def test_a_borrowed_place_id_falls_back_to_the_place_name():
     nav, _ = await started(StubPlaces(places=[AHEAD]))
     out = await ToolBox(nav).run(ToolCall("c1", "remind_before_stop", {"place": "Far Pump", "place_id": "example-1"}))
     assert out.result["will_remind"] == "Far Pump"
+
+
+async def test_stops_nobody_asked_for_are_not_added_and_the_route_is_confirmed_as_is():
+    # "chalo chalte vahin pe": Evon added stop_for=["food"] and Sam talked about a dhaba, not the route (2026-10-14)
+    nav = Navigator(StubRoutes(), StubPlaces())
+    nav.update_position((0.2, 0.0), 70.0)
+    box = ToolBox(nav, spawn=lambda coro: coro.close())
+    box.said_text = "chalo chalte vahin pe"
+    out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur", "stop_for": ["food"]}))
+    assert "suggested_stops" not in out.result
+    assert out.say.startswith("Testpur का रास्ता Maps में खोल दिया")
