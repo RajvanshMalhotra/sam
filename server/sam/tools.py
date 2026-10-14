@@ -122,6 +122,7 @@ class ToolOutcome:
     navigate: Navigate | None = None
     mode: Mode | None = None
     quote: Reference | None = None
+    say: str | None = None      # said as is, instead of Evon's wording (a reminder's minutes must be the ones set)
 
 
 _REMINDER = re.compile(r"\b(?:remind\w*|yaad\s+dila\w*|(?:pehle|pahle|pehele)\s+(?:bata|bol)\w*)", re.IGNORECASE)
@@ -301,8 +302,10 @@ class ToolBox:
                 return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
             found = ahead.place
         self._reminders[found.id] = max(1, int(self.said_minutes or minutes_before))
-        result |= {"will_remind": speakable(found.name), "minutes_before": self._reminders[found.id]}
-        return ToolOutcome(result, navigate=navigate)
+        name, minutes = speakable(found.name), self._reminders[found.id]
+        result |= {"will_remind": name, "minutes_before": minutes}
+        route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if "route" in result else ""
+        return ToolOutcome(result, navigate=navigate, say=f"{route}{name} से {minutes} minute पहले बता दूँगी।")
 
     def due_reminders(self) -> list[tuple[str, int]]:
         """(place name, minutes away) for reminders whose time has come; each fires once."""

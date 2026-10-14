@@ -263,11 +263,13 @@ class Session:
             log.info("barge: backchannel, Sam carries on")
             await self._send(BargeVerdict(verdict="resume"))
             return
-        await self._send(BargeVerdict(verdict="stop"))
+        await self._send(Transcript(text=text))           # they talked over Sam: show it was heard
         if is_hush(text):
             log.info("barge: stop")
+            await self._send(BargeVerdict(verdict="stop"))
             self._hush()
             return
+        await self._send(BargeVerdict(verdict="replace"))
         log.info("barge: a new request")
         self.timer.start()
         self._start_turn(self._run_turn(text))

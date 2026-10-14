@@ -7,6 +7,7 @@ from sam.geo import (
 )
 from sam.google_places import CATEGORY_QUERIES, Place, PlacesClient
 from sam.google_routes import Route, RouteNotFound, RoutesClient
+from sam.towns import town_named
 
 log = logging.getLogger(__name__)
 
@@ -69,11 +70,14 @@ class Navigator:
         origin = self._require_position()
         self._generation += 1
         generation = self._generation
-        matches = await self._places.search_near(destination_text, origin, radius_m=50_000, limit=1)
-        if not matches:
-            raise RouteNotFound(destination_text)
-        place = matches[0]
-        route = replace(await self._routes.compute(origin, place.location, place.name), address=place.address)
+        if town := town_named(destination_text, origin):
+            route = await self._routes.compute(origin, (town[1], town[2]), town[0])
+        else:
+            matches = await self._places.search_near(destination_text, origin, radius_m=50_000, limit=1)
+            if not matches:
+                raise RouteNotFound(destination_text)
+            place = matches[0]
+            route = replace(await self._routes.compute(origin, place.location, place.name), address=place.address)
         if generation != self._generation:
             return route
         self.route = route

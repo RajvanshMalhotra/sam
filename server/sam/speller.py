@@ -6,6 +6,7 @@ has romanized Hindi, a short extra Evon call fixes only the spelling. Facts are 
 any failure the original sentence is spoken.
 """
 import asyncio
+import logging
 import re
 
 from sam.adapters.base import LlmAdapter
@@ -19,6 +20,7 @@ door paas raha rahi rahe karo karna kar chalo chalte chal dekh dekho dekhta lagb
 acha accha theek thik haan ji arre yaar bhai mera meri mere tera teri tumhara aap aapka hum humara gaya gayi
 """.split())
 _WORD = re.compile(r"[A-Za-z']+")
+log = logging.getLogger(__name__)
 _PROMPT = ("Rewrite the user's sentence for a Hindi speech engine: write every Hindi word in Devanagari; keep "
            "English words, names, brands and numbers exactly as they are. Do not add, remove or change meaning. "
            "Output only the rewritten sentence.")
@@ -43,24 +45,27 @@ def needs_respelling(sentence: str) -> bool:
 
 
 class Speller:
-    def __init__(self, llm: LlmAdapter, timeout_s: float = 1.5):
-        self._llm, self._timeout = llm, timeout_s
+    def __init__(self, llm: LlmAdapter, timeout_s: float = 1.5, hinglish_timeout_s: float = 3.0):
+        self._llm, self._timeout, self._hinglish_timeout = llm, timeout_s, hinglish_timeout_s
 
     async def to_hinglish(self, sentence: str) -> str:
-        """They spoke Hinglish and Evon answered in English (after English web results): say it their way."""
-        return await self._rewrite(_HINGLISH_PROMPT, sentence, 3)
+        """They spoke Hinglish and Evon answered in English (after English web results): say it their way.
+        A note in the prompt didn't help (10 vs 9 of 30 sentences still English, 2026-10-14), so this rewrite is the
+        fix; it gets longer than respelling because Evon slows down when the shared GPU is busy."""
+        return await self._rewrite(_HINGLISH_PROMPT, sentence, 3, self._hinglish_timeout)
 
     async def respell(self, sentence: str) -> str:
         if not needs_respelling(sentence):
             return sentence
-        return await self._rewrite(_PROMPT, sentence, 2)
+        return await self._rewrite(_PROMPT, sentence, 2, self._timeout)
 
-    async def _rewrite(self, prompt: str, sentence: str, most: int) -> str:
+    async def _rewrite(self, prompt: str, sentence: str, most: int, timeout_s: float) -> str:
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(timeout_s):
                 parts = [e.text async for e in self._llm.stream(
                     [{"role": "system", "content": prompt}, {"role": "user", "content": sentence}], [])]
-        except Exception:
+        except Exception as e:
+            log.warning("rewrite skipped (%s), said as written: %s", e.__class__.__name__, sentence[:60])
             return sentence
         out = "".join(parts).strip()
         # a rewrite is about as long as the sentence; anything else is the model going off-script

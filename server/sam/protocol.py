@@ -122,9 +122,10 @@ class ListenMore(BaseModel):
 
 
 class BargeVerdict(BaseModel):
-    """What talking over Sam meant: "resume" (a backchannel; Sam carries on where he paused) or "stop"."""
+    """What talking over Sam meant: "resume" (a backchannel; Sam carries on where he paused), "stop" ("bas karo":
+    nothing else follows yet) or "replace" (a new request, answered next)."""
     type: Literal["barge.verdict"] = "barge.verdict"
-    verdict: Literal["resume", "stop"]
+    verdict: Literal["resume", "stop", "replace"]
 
 
 class SosRequest(BaseModel):

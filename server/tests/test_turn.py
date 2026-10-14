@@ -324,3 +324,14 @@ async def test_an_english_reply_to_hinglish_is_said_in_hinglish():
     llm = FakeLlm([[LlmEvent(text="Jyotisar is a lovely place.")]])
     await TurnRunner(llm, StubToolBox({}), TurnTimer(), speller=Speller()).run("SYS", [], "any other nice place?", sink)
     assert sink.spoken == ["Jyotisar is a lovely place."]           # they spoke English: English is right
+
+
+async def test_a_reminder_is_confirmed_in_the_words_of_its_result():
+    # the reminder was set for 10 minutes ("dus minute pehle") but Evon said "2 minutes", its own guess (2026-10-14)
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "remind_before_stop", {"place": "Mannat dhaba", "minutes_before": 2})])]])
+    tools = StubToolBox({"remind_before_stop": ToolOutcome({"will_remind": "Mannat Haveli", "minutes_before": 10},
+                                                           say="Mannat Haveli से 10 minute पहले बता दूँगी।")})
+    sink = RecordingSink()
+    new = await runner(llm, tools).run("SYS", [], "mannat dhaba se dus minute pehle bata dena", sink)
+    assert sink.spoken == ["Mannat Haveli से 10 minute पहले बता दूँगी।"] and len(llm.received) == 1
+    assert new[-1] == {"role": "assistant", "content": "Mannat Haveli से 10 minute पहले बता दूँगी।"}

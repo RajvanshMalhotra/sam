@@ -349,3 +349,14 @@ async def test_places_to_visit_say_so_when_nothing_new_is_found():
     toolbox, _ = box(nav)
     out = await toolbox.run(call("find_places_to_visit", kind="lake", exclude=["Brahma Sarovar"]))
     assert out.result["places"] == [] and "nothing new" in out.result["note"]
+
+
+async def test_a_set_reminder_carries_its_own_confirmation():
+    nav = StubNavigator()
+    toolbox, spawned = box(nav)
+    await toolbox.run(call("start_navigation", destination="Hubli"))
+    toolbox.said_minutes = 10
+    out = await toolbox.run(call("remind_before_stop", place_id="p1", minutes_before=2))
+    assert out.result["minutes_before"] == 10 and out.say == "HP Pump से 10 minute पहले बता दूँगी।"
+    for coro in spawned:
+        coro.close()

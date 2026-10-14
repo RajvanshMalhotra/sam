@@ -37,3 +37,27 @@ def _nearest(lat: float, lng: float) -> str | None:
 def nearest_town(lat: float, lng: float) -> str | None:
     """'Thanesar, Kurukshetra district, Haryana', or None far from any town."""
     return _nearest(round(lat, 2), round(lng, 2))   # ~1 km cells, so a moving car mostly hits the cache
+
+
+@lru_cache(maxsize=1)
+def _by_name() -> dict[str, list[tuple[str, float, float]]]:
+    names: dict[str, list[tuple[str, float, float]]] = {}
+    for line in _FILE.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("#"):
+            name, _, _, lat, lng, _ = line.split("\t")
+            names.setdefault(name.casefold(), []).append((name, float(lat), float(lng)))   # biggest first
+    return names
+
+
+def town_named(text: str, near: tuple[float, float] | None = None) -> tuple[str, float, float] | None:
+    """A destination that is just a town's name ("karnal") goes to that town: the first Maps hit for it can be a
+    business named after it ("SGO - Karnal"). The biggest town of that name within 800 km of the car, else the biggest."""
+    found = _by_name().get(" ".join(text.split()).casefold())
+    if not found:
+        return None
+    if near:
+        scale = math.cos(math.radians(near[0]))
+        close = [t for t in found if math.hypot(t[1] - near[0], (t[2] - near[1]) * scale) * 111 <= 800]
+        if close:
+            return close[0]
+    return found[0]

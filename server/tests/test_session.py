@@ -624,7 +624,7 @@ async def test_stop_over_sam_ends_him_and_nothing_new_starts():
 
 async def test_a_real_request_over_sam_replaces_his_answer():
     session, wire, verdicts = await barge("ruko, pehle chai ki jagah batao", later=["Chai 2 minute pe hai."])
-    assert verdicts == ["stop"]
+    assert verdicts == ["replace"]
     assert "Doosri baat." not in spoken(wire) and spoken(wire)[-1] == "Chai 2 minute pe hai."
     await session.close()
 
@@ -680,4 +680,11 @@ async def test_a_finished_request_is_answered_at_once():
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await ask(session)
     assert "listen.more" not in wire.types() and sam_heard(llm) == ["chai kahan milegi"]
+    await session.close()
+
+
+async def test_what_was_said_over_sam_is_shown():
+    session, wire, verdicts = await barge("ruko, pehle chai ki jagah batao", later=["Chai 2 minute pe hai."])
+    shown = [f["text"] for f in wire.frames if isinstance(f, dict) and f["type"] == "debug.transcript"]
+    assert "ruko, pehle chai ki jagah batao" in shown
     await session.close()

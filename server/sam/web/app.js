@@ -9,6 +9,8 @@ const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
 const FRAME_MS = 32;
 const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
 const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking starts the next turn
+const AFTER_STOP_MS = 8000;              // after "bas" / "chhodo" they're usually about to say what they want instead
+let followUpLimit = FOLLOW_UP_MS, stoppedByUser = false;
 const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up turn
 // Talking over Sam stops him (not in Date mode) and is the next request; "bas karo" alone gets no answer.
 // Stricter than a follow-up: his own voice leaking past echo cancellation must not cut him off.
@@ -437,6 +439,7 @@ async function pump() {
         }
       } else if (samJustStopped) {
         state = "follow_up"; followUpMs = 0; preRoll = [];
+        followUpLimit = stoppedByUser ? AFTER_STOP_MS : FOLLOW_UP_MS; stoppedByUser = false;
       } else if (state === "follow_up") {
         followUpMs += FRAME_MS;
         if (speech >= SPEECH) preRoll.push(frame); else preRoll = [];
@@ -444,7 +447,7 @@ async function pump() {
           listen(); say("you", "<em>(follow-up)</em>");
           for (const f of preRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
           preRoll = [];
-        } else if (followUpMs >= FOLLOW_UP_MS) state = "idle";
+        } else if (followUpMs >= followUpLimit) state = "idle";
       } else if (overhear && mode !== "simple") {
         const line = overhear.feed(frame, speech);
         if (line) judgeLine(line);
@@ -481,7 +484,8 @@ function settleBarge(verdict) {
   if (!bargePending) return;
   bargePending = false; clearTimeout(bargeTimer);
   if (verdict === "resume") { player.resume(); say("sys", "(just a “haan”: Sam carries on)"); }
-  else { player.stop(); say("sys", "Interrupted Sam"); }
+  else if (verdict === "stop") { stoppedByUser = true; player.stop(); say("sys", "Stopped: go on, no “Hey Sam” needed"); }
+  else { player.stop(); say("sys", "Interrupted Sam"); }   // "replace": the new request is answered next
 }
 
 // a "Hey Sam" that scored but didn't fire goes in the log, so a miss can be told from not being heard at all

@@ -178,3 +178,20 @@ async def test_minutes_to_a_known_place_follows_the_road():
     assert nav.minutes_to("near") is None                 # already passed
     with pytest.raises(UnknownPlace):
         nav.minutes_to("nowhere")
+
+
+async def test_a_town_name_goes_to_the_town_not_a_business_named_after_it():
+    # "Karnal" went to "SGO - Karnal", an office, the first Maps hit (2026-10-14)
+    routes, places = StubRoutes(), StubPlaces()
+    nav = Navigator(routes, places)
+    nav.update_position((29.97, 76.88), 0)                # Kurukshetra
+    await nav.start("karnal")
+    (lat, lng), label = routes.calls[-1]
+    assert label == "Karnal" and abs(lat - 29.69) < 0.05 and abs(lng - 76.98) < 0.05 and places.near_calls == []
+
+
+def test_the_nearest_big_town_of_that_name_wins():
+    from sam.towns import town_named
+    assert town_named("Chandigarh", (29.97, 76.88))[1:] == (30.73629, 76.7884)     # not the one in Tripura
+    assert town_named("chandigarh", (23.5, 91.3))[1:] == (23.50211, 91.33715)
+    assert town_named("Mannat dhaba", (29.97, 76.88)) is None

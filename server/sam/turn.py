@@ -164,6 +164,16 @@ class TurnRunner:
                     outcomes = await lookups
             else:
                 outcomes = await lookups
+            if all(o.say for o in outcomes):        # e.g. a reminder: confirmed in the result's own words, no LLM round
+                for call, outcome in zip(calls, outcomes):
+                    if outcome.navigate:
+                        await sink.navigate(outcome.navigate)
+                    messages.append(tool_message := {"role": "tool", "tool_call_id": call.id,
+                                                     "content": json.dumps(outcome.result, ensure_ascii=False)})
+                    new.append(tool_message)
+                    await sink.speak(outcome.say, Priority.ANSWER)
+                new.append({"role": "assistant", "content": " ".join(o.say for o in outcomes)})
+                return new
             for call, outcome in zip(calls, outcomes):
                 if outcome.navigate:
                     await sink.navigate(outcome.navigate)
