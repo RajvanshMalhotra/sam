@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     oww_python: str = ""  # openWakeWord's venv python on the HPC; with oww_dir, enables "Teach Sam your voice"
     oww_dir: str = ""     # $SAM_LARGE/oww: hey_sam_model/, background/road, validation_set_features.npy
     wake_dir: str = "var/wake"
+    laya_url: str = ""    # Laya tool-hint service (infra/hpc/laya/serve.py); empty → no hint, Evon alone
     eou_model_dir: str = ""  # the fine-tuned end-of-turn model (model.onnx, tokenizer.json); empty → the word rule only
     swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

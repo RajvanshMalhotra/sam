@@ -707,3 +707,20 @@ async def test_the_tools_hear_this_turns_words():
     await session.idle()
     assert session._tools.said_text == "delhi chalo raaste mein dhaba chahiye"
     await session.close()
+
+
+async def test_a_tool_hint_is_a_suggestion_and_nothing_is_forced_for_places():
+    # the forced places search answered "Delhi ke liye kya dekhein" with Kurukshetra; Evon chooses, with a hint
+    class Hint:
+        async def guess(self, text):
+            return "find_places_to_visit"
+
+    llm = FakeLlm([[LlmEvent(text="Theek hai.")]])
+    session, wire = make(llm=llm, hint=Hint())
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "i am going to delhi for a day, good spots and sunsets"}')
+    await session.idle()
+    notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
+    assert any("suggests the find_places_to_visit tool; use your own judgement" in n for n in notes)
+    assert llm.tool_choices[0] is None
+    await session.close()

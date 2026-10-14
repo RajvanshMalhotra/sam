@@ -19,7 +19,7 @@ from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory
-from sam.towns import nearest_town
+from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
 
 log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
@@ -78,7 +78,9 @@ TOOLS: list[dict] = [
                                                    "'amusement park', 'ruins'"},
          "exclude": {"type": "array", "items": {"type": "string"},
                      "description": "Places they have already visited or turned down"},
-         "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"}},
+         "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"},
+         "near": {"type": "string", "description": "A town or area, only if they ask about somewhere other than where "
+                                                  "the car is ('Delhi ja raha hoon, wahan kya dekhein' -> 'Delhi')"}},
         ["kind"]),
     _fn("add_stop",
         "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
@@ -170,24 +172,6 @@ _FILLER_WORDS = {"yaar", "yar", "mein", "main", "me", "hum", "ham", "abhi", "kal
                  "ke", "ka", "ko", "se", "par", "pe", "na", "jaldi", "and", "i", "am", "we", "are"}
 _NOT_A_PLACE = {"ghar", "aage", "peeche", "wapas", "bahar", "andar", "washroom", "toilet", "bathroom", "upar", "neeche",
                 "office", "raaste", "rasta", "jaldi", "khaane", "khana"}
-
-
-_SIGHT_PLACE = re.compile(r"\b(?:jagah\w*|jagahon|places?|spots?|ghoom\w*|ghum\w*|explor\w*|visit\w*|dekhne)\b", re.I)
-_SIGHT_KIND = re.compile(r"\b(?:thrill\w*|peaceful|shant\w*|shanti|scenic|romantic|fun|adventur\w*|abandon\w*|sunset\w*|"
-                         r"nature|view\w*|beauty|ghoomne|ghumane|explor\w*|visit\w*|maza|mazaa|offbeat|dekhne)\b", re.I)
-_FOOD = re.compile(r"\b(?:khana|khaana|khane|khaane|bhook\w*|dhaba|chai|coffee|nashta|restaurant|food|eat|lunch|dinner|"
-                   r"breakfast|biryani|thali|cafe|snack\w*)\b", re.I)
-
-
-def asks_for_sights(text: str) -> bool:
-    """'koi aur aisi thrilling places hai': Evon sent this to the food search twice (2026-10-14)."""
-    return bool(_SIGHT_PLACE.search(text) and _SIGHT_KIND.search(text) and not _FOOD.search(text))
-
-
-_ASKS_FOR_STOPS = re.compile(   # whole words: "chalte" contains "halt"
-    r"\b(?:khana|khaana|khane|khaane|bhook|bhookh|dhaba|chai|coffee|nashta|naashta|break|rukna|rukenge|ruk\s|petrol|fuel|"
-    r"cng|diesel|washroom|toilet|bathroom|hotel|restaurant|food|eat|lunch|dinner|breakfast|snack|cafe|atm|mechanic|"
-    r"stop|stops|halt|parantha|paratha|biryani|thali)", re.IGNORECASE)
 
 
 def going_to(text: str) -> str | None:
@@ -302,8 +286,7 @@ class ToolBox:
                   "duration_minutes": round(route.duration_s / 60)}
         if route.address:
             result["address"] = route.address
-        # Evon adds a food stop to a plain "chalo" (2026-10-14): only kinds of stop their own words ask for
-        wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES] if _ASKS_FOR_STOPS.search(self.said_text) else []
+        wanted = [c for c in (stop_for or []) if c in CATEGORY_QUERIES]
         found = await asyncio.gather(*(self._nav.find_ahead(c, limit=1) for c in wanted), return_exceptions=True)
         suggestions = [{"for": c, "place_id": hits[0].place.id, "name": speakable(hits[0].place.name),
                         "km_ahead": hits[0].km_ahead, "rating": hits[0].place.rating}
@@ -405,11 +388,17 @@ class ToolBox:
                             "note": "km_away is straight from the car, not along the route"})
 
     async def _find_places_to_visit(self, kind: str, exclude: list[str] | None = None,
-                                    within_km: int = 60) -> ToolOutcome:
-        """Two Maps searches at once (what they asked for, and attractions overall), merged, minus what they know."""
+                                    within_km: int = 60, near: str | None = None) -> ToolOutcome:
+        """Two Maps searches at once (what they asked for, and attractions overall), merged, minus what they know.
+        Around the car, or around another town they name ("Delhi ja raha hoon, wahan kya dekhein")."""
         within = max(5, min(int(within_km or 60), 200))
+        center = None
+        if near and not self._in_town(near):
+            if not (center := await self._locate(near)):
+                return ToolOutcome({"error": "place_not_found", "near": near})
+            within = min(within, 30)                      # around a city: the city, not the drive there
         queries = [f"{kind.strip()} tourist attraction", "tourist attractions"] if kind.strip() else ["tourist attractions"]
-        results = await asyncio.gather(*(self._nav.find_near(q, within) for q in queries))
+        results = await asyncio.gather(*(self._nav.find_near(q, within, center=center) for q in queries))
         known = [_squash(x) for x in (exclude or [])]
         said = _squash(self.said_text)
         seen: set[str] = set()
@@ -421,11 +410,25 @@ class ToolBox:
             if key in seen or (len(key) >= 4 and (key in said or any(k and (k in key or key in k) for k in known))):
                 continue
             seen.add(key)
-            places.append({"place_id": place.id, "name": speakable(place.name), "km_away": km, "rating": place.rating})
+            if center:                                     # in another town: where it is, not how far the car is
+                places.append({"place_id": place.id, "name": speakable(place.name), "rating": place.rating,
+                               "area": place.address})
+            else:
+                places.append({"place_id": place.id, "name": speakable(place.name), "km_away": km, "rating": place.rating})
         if not places:
             return ToolOutcome({"places": [], "note": f"nothing new found within {within} km; say so"})
+        if center:
+            return ToolOutcome({"near": near, "places": places[:5],
+                                "note": f"Real places in {near} from Maps. Suggest two or three, each with a short reason."})
         return ToolOutcome({"places": places[:5], "note": "Real places from Maps (km_away is straight from the car). "
                                                           "Suggest two or three, each with a short reason."})
+
+    async def _locate(self, near: str) -> tuple[float, float] | None:
+        """A town from our list, else Maps' best match near the car."""
+        if town := town_named(near, self._nav.position):
+            return town[1], town[2]
+        found = await self._nav.find_near(near, 200, limit=1)
+        return found[0][0].location if found else None
 
     def _in_town(self, destination: str) -> bool:
         town = nearest_town(*self._nav.position) if self._nav.position else None

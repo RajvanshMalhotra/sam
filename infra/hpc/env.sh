@@ -15,3 +15,4 @@ export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 export SAM_OWW_PYTHON="$SAM_LARGE/oww/venv/bin/python"   # "Teach Sam your voice" trains with openWakeWord's venv
 export SAM_OWW_DIR="$SAM_LARGE/oww"
 export SAM_EOU_MODEL_DIR="$SAM_LARGE/eou_onnx"   # fine-tuned MuRIL end-of-turn model; missing → the word rule alone
+export SAM_LAYA_URL="http://localhost:8002"   # Laya tool hints (infra/hpc/laya/serve.py, tmux sam-laya); down → no hint

@@ -18,10 +18,11 @@ from sam.protocol import (
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
+from sam.hint import ToolHint, hint_note
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, asks_for_sights, going_to, speakable, spoken_minutes
+from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
@@ -54,7 +55,7 @@ class Session:
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
-                 turn_end: TurnEnd | None = None):
+                 turn_end: TurnEnd | None = None, hint: ToolHint | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -70,6 +71,7 @@ class Session:
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
         self._turn_end = turn_end or TurnEnd(None)
+        self._hint = hint or ToolHint(None, "")
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
@@ -329,12 +331,14 @@ class Session:
                 self._log("safety_alert", kind="drowsy")
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
                 context = f"{context}\n{DROWSY_HINT}"
-            if memories := await self._memory.recall(self.trip.user_id, text):
+            memories, hint = await asyncio.gather(self._memory.recall(self.trip.user_id, text), self._hint.guess(text))
+            if memories:
                 context += "\nWhat you remember about them from before:\n" + "\n".join(f"- {m}" for m in memories)
+            if hint:                                     # Laya's quick read: a suggestion, Evon decides
+                context += "\n" + hint_note(hint)
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
-                force = ("remind_before_stop" if asks_for_reminder(text)
-                         else "find_places_to_visit" if asks_for_sights(text) else None)
+                force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance
                 self._tools.said_minutes = spoken_minutes(text) if force else None
                 self._tools.said_destination = going_to(text)
                 self._tools.said_text = text      # places they name, and stops they ask for, come from their words

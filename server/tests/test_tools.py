@@ -322,7 +322,7 @@ class VisitNavigator(StubNavigator):
         super().__init__()
         self.position, self.found, self.asked = (29.96, 76.83), found, []
 
-    async def find_near(self, query, radius_km=60, limit=8):
+    async def find_near(self, query, radius_km=60, limit=8, center=None):
         self.asked.append(query)
         found = self.found.get(query.replace("tourist attractions", "").replace("tourist attraction", "").strip(), [])
         self.known = {**getattr(self, "known", {}), **{p.id: p for p, _ in found}}
@@ -395,12 +395,18 @@ async def test_the_town_the_car_is_in_is_not_where_they_want_to_go():
     assert out.result["error"] == "already_there" and nav.route is None
 
 
-@pytest.mark.parametrize("text,sights", [
-    ("yeah mein kal brahmasarovar ho kya koi aur aisi thrilling places hai abhi raat ke sadhe teen dost nikle gadi bhee", True),
-    ("koi peaceful jagah batao ghoomne ke liye", True), ("sunset dekhne ki achhi jagah", True),
-    ("koi achha dhaba batao", False), ("thrilling dhaba jahan biryani mile", False), ("delhi chalo", False),
-])
-def test_requests_for_places_to_visit_are_recognised(text, sights):
-    # Evon sent "thrilling places" to the food search twice (2026-10-14); these force the places-to-visit search
-    from sam.tools import asks_for_sights
-    assert asks_for_sights(text) is sights
+async def test_places_to_visit_can_be_somewhere_other_than_where_the_car_is():
+    # "I'm going to Delhi for a day, what to visit": the search could only look around the car (Kurukshetra)
+    from sam.google_places import Place as P
+    nav = VisitNavigator({})
+    asked = []
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        asked.append((query, center))
+        return [(P("lg", "Lodhi Garden", (28.59, 77.22), 4.6, None, "Lodhi Rd, New Delhi", ("park",)), 1.2)]
+    nav.find_near = find_near
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("find_places_to_visit", kind="sunset point", near="Delhi"))
+    assert asked and all(c is not None and abs(c[0] - 28.65) < 0.1 for _, c in asked)
+    assert out.result["places"][0] == {"place_id": "lg", "name": "Lodhi Garden", "rating": 4.6, "area": "Lodhi Rd, New Delhi"}
+    assert out.result["near"] == "Delhi"

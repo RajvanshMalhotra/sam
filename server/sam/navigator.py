@@ -58,9 +58,10 @@ class Navigator:
             raise NoGpsFix()
         return self.position
 
-    async def find_near(self, query: str, radius_km: float = 60, limit: int = 8) -> list[tuple[Place, float]]:
-        """Places around the car, nearest-first is not implied: Maps' own relevance order, with straight-line km."""
-        pos = self._require_position()
+    async def find_near(self, query: str, radius_km: float = 60, limit: int = 8,
+                        center: LatLng | None = None) -> list[tuple[Place, float]]:
+        """Places around the car (or around `center`): Maps' own relevance order, with straight-line km from there."""
+        pos = center or self._require_position()
         found = await self._places.search_near(query, pos, radius_m=radius_km * 1000, limit=limit)
         out = [(p, round(haversine_m(pos, p.location) / 1000, 1)) for p in found]
         for p, _ in out:

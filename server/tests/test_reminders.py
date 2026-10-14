@@ -148,12 +148,11 @@ async def test_a_borrowed_place_id_falls_back_to_the_place_name():
     assert out.result["will_remind"] == "Far Pump"
 
 
-async def test_stops_nobody_asked_for_are_not_added_and_the_route_is_confirmed_as_is():
-    # "chalo chalte vahin pe": Evon added stop_for=["food"] and Sam talked about a dhaba, not the route (2026-10-14)
+async def test_a_plain_route_is_confirmed_from_the_route_itself():
+    # a keyword rule that dropped stops nobody asked for also dropped asked-for ones ("dhabe" isn't "dhaba"), so
+    # stop_for is Evon's call again; a route with no stops is confirmed in the route's own words
     nav = Navigator(StubRoutes(), StubPlaces())
     nav.update_position((0.2, 0.0), 70.0)
     box = ToolBox(nav, spawn=lambda coro: coro.close())
-    box.said_text = "chalo chalte vahin pe"
-    out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur", "stop_for": ["food"]}))
-    assert "suggested_stops" not in out.result
+    out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur"}))
     assert out.say.startswith("Testpur का रास्ता Maps में खोल दिया")
