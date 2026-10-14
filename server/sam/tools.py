@@ -68,10 +68,12 @@ TOOLS: list[dict] = [
         ["query"]),
     _fn("find_places_to_visit",
         "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
-        "temples, forts, hills, museums ('ghoomne ki jagah', 'peaceful / scenic / romantic spot', 'aur aisi jagah'). "
+        "temples, forts, hills, museums, and fun, thrilling or offbeat places (adventure parks, amusement parks, "
+        "old ruins) ('ghoomne ki jagah', 'peaceful / scenic / romantic spot', 'thrilling jagah', 'aur aisi jagah'). "
         "Put in exclude every place they say they have already been to or don't want.",
         {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
-                                                   "'fort', 'hill station', 'museum'"},
+                                                   "'fort', 'hill station', 'museum', 'adventure park', "
+                                                   "'amusement park', 'ruins'"},
          "exclude": {"type": "array", "items": {"type": "string"},
                      "description": "Places they have already visited or turned down"},
          "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"}},
@@ -125,7 +127,9 @@ class ToolOutcome:
     say: str | None = None      # said as is, instead of Evon's wording (a reminder's minutes must be the ones set)
 
 
-_REMINDER = re.compile(r"\b(?:remind\w*|yaad\s+dila\w*|(?:pehle|pahle|pehele)\s+(?:bata|bol)\w*)", re.IGNORECASE)
+# "pahle bata dena", also with a word or two between ("pahle mujhe bata dena"); "pehle batao" is "first tell me"
+_REMINDER = re.compile(r"\b(?:remind\w*|yaad\s+dila\w*|(?:pehle|pahle|pehele)\s+(?:\w+\s+){0,2}"
+                       r"(?:(?:bata|bol)\s*(?:dena|dijiye|dijiyega|deena|de\s+na)|batana)\b)", re.IGNORECASE)
 
 
 def asks_for_reminder(text: str) -> bool:

@@ -26,9 +26,13 @@ _PROMPT = ("Rewrite the user's sentence for a Hindi speech engine: write every H
            "Output only the rewritten sentence.")
 
 
-_HINGLISH_PROMPT = ("Say the user's sentence the way a friendly woman from Delhi would say it in Hinglish: Hindi words in "
-                    "Devanagari, English words, names, brands and numbers in Latin letters. Keep every fact; add "
-                    "nothing. Output only the sentence.")
+_HINGLISH_PROMPT = (   # with worked examples: without them Evon handed most sentences back unchanged (18/18 vs ~2/6)
+    "Translate the user's English sentence into spoken Hinglish, the way a friendly woman from Delhi talks: the "
+    "grammar and everyday words in Hindi written in Devanagari (दूर, आगे, यहीं, अच्छा, है), while place names, "
+    "brands, numbers and units (km, rating, minute) stay exactly as written in Latin letters. Keep every fact; add "
+    "nothing. Output only the sentence.\n"
+    "Example: 'Kunti Ghat 5 km away, very peaceful.' -> 'Kunti Ghat 5 km दूर है, बहुत शांत जगह है।'\n"
+    "Example: 'Sethi Dhaba is right here, rating 3.8.' -> 'Sethi Dhaba यहीं पास में है, rating 3.8।'")
 _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 
 
@@ -52,7 +56,8 @@ class Speller:
         """They spoke Hinglish and Evon answered in English (after English web results): say it their way.
         A note in the prompt didn't help (10 vs 9 of 30 sentences still English, 2026-10-14), so this rewrite is the
         fix; it gets longer than respelling because Evon slows down when the shared GPU is busy."""
-        return await self._rewrite(_HINGLISH_PROMPT, sentence, 3, self._hinglish_timeout)
+        out = await self._rewrite(_HINGLISH_PROMPT, sentence, 3, self._hinglish_timeout)
+        return await self.respell(out) if out != sentence else out   # Evon often answers in Latin letters
 
     async def respell(self, sentence: str) -> str:
         if not needs_respelling(sentence):

@@ -99,13 +99,17 @@ def test_sam_is_told_never_to_promise_a_reminder_that_was_not_set():
 @pytest.mark.parametrize("text", [
     "i am going to delhi toh jab manna dhaba aa raha hoon toh usase dus minute pahle mujhe ek bar remind karva dena",
     "Mannat aane se 5 minute pehle bata dena", "Murthal se pahle batana", "dhaba aane se pehle yaad dila dena",
+    # a word in between was missed, and Evon said "2 minute पहले बताऊँगा" without setting anything (2026-10-14)
+    "cool sam achchha mein delhi ja raha hoon toh jab mannat dhaba aaye toh use just dus minute pahle mujhe bata dena ki wo aane vaala hai",
+    "toll se pehle humein bol dena",
 ])
 def test_reminder_requests_are_recognised(text):
     from sam.tools import asks_for_reminder
     assert asks_for_reminder(text)
 
 
-@pytest.mark.parametrize("text", ["Delhi chalo", "pehle chai peete hain", "kya yaad hai mere baare mein?"])
+@pytest.mark.parametrize("text", ["Delhi chalo", "pehle chai peete hain", "kya yaad hai mere baare mein?",
+                                  "pehle mujhe batao kitna door hai", "pehle batao kya hai wahan"])
 def test_other_requests_are_not_reminders(text):
     from sam.tools import asks_for_reminder
     assert not asks_for_reminder(text)

@@ -335,3 +335,40 @@ async def test_a_reminder_is_confirmed_in_the_words_of_its_result():
     new = await runner(llm, tools).run("SYS", [], "mannat dhaba se dus minute pehle bata dena", sink)
     assert sink.spoken == ["Mannat Haveli से 10 minute पहले बता दूँगी।"] and len(llm.received) == 1
     assert new[-1] == {"role": "assistant", "content": "Mannat Haveli से 10 minute पहले बता दूँगी।"}
+
+
+async def test_a_reminder_promise_without_a_reminder_set_is_not_made():
+    # "ठीक है, Manna dhaba आने से 2 minute पहले बताऊँगा।" with no reminder set at all (2026-10-14)
+    from sam.turn import NOT_REMINDED
+    llm = FakeLlm([[LlmEvent(text="ठीक है, Manna dhaba आने से 2 minute पहले बताऊँगा।")]])
+    sink = RecordingSink()
+    await runner(llm).run("SYS", [], "mannat aaye toh bata dena", sink)
+    assert sink.spoken == [NOT_REMINDED]
+
+
+async def test_sam_speaks_of_herself_as_a_woman():
+    llm = FakeLlm([[LlmEvent(text="मैं देखता हूँ, बता दूँगा। ठीक है, बताऊँगा।")]])
+    sink = RecordingSink()
+    await runner(llm).run("SYS", [], "dekho", sink)
+    assert sink.spoken == ["मैं देखती हूँ, बता दूँगी।", "ठीक है, बताऊँगी।"]
+    from sam.turn import feminine
+    assert feminine("मैं कर सकता हूँ और वह जाता है।") == "मैं कर सकती हूँ और वह जाता है।"   # only her own forms
+
+
+async def test_a_hinglish_rewrite_still_written_in_latin_letters_gets_respelled():
+    from sam.speller import Speller
+
+    class Llm:
+        def __init__(self):
+            self.prompts = []
+
+        async def stream(self, messages, tools, tool_choice=None):
+            self.prompts.append(messages[0]["content"][:20])
+            if "Translate the user" in messages[0]["content"]:
+                yield LlmEvent(text="Nahi thrilling jagah aage, lekin RK Dhaba 4 km door hai.")
+            else:
+                yield LlmEvent(text="नहीं thrilling जगह आगे, लेकिन RK Dhaba 4 km दूर है।")
+
+    llm = Llm()
+    out = await Speller(llm).to_hinglish("No thrilling places ahead, but RK Dhaba 4 km away.")
+    assert out == "नहीं thrilling जगह आगे, लेकिन RK Dhaba 4 km दूर है।" and len(llm.prompts) == 2

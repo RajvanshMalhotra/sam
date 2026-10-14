@@ -18,6 +18,21 @@ from sam.tools import TOOLS, ToolBox
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
 REPEATED = ("You just said that in your last answer, word for word. They want something different: look it up again "
             "another way, or say in one line that you found nothing else.")
+NOT_REMINDED = "Reminder set नहीं हो पाया; जगह का नाम एक बार फिर बताइए।"
+# "2 minute पहले बताऊँगा" said with no reminder set (2026-10-14): a promise only remind_before_stop can make
+_PROMISES_REMINDER = re.compile(r"(?:minute|मिनट)\s*(?:पहले|pehle|pahle)|\bremind\b|याद\s*दिला", re.IGNORECASE)
+# Sam's voice is a woman's; Evon sometimes slips into the masculine for herself
+_FEMININE = [(re.compile("([ूऊ])([ँं])गा(?![\u0900-\u0963\u0966-\u097F])"), r"\1\2गी"),   # दूँगा, बताऊँगा; । and ॥ end a word
+             (re.compile(r"(\S+)ता हूँ"), r"\1ती हूँ"), (re.compile(r"(\S+)ता हूं"), r"\1ती हूं"),
+             (re.compile(r"रहा हूँ"), "रही हूँ"), (re.compile(r"गया हूँ"), "गई हूँ")]
+
+
+def feminine(sentence: str) -> str:
+    for pattern, repl in _FEMININE:
+        sentence = pattern.sub(repl, sentence)
+    return sentence
+
+
 # Distances, directions and "open" are only ever Maps facts. With nothing from Maps in the conversation (Maps down,
 # so Evon fell back to web search), Evon said "Krishna Cafe 3 km आगे है, खुला है" from a TripAdvisor list (2026-10-14).
 NOT_FROM_MAPS = "दूरी और खुला है या नहीं, यह Maps से ही पक्का बता सकती हूँ।"
@@ -128,7 +143,7 @@ class TurnRunner:
         new: list[dict[str, Any]] = [messages[-1]]
         self._filler_spoken = False
         self._quoted: set[str] = set()
-        self._said_not_from_maps = False
+        self._said_not_from_maps = self._said_not_reminded = False
         self._hinglish = spoke_hinglish(user_text)
         last = next((m.get("content") or "" for m in reversed(history) if m["role"] == "assistant" and m.get("content")), "")
         self._last_answer = {_norm(x) for x in re.split(r"(?<=[.!?।])\s+", last) if x.strip()}
@@ -208,6 +223,12 @@ class TurnRunner:
             if _norm(sentence) in self._last_answer:   # never the last answer again, word for word
                 self._repeated = True
                 return
+            if _PROMISES_REMINDER.search(sentence):       # a set reminder is confirmed by its own result, not here
+                log.info("not said, no reminder was set: %s", sentence)
+                if self._said_not_reminded:
+                    return
+                self._said_not_reminded = True
+                sentence = NOT_REMINDED
             if not from_maps and _NEEDS_MAPS.search(sentence):
                 log.info("not said, no Maps data for it: %s", sentence)
                 if self._said_not_from_maps:
@@ -225,6 +246,7 @@ class TurnRunner:
                     sentence = await self._speller.to_hinglish(sentence)
                 elif self._speller:
                     sentence = await self._speller.respell(sentence)
+                sentence = feminine(sentence)
                 self._spoke = True
                 said.append(sentence)
                 self._timer.mark("first_sentence")
