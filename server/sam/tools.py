@@ -19,7 +19,7 @@ from sam.protocol import Navigate, NavPoint
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
-from sam.memory import Memory, NoMemory
+from sam.memory import Memory, NoMemory, fits, tailor_search
 from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
 
@@ -49,9 +49,10 @@ TOOLS: list[dict] = [
         "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use find_places_to_visit; "
         "to be reminded before a place, use remind_before_stop.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
-         "query": {"type": "string", "description": "Optional specific name or kind, e.g. 'Kamat', 'clean washroom', "
-                                                    "'pet-friendly hotel': a chain or brand they name, or one you know "
-                                                    "they want."},
+         # without this, "starbucks dhundo" searched any cafe 6 times in 6; with it, brands were kept 48/60 vs 36/60
+         "query": {"type": "string", "description": "The name they said, if they named a place, chain or brand "
+                                                    "('Starbucks', 'Kamat', 'IndianOil'): a search by category alone "
+                                                    "finds any cafe or pump. Or a specific kind, e.g. 'clean washroom'"},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
          # reliably fills this slot (26/30 vs 2/12 measured 2026-10-13), so either choice starts the route
          "destination": {"type": "string",
@@ -69,8 +70,7 @@ TOOLS: list[dict] = [
         {"query": {"type": "string",
                    "description": "One term for what they want, not their sentence: 'salad', 'Subway', 'North "
                                   "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
-                                  "lunch or dinner, 'snacks' otherwise. Fold in what you know they need or "
-                                  "love when it fits."}},
+                                  "lunch or dinner, 'snacks' otherwise."}},
         ["query"]),
     _fn("find_places_to_visit",
         "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
@@ -79,8 +79,7 @@ TOOLS: list[dict] = [
         "Put in exclude every place they say they have already been to or don't want.",
         {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
                                                    "'fort', 'hill station', 'museum', 'adventure park', "
-                                                   "'amusement park', 'ruins'; if they don't say, the kind of "
-                                                   "place you know they enjoy"},
+                                                   "'amusement park', 'ruins'"},
          "exclude": {"type": "array", "items": {"type": "string"},
                      "description": "Places they have already visited or turned down"},
          "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"},
@@ -213,6 +212,19 @@ def same_place(named: str, actual: str) -> bool:
                or any(SequenceMatcher(None, w, h).ratio() >= 0.75 for h in have) for w in words)
 
 
+# Searches whose words a memory may change, and what each one looks for. A washroom, pump, ATM, hospital or mechanic
+# has nothing a taste could change: asked anyway, Evon wrote "vegetarian washroom" (2026-10-15).
+_TAILORED = {"find_food": ("query", "restaurants that serve"), "find_places_ahead": ("query", "places on the road ahead"),
+             "find_places_to_visit": ("kind", "places to visit")}
+
+
+def _said(words: str | None, text: str) -> bool:
+    """Search words the user said themselves ("dosa", "Starbucks", "lake"), not Evon's own ("dessert" for "kuch meetha")."""
+    content = [w for w in re.findall(r"[a-z]+", (words or "").lower()) if len(w) >= 3]
+    heard = _squash(text)
+    return bool(content) and all(_squash(w) in heard for w in content)
+
+
 def thin(points: list, most: int = 400) -> list:
     """Every n-th point of a route, ends kept: enough to follow the road, small enough to send."""
     step = max(1, -(-len(points) // most))
@@ -229,8 +241,9 @@ class ToolBox:
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "",
-                 food: SwiggyFood | None = None):
+                 food: SwiggyFood | None = None, llm: Any = None):
         self._nav = navigator
+        self._llm = llm             # folds a memory that bears on a search into its words
         self._food = food
         self._search = search
         self._memory = memory or NoMemory()
@@ -258,10 +271,48 @@ class ToolBox:
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
+        call, tailored = await self._tailored(call)
         out = await self._run(call)
+        if tailored and "error" not in out.result:
+            out.result = {**out.result, "searched_for": tailored}
         log.info("tool %s(%s) -> %s", call.name, json.dumps(call.arguments, ensure_ascii=False),
                  json.dumps(out.result, ensure_ascii=False))
         return out
+
+    async def _tailored(self, call: ToolCall) -> tuple[ToolCall, str | None]:
+        """Selective recall at search time: one short call decides if a memory bears on this search."""
+        slot, what = _TAILORED.get(call.name, (None, ""))
+        if not (slot and self._llm) or "_invalid_json" in call.arguments:
+            return call, None
+        category = call.arguments.get("category")
+        if call.name == "find_places_ahead":
+            what = f"{what} (kind: {category})"
+        # What they named comes first: told so, Evon still mixed favourites into it ("koi lake dikhao" searched "lake
+        # national park wildlife", "starbucks dhundo" searched Third Wave Coffee, 2026-10-15). So a search for
+        # something they said in their own words is narrowed by needs (a diet, a dog in the car), and by a favourite
+        # only if that favourite is the thing or sells it (Domino's for "pizza"), asked as its own question.
+        words = call.arguments.get(slot)
+        if call.name == "find_places_to_visit":
+            topics, needs = {"sights"}, set()
+        elif call.name == "find_food" or category in ("food", "coffee"):
+            topics, needs = {"food", "diet"}, {"diet"}
+        else:
+            topics, needs = ({"stay"}, {"stay"}) if category == "hotel" else (set(), set())
+        named = _said(words, self.said_text)
+        if named and call.name == "find_places_to_visit":
+            return call, None            # a kind of place they named ("lake") is searched as they said it
+        # only memories on this search's topic: the rest is how "sunset point aloo paratha" happened
+        on_topic = await self._memory.about(self._user(), topics) if topics else []
+        if on_topic and named:
+            liked = [f for f in on_topic if not needs & f.topics]
+            ok = await asyncio.gather(*(fits(self._llm, f, words) for f in liked))
+            on_topic = [f for f in on_topic if needs & f.topics] + [f for f, good in zip(liked, ok) if good]
+        if not on_topic:
+            return call, None
+        words = await tailor_search(self._llm, what, call.arguments.get(slot), self.said_text, on_topic)
+        if not words:
+            return call, None
+        return ToolCall(call.id, call.name, {**call.arguments, slot: words}), words
 
     async def _run(self, call: ToolCall) -> ToolOutcome:
         handler = self._handlers.get(call.name)

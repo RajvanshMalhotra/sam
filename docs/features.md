@@ -94,6 +94,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Route rebuilt automatically after a reconnect | Live |
 | Plan the trip in one sentence: route plus suggested breaks ("Delhi, raaste mein chai aur parathe") | Built |
 | Reminders before a stop; Sam speaks up by itself ("Mannat 5 minute pehle bata dena") | Built |
+| Chains and brands you name are kept in the search ("starbucks dhundo": 0/6 → 5/6) | Built |
 | Reminders for every one of a chain on the way ("jab bhi Starbucks aaye, dus minute pehle bata dena"); a place Maps finds must carry the name they said | Built |
 | Distance-only answer without starting navigation ("Mysuru kitna door hai?") | Idea (noted fix) |
 | Route corridor copied to the phone for offline answers | Designed (spec §6.2) |
@@ -134,7 +135,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 |---|---|
 | Remembers only trip facts: food and drink, diet, break habits, companions' travel needs, frequent places, dates you ask it to keep | Built (server-side Mem0; moving to the phone) |
 | Three locks: the extractor keeps only trip facts → a fixed check deletes anything else → sensitive talk never reaches memory | Built |
-| Selective recall: memories come as lasting background, used when they bear on the request and ignored otherwise (ignored when they should be: 89% → 100%; used when they should be: 22% → 32%) | Built |
+| Selective recall: memories are background for the answer; a search is tailored by one short extra call that sees only memories on its topic (food, diet, stay, sights, tagged when saved). Something you named is narrowed only by needs or by a favourite that sells it. Used when they should be 11% → 69%, ignored when they should be 93% (3 sets, 248 cases each) | Built |
 | "Kya yaad hai mere baare mein?" lists; "ye bhool jao" or "sab bhool jao" erases | Built |
 | Facts expire after a year unless still useful | Built |
 | Memory lives only on your phone, encrypted; the server keeps nothing | Designed (v2 §4) |

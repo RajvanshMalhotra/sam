@@ -75,7 +75,7 @@ class Session:
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
-        self._tools = ToolBox(navigator, search, memory=self._memory, food=food,
+        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm,
                               user=lambda: self.trip.user_id if self.trip else "")
         self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None

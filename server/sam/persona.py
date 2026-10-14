@@ -73,17 +73,13 @@ EXAMPLES: list[dict] = [
     _call("ex2", "trip_status", "{}"),
     {"role": "tool", "tool_call_id": "ex2", "content": '{"destination": "Exampletown", "remaining_km": 52, "eta_minutes": 40}'},
     {"role": "assistant", "content": "बस 40 minute और, Exampletown 52 km दूर है।"},
-    # a memory that bears on the request goes into the call; one that doesn't is left alone
+    # a memory that doesn't bear on the request is left alone (the Delhi sights request went to a dhaba search after
+    # "needs good dhabas on the way to Delhi" was recalled); folding one into a search is sam.memory.tailor_search's job
     {"role": "system", "content": "What you know about them from past trips:\n- Loves the kulfi at Examplewala.\n"
-                                  "- Likes empty early-morning roads."},
-    {"role": "user", "content": "Kuch thanda kha lete hain"},
-    _call("ex3", "find_food", '{"query": "Examplewala kulfi"}'),
-    {"role": "tool", "tool_call_id": "ex3", "content": '{"restaurants": [{"name": "Examplewala", "km_away": 2.4, '
-                                                       '"rating": 4.5, "dishes": ["Kesar Kulfi"]}]}'},
-    {"role": "assistant", "content": "आपकी favourite Examplewala 2 km पर है, kulfi मिल जाएगी।"},
+                                  "- Needs a dhaba stop on the way to Exampletown."},
     {"role": "user", "content": "Aage ATM hai kya?"},
-    _call("ex4", "find_places_ahead", '{"category": "atm"}'),
-    {"role": "tool", "tool_call_id": "ex4", "content": '{"places": [{"place_id": "example-2", "name": "Example Bank ATM", '
+    _call("ex3", "find_places_ahead", '{"category": "atm"}'),
+    {"role": "tool", "tool_call_id": "ex3", "content": '{"places": [{"place_id": "example-2", "name": "Example Bank ATM", '
                                                        '"km_ahead": 1.2, "minutes": 2, "open_now": null, "rating": null}]}'},
     {"role": "assistant", "content": "Example Bank ATM 1 km आगे है।"},
     {"role": "system", "content": "That was an example of style only. The real trip starts now; none of those "

@@ -205,3 +205,53 @@ def test_asking_to_forget_everything_is_a_fixed_phrase(text):
 @pytest.mark.parametrize("text", NOT_FORGET_ALL)
 def test_one_fact_or_talk_about_forgetting_is_not_a_wipe(text):
     assert not forgets_everything(text)
+
+
+# ---- topics: what a memory is about, tagged when it is saved ----------------------------
+
+from sam.adapters.base import LlmEvent
+from sam.adapters.fake import FakeLlm
+from sam.memory import Fact
+
+
+class Store:
+    def __init__(self):
+        self.payloads = {}
+
+    def update(self, vector_id, vector=None, payload=None):
+        self.payloads.setdefault(vector_id, {}).update(payload)
+
+
+async def test_a_saved_fact_is_tagged_with_its_topics():
+    fake = ExtractingMem0(["Travels with their dog Bruno"])
+    fake.vector_store = Store()
+    tagger = FakeLlm([[LlmEvent(text="<think>a pet</think>stay, other")]])
+    await Mem0Memory(fake, tagger=tagger).remember("u", "Bruno hamesha saath aata hai")
+    assert fake.vector_store.payloads == {"m0": {"topics": ["other", "stay"]}}
+    assert "Travels with their dog Bruno" in tagger.received[0][0]["content"]
+
+
+async def test_recall_carries_topics_and_tags_old_facts_later():
+    class Tagged(FakeMem0):
+        async def search(self, query, **kw):
+            return {"results": [{"id": "a", "memory": "Is vegetarian", "metadata": {"topics": ["food"]}},
+                                {"id": "b", "memory": "Likes lakes"}]}
+    fake = Tagged()
+    fake.vector_store = Store()
+    memory = Mem0Memory(fake, tagger=FakeLlm([[LlmEvent(text="sights")]]))
+    found = await memory.recall("u", "kuch khaana")
+    assert found == ["Is vegetarian", "Likes lakes"]
+    assert isinstance(found[0], Fact) and found[0].topics == {"food"} and found[1].topics == frozenset()
+    await asyncio.gather(*memory._tagging.values())
+    assert fake.vector_store.payloads == {"b": {"topics": ["sights"]}}
+
+
+async def test_a_search_gets_every_fact_on_its_topic_not_just_the_similar_ones():
+    class All(FakeMem0):
+        async def get_all(self, *, filters=None, top_k=20, **kw):
+            return {"results": [
+                {"id": "a", "memory": "Is vegetarian", "metadata": {"topics": ["food"]}, "created_at": "2026-10-01"},
+                {"id": "b", "memory": "Likes lakes", "metadata": {"topics": ["sights"]}, "created_at": "2026-10-02"},
+                {"id": "c", "memory": "Loves Haldiram's", "metadata": {"topics": ["food"]}, "created_at": "2026-10-03"},
+                {"id": "d", "memory": "Card number ends in 1111", "metadata": {"topics": ["food"]}}]}
+    assert await Mem0Memory(All()).about("u", {"food"}) == ["Loves Haldiram's", "Is vegetarian"]
