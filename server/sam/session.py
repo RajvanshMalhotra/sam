@@ -12,7 +12,7 @@ from sam.adapters.gnani import GnaniBudgetExceeded
 from sam.hearing import judge
 from sam.modes import Mode, features
 from sam.navigator import Navigator
-from sam.persona import context_note, system_prompt
+from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
@@ -324,9 +324,7 @@ class Session:
             await self._speech.put(_LATENCY_REPORT)
             return
         try:
-            pos = self._nav.position
-            system, context = system_prompt(), context_note(self.mode, self._now(), self._trip_summary(),
-                                                            near=nearest_town(*pos) if pos else None)
+            system, context = system_prompt(), journey_note(self.mode, self._now(), self._journey())
             if is_drowsy(text):
                 self._log("safety_alert", kind="drowsy")
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
@@ -380,12 +378,15 @@ class Session:
             return f"About {asked[0]}: {text}"
         return text
 
-    def _trip_summary(self) -> str | None:
-        if self._nav.route is None:
-            return None
+    def _journey(self) -> Journey:
+        pos = self._nav.position
+        town = nearest_town(*pos) if pos else None
+        moving = self._nav.speed_kmh >= 5
+        if self._nav.route is None or pos is None:
+            return Journey(town, moving=moving)
         s = self._nav.status()
-        stops = f" Stops: {', '.join(s['stops'])}." if s["stops"] else ""
-        return f"Going to {s['destination']}, {s['remaining_km']} km and about {s['eta_minutes']} minutes left.{stops}"
+        return Journey(town, s["destination"], s["remaining_km"], s["eta_minutes"], moving=moving,
+                       arrived=self._nav.arrived, stops=tuple(s["stops"]))
 
     # ---- TurnSink ------------------------------------------------------------
 

@@ -1,0 +1,71 @@
+# Sam's tools: what each can actually do
+
+Audit for intent routing (2026-10-16), against `server/sam/tools.py` at `39df3cb`. This covers what the code does,
+not what the descriptions say.
+
+## Place and route tools
+
+| Tool | Serves | Spatial scope | What it can find | Limits |
+|---|---|---|---|---|
+| `find_places_ahead` | A practical stop | Along the route ahead (50 km corridor) if one is active; otherwise around the car | Any Maps text search: `query` overrides the category, so "mandir" or "Starbucks" works | The description and the `category` enum say road needs only (fuel, food, coffee, washroom, ATM, hospital, mechanic, hotel). A route left over after arriving is still used. You can't ask for "around me" while a route is active |
+| `find_food` | What to eat or drink now | Around the car (Swiggy, Maps fallback) | Dishes, cuisines, chains, with open-now and matching dishes | Not route-aware. Overlaps with `find_places_ahead(food)` |
+| `find_places_to_visit` | Discovery: somewhere to go and see | Around the car (default 60 km) or around a named town (`near`) | Attractions only (Maps types: temples, lakes, parks, forts, museums...) | Never along the route, so "aage koi mandir aayega" has no tool that answers it |
+| `start_navigation` | Journey control | – | Starts a route to a place or a found `place_id`; can plan stops (`stop_for`) | Can't end a trip. Arrival doesn't clear the route |
+| `add_stop` | Journey control | The active route | Adds a found place as a waypoint | Only places found by `find_places_ahead` |
+| `remind_before_stop` | Monitoring | The rest of the active route | Finds up to 5 matching places on the route *now* and speaks N minutes before each (`every`) | It's a snapshot, not a watch: nothing is searched again later. A kind of place fails unless the place's *name* contains the word ("mandir" never matches "Shri Krishna Temple"; "washroom" rarely matches) |
+
+## Other tools
+
+| Tool | Serves | Limits |
+|---|---|---|
+| `what_i_remember` | Memory retrieval: lists every fact | Returns everything, not the one fact asked about |
+| `forget_memory` | Erasing memories | – |
+| `trip_status` | Distance and ETA | Needs a route |
+| `web_search` | Facts, news, recommendations elsewhere | No distances |
+| `set_mode`, `quote_line` | Persona | – |
+
+## Journey context Evon sees today
+
+Each turn, Evon sees one line: "Going to X, N km and M minutes left. Stops: ..." (or "No active route"), plus the
+nearest town. It does not see:
+- whether the car is moving or parked;
+- reminders that are set;
+- what the user said they want on this trip;
+- whether the route has gone stale.
+
+## What the audit shows
+
+1. **Two dimensions are tied together.** The spatial scope (along the route, around here, in another town) is fixed
+   by the kind of place: road needs can be searched along the route, attractions only around here. So a temple
+   ahead, or a washroom around the hotel during a trip, has no right tool.
+2. **Monitoring a kind of place doesn't work.** "Mandir aaye toh batana" and "washroom aaye toh batana" fail. Even
+   when it works, it watches only the places found at that moment.
+3. **The descriptions route by phrase** ("'rukne ki jagah' for the night", "mandir, gurudwara",
+   "'ghoomne ki jagah'"), not by capability.
+4. **The journey isn't a state.** A route lives on after arrival, and the parked-versus-driving state is never
+   shown.
+
+## What changed (2026-10-16)
+
+| Finding | Change | Measured (intent_eval, 6 samples per line) |
+|---|---|---|
+| Spatial scope fixed by the kind of place | `find_places_ahead` became `find_places(what, where: route / here / town, near)`; any kind of place can be searched anywhere | Along the route 53% → 85%; around here 73% → 99% |
+| A finished route still steered searches | Navigator knows `arrived` (within 2 km, stopped). The journey note says driving, parked or arrived, and a finished route isn't "ahead" | Searches after arriving go around here |
+| Monitoring a kind didn't work | `remind_before_stop(any_of_kind)` skips the name check. One worked example of keeping watch, plus one prompt line on now-or-later | Monitoring 36% → 79–83% |
+| Descriptions routed by phrase | Descriptions say what each tool can do; the phrase lists are gone | Part of the total |
+| Tailoring could change the request ("temple near forts") | A `find_places` search is never rewritten by a taste: only diet or stay needs, or a favourite that is or sells the thing, can narrow it | Covered by tests |
+
+Overall, on 89 requests (25 from the routing doc, 64 new): fully right 66% → 84%. Real transcripts stayed at 90%,
+and hand-written lines went 84% → 85%.
+
+**Experiments that didn't help**
+- Folding "tell me later" into the search tool as a field: monitoring fell to 0%, required or not. Evon leaves the
+  field out.
+- Renaming the reminder tool: 50% → 58%.
+- Removing the worked examples: 67% → 65%.
+
+**Still failing**
+- A hotel in the destination town while driving there: 0/6. Evon searches along the route.
+- Requests that point to a memory: about 72%.
+- "shaam ko kahin chalte hain" (open-ended, needs a preference): often answered without a tool.
+- Food along the route usually goes to the Swiggy search around the car.

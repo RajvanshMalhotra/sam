@@ -187,3 +187,14 @@ async def test_a_reminder_can_be_for_every_one_on_the_way():
     out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "starbucks", "every": True, "minutes_before": 10}))
     assert out.result["will_remind"] == ["Starbucks", "Starbucks Coffee"]
     assert set(box._reminders) == {"sb1", "sb2"} and "हर" in out.say
+
+
+async def test_any_place_of_a_kind_can_be_watched_for():
+    # "aage mandir aaye toh batana": a temple's name rarely says "mandir", so a name check refused every one
+    temple = Place("t1", "Shri Krishna Temple", (0.5, 0.0), 4.6, True)
+    nav, _ = await started(StubPlaces(places=[temple]))
+    box = ToolBox(nav)
+    out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "mandir"}))
+    assert out.result == {"error": "place_not_found_on_route"}            # read as a name: not this temple
+    out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "temple", "any_of_kind": True}))
+    assert out.result["will_remind"] == "Shri Krishna Temple"

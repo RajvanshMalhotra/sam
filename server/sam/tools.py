@@ -19,7 +19,7 @@ from sam.protocol import Navigate, NavPoint
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
-from sam.memory import Memory, NoMemory, fits, tailor_search
+from sam.memory import Memory, NoMemory, fits, search_topic, tailor_search
 from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
 
@@ -44,42 +44,39 @@ TOOLS: list[dict] = [
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
                       "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
         []),
-    # Evon split the two place tools by how near ("paas mein koi mandir" searched washrooms, "aaj raat rukne ki jagah"
-    # searched places to visit); split by what is sought, tool choice went 94% -> 97% and those 0-3/8 -> 8/8 (2026-10-15)
-    _fn("find_places_ahead",
-        "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics or hotels ('rukne ki jagah' for the night). Only for these road "
-        "needs; for a temple, gurudwara, lake, park or any place to visit or see, use find_places_to_visit, even "
-        "when it is close by; to be reminded before a place, use remind_before_stop.",
-        {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
-         # without this, "starbucks dhundo" searched any cafe 6 times in 6; with it, brands were kept 48/60 vs 36/60
-         "query": {"type": "string", "description": "The name they said, if they named a place, chain or brand "
-                                                    "('Starbucks', 'Kamat', 'IndianOil'): a search by category alone "
-                                                    "finds any cafe or pump. Or a specific kind, e.g. 'clean washroom'"},
+    # One place search with where as its own field. With a road-needs category list, a temple ahead was filed as a
+    # hospital or washroom search and nothing could search around the car while a route was set: along-the-route
+    # requests were right 53% of the time, around-here ones 73%; with what + where, 85% and 99% (2026-10-16, intent_eval).
+    _fn("find_places",
+        "Find a specific kind of place, or a place they named, with Maps: where it is, how far, rating, open now. It "
+        "searches along the route ahead, around where the car is now, or around another town: set where from what "
+        "they mean and the journey.",
+        {"what": {"type": "string", "description": "What they are looking for, in a few English words: a kind of "
+                                                   "place ('temple', 'washroom', 'petrol pump', 'hotel', 'dhaba', "
+                                                   "'EV charger') or the name they said ('Starbucks', 'IndianOil')."},
+         "where": {"type": "string", "enum": ["route", "here", "town"],
+                   "description": "route: ahead on the route being driven; here: around the car's current spot; "
+                                  "town: around another town (give near)."},
+         "near": {"type": "string", "description": "The town, when where is town."},
          # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
          # reliably fills this slot (26/30 vs 2/12 measured 2026-10-13), so either choice starts the route
          "destination": {"type": "string",
                          "description": "Where the user says they are going, if they said it in this request "
                                         "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there and "
                                         "searches along it."}},
-        ["category"]),
+        ["what", "where"]),
     _fn("find_food",
-        "Find restaurants near the car that serve what the user wants to eat, with distance from the car, rating, "
-        "whether they are open now and matching dishes (from Swiggy). Use when they want to eat or drink something "
-        "now: a dish, cuisine or chain ('salad', 'Subway', 'biryani', 'kuch meetha'). Not when they only tell you a "
-        "taste ('main vegetarian hoon', 'cheesecake pasand hai'): just acknowledge that. For dhabas along a highway route, "
-        "fuel or anything else, use find_places_ahead; you may call both at once. To go to one, start_navigation "
-        "with its name and area.",
+        "Find where to eat or drink something specific around the car, from Swiggy: matching dishes, rating, open "
+        "now. For food along the route ahead, use find_places. To go to one, start_navigation with its name and area.",
         {"query": {"type": "string",
                    "description": "One term for what they want, not their sentence: 'salad', 'Subway', 'North "
                                   "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
                                   "lunch or dinner, 'snacks' otherwise."}},
         ["query"]),
     _fn("find_places_to_visit",
-        "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
-        "temples (mandir, gurudwara), forts, hills, museums, and fun, thrilling or offbeat places (adventure parks, amusement parks, "
-        "old ruins) ('ghoomne ki jagah', 'peaceful / scenic / romantic spot', 'thrilling jagah', 'aur aisi jagah'). "
-        "Put in exclude every place they say they have already been to or don't want.",
+        "Suggest places worth going to for an outing (sights, nature, temples, forts, viewpoints, adventure, fun), "
+        "around the car or around another town (near): for open-ended 'where should we go' and for ideas. Put in "
+        "exclude every place they say they have already been to or don't want.",
         {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
                                                    "'fort', 'hill station', 'museum', 'adventure park', "
                                                    "'amusement park', 'ruins'"},
@@ -90,12 +87,16 @@ TOOLS: list[dict] = [
                                                   "the car is ('Delhi ja raha hoon, wahan kya dekhein' -> 'Delhi')"}},
         ["kind"]),
     _fn("add_stop",
-        "Add a place from find_places_ahead as a stop on the route. Call only after the user said yes.",
+        "Add a place from find_places as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
     _fn("remind_before_stop",
-        "Remind the user shortly before they reach a place on the route ('Mannat dhaba aane se 10 minute pehle "
-        "bata dena'). Sam speaks up by itself when the time comes.",
-        {"place": {"type": "string", "description": "The place they named, e.g. 'Mannat dhaba'"},
+        "Keep watch along the rest of the route and speak up a few minutes before the car reaches a place: one they "
+        "named ('Mannat dhaba') or any place of a kind (a temple, a petrol pump, a washroom). For when they want to "
+        "be told later as the car gets there, not to find one now. Needs a route.",
+        {"place": {"type": "string", "description": "The name they said, or the kind of place in a few English "
+                                                    "words ('temple', 'petrol pump')"},
+         "any_of_kind": {"type": "boolean", "description": "True when they mean any place of that kind, not one named "
+                                                          "place"},
          "place_id": {"type": "string", "description": "Or a place_id found earlier"},
          "every": {"type": "boolean",
                    "description": "True when they want it for each one on the way ('jab bhi koi Starbucks aaye')"},
@@ -121,9 +122,8 @@ TOOLS: list[dict] = [
         {"id": {"type": "string", "description": "A line id from the reference list, e.g. 'picture_baaki'"}},
         ["id"]),
     _fn("web_search",
-        "Search the web for anything not about the road: news, cricket scores, weather, facts, "
-        "opening hours, events, or facts about a place. To find which places to visit, use find_places_to_visit. "
-        "Answer in one or two spoken sentences.",
+        "Search the web for anything Maps can't answer: news, cricket scores, weather, facts, opening hours, events, "
+        "or what a place is known for. Answer in one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
 ]
@@ -220,8 +220,18 @@ def same_place(named: str, actual: str) -> bool:
 
 # Searches whose words a memory may change, and what each one looks for. A washroom, pump, ATM, hospital or mechanic
 # has nothing a taste could change: asked anyway, Evon wrote "vegetarian washroom" (2026-10-15).
-_TAILORED = {"find_food": ("query", "restaurants that serve"), "find_places_ahead": ("query", "places on the road ahead"),
+_TAILORED = {"find_food": ("query", "restaurants that serve"), "find_places": ("what", "places"),
              "find_places_to_visit": ("kind", "places to visit")}
+
+# Maps finds these road needs by its own words ("public toilet", not "washroom"); anything else is searched as said
+_ROAD_NEEDS = {"toilet": "washroom", "toilets": "washroom", "restroom": "washroom", "public toilet": "washroom",
+               "petrol pump": "fuel", "petrol": "fuel", "car repair": "mechanic"}
+
+
+def road_need(what: str) -> str | None:
+    w = what.strip().casefold()
+    w = _ROAD_NEEDS.get(w, w)
+    return w if w in CATEGORY_QUERIES else None
 
 
 def _said(words: str | None, text: str) -> bool:
@@ -263,7 +273,7 @@ class ToolBox:
         self.said_text: str = ""                    # this turn's words: places named in them are ones they know
         self._handlers = {
             "start_navigation": self._start_navigation,
-            "find_places_ahead": self._find_places_ahead,
+            "find_places": self._find_places,
             "find_food": self._find_food,
             "find_places_to_visit": self._find_places_to_visit,
             "add_stop": self._add_stop,
@@ -290,21 +300,19 @@ class ToolBox:
         slot, what = _TAILORED.get(call.name, (None, ""))
         if not (slot and self._llm) or "_invalid_json" in call.arguments:
             return call, None
-        category = call.arguments.get("category")
-        if call.name == "find_places_ahead":
-            what = f"{what} (kind: {category})"
-        # What they named comes first: told so, Evon still mixed favourites into it ("koi lake dikhao" searched "lake
-        # national park wildlife", "starbucks dhundo" searched Third Wave Coffee, 2026-10-15). So a search for
-        # something they said in their own words is narrowed by needs (a diet, a dog in the car), and by a favourite
-        # only if that favourite is the thing or sells it (Domino's for "pizza"), asked as its own question.
         words = call.arguments.get(slot)
         if call.name == "find_places_to_visit":
             topics, needs = {"sights"}, set()
-        elif call.name == "find_food" or category in ("food", "coffee"):
+        elif call.name == "find_food":
             topics, needs = {"food", "diet"}, {"diet"}
         else:
-            topics, needs = ({"stay"}, {"stay"}) if category == "hotel" else (set(), set())
-        named = _said(words, self.said_text)
+            # a specific kind of place they asked for: a temple stays a temple ("temple near forts" for "mandir",
+            # 2026-10-15); only food and a place to stay have needs and favourites that can narrow it
+            need = road_need(words or "")
+            topic = ("food" if need in ("food", "coffee") else "stay" if need == "hotel" else "other") if need \
+                else await search_topic(self._llm, words or "")
+            topics, needs = {"food": ({"food", "diet"}, {"diet"}), "stay": ({"stay"}, {"stay"})}.get(topic, (set(), set()))
+        named = call.name == "find_places" or _said(words, self.said_text)
         if named and call.name == "find_places_to_visit":
             return call, None            # a kind of place they named ("lake") is searched as they said it
         # only memories on this search's topic: the rest is how "sunset point aloo paratha" happened
@@ -380,7 +388,7 @@ class ToolBox:
 
     async def _remind_before_stop(self, place_id: str | None = None, place: str | None = None,
                                   minutes_before: int = 5, destination: str | None = None,
-                                  every: bool = False) -> ToolOutcome:
+                                  every: bool = False, any_of_kind: bool = False) -> ToolOutcome:
         if not (place_id or place):
             return ToolOutcome({"error": "invalid_arguments"})
         result: dict[str, Any] = {}
@@ -400,7 +408,9 @@ class ToolBox:
                 if not place:        # Evon sometimes adds an id borrowed from the worked examples
                     raise
         if not found:
-            named = [a.place for a in await self._nav.find_on_route(place) if same_place(place, a.place.name)]
+            # any temple will do for "mandir aaye toh batana"; a name must match ("Starbucks" isn't Cafe Aroma)
+            named = [a.place for a in await self._nav.find_on_route(place)
+                     if any_of_kind or same_place(place, a.place.name)]
             if not named:
                 return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
             found = named if every else named[:1]
@@ -430,10 +440,15 @@ class ToolBox:
                 due.append((speakable(self._nav.place(place_id).name), minutes))
         return due
 
-    async def _find_places_ahead(self, category: str, query: str | None = None,
-                                 destination: str | None = None) -> ToolOutcome:
-        if category not in CATEGORY_QUERIES:
-            return ToolOutcome({"error": "unknown_category"})
+    async def _find_places(self, what: str, where: str = "route", near: str | None = None,
+                           destination: str | None = None) -> ToolOutcome:
+        """Along the route ahead, around the car, or around another town: where comes from Evon, and a finished
+        route (arrived, parked) no longer counts as the way ahead."""
+        if not what or not what.strip():
+            return ToolOutcome({"error": "invalid_arguments"})
+        category = road_need(what)
+        query = None if category else what.strip()
+        text = query or CATEGORY_QUERIES[category]
         result: dict[str, Any] = {}
         navigate = None
         if not destination and self._nav.route is None:
@@ -441,28 +456,44 @@ class ToolBox:
         if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)
             result["route"], navigate = started.result, started.navigate
-        found = await self._nav.find_ahead(category, query)
-        if not found:
-            return ToolOutcome({**result, "places": [], "note": "nothing found ahead"}, navigate=navigate)
-        result["places"] = [
-            {"place_id": a.place.id, "name": speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
-             "open_now": a.place.open_now, "rating": a.place.rating}
-            for a in found
-        ]
+            where = "route"
+        if where == "town" and not near and self._nav.route is not None:
+            near = self._nav.route.label                  # "Chandigarh mein hotel" on the way there
+        if where == "town" and near and not self._in_town(near):
+            if not (center := await self._locate(near)):
+                return ToolOutcome({**result, "error": "place_not_found", "near": near}, navigate=navigate)
+            found = await self._nav.find_near(text, 15, limit=5, center=center)
+            result["places"] = [{"place_id": p.id, "name": speakable(p.name), "area": p.address, "open_now": p.open_now,
+                                 "rating": p.rating} for p, _ in found[:3]]
+            result["near"] = near
+        elif where == "route" and self._nav.route is not None and not self._nav.arrived:
+            result["places"] = [
+                {"place_id": a.place.id, "name": speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
+                 "open_now": a.place.open_now, "rating": a.place.rating}
+                for a in await self._nav.find_ahead(category or "", query)]
+        else:
+            found = sorted(await self._nav.find_near(text, 10), key=lambda pk: pk[1])
+            result["places"] = [{"place_id": p.id, "name": speakable(p.name), "km_away": km, "open_now": p.open_now,
+                                 "rating": p.rating} for p, km in found[:3]]
+            if found:
+                result["note"] = "km_away is straight from the car."
+        if not result["places"]:
+            return ToolOutcome({**result, "note": "nothing found; say so"}, navigate=navigate)
         if query:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
-            result["note"] = f"Maps knows names and kinds of place, not menus: don't say any of these serve {query}."
+            result["note"] = (result.get("note", "") + f" Maps knows names and kinds of place, not menus: don't say "
+                              f"any of these serve {query}.").strip()
         return ToolOutcome(result, navigate=navigate)
 
     async def _find_food(self, query: str) -> ToolOutcome:
         """Swiggy knows what places serve and whether they're open; without it (no login, an error, no GPS), Maps."""
         pos = self._nav.position
         if self._food is None or pos is None or (self.said_destination and self._nav.route is None):
-            return await self._find_places_ahead("food", query)    # on the way somewhere: along the route
+            return await self._find_places(query or "food", "route")    # on the way somewhere: along the route
         try:
             found = await self._food.search(query, pos)
         except SwiggyUnavailable as e:
             log.warning("swiggy unavailable, using Maps: %s", e)
-            return await self._find_places_ahead("food", query)
+            return await self._find_places(query or "food", "route")
         if not found:
             return ToolOutcome({"restaurants": [], "note": f"nothing on Swiggy for {query} near here"})
         restaurants = []

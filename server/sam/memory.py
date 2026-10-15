@@ -133,6 +133,31 @@ async def fits(llm: Any, fact: str, words: str, timeout_s: float = 1.0) -> bool:
     return re.sub(r"(?s)<think>.*?</think>", "", reply).strip().lower().startswith("yes")
 
 
+# A place search names its target in free words ("dhaba", "temple", "Starbucks"), so which memories may shape it is
+# asked, not looked up in a word list: one short call, remembered, since the same few words come back all trip.
+_SEARCH_TOPIC = """Someone is searching Maps for: "{what}"
+Is it somewhere to eat or drink, somewhere to stay the night, or something else? Answer with one word: food, stay or other."""
+_search_topics: dict[str, str] = {}
+
+
+async def search_topic(llm: Any, what: str, timeout_s: float = 1.0) -> str:
+    key = what.strip().casefold()
+    if key in _search_topics:
+        return _search_topics[key]
+    try:
+        async with asyncio.timeout(timeout_s):
+            reply = "".join([e.text async for e in llm.stream(
+                [{"role": "user", "content": _SEARCH_TOPIC.format(what=what)}], [])])
+    except Exception as e:
+        log.info("search topic unknown: %s", e.__class__.__name__)
+        return "other"                                   # not remembered: asked again next time
+    reply = re.sub(r"(?s)<think>.*?</think>", "", reply).lower()
+    topic = next((t for t in ("food", "stay", "other") if t in reply), "other")
+    if len(_search_topics) < 512:
+        _search_topics[key] = topic
+    return topic
+
+
 def keep_fact(fact: str) -> bool:
     return not (is_sensitive(fact) or _NOT_FOR_SAM.search(fact))
 

@@ -49,7 +49,8 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Real jokes on request | Built |
 | Chats back without a pointless lookup when you're just reacting | Live |
 | Picks the right first tool for 80 % of 96 hand-labelled Hinglish requests (Evon, as live; many misses need earlier context) | Measured 14 Oct |
-| Picks the right place tool by what you want, not how near: temples, gurudwaras and lakes go to places to visit, "rukne ki jagah" to hotels; tool choice on the memory sets 94% → 97% | Built |
+| Understands what you mean against the journey: one place search with *what* and *where* (along the route, around here, another town), and Evon sees whether you're driving, parked or have arrived. On 89 Hinglish requests in journey states (64 never tuned on), fully right 67% → 84%; along the route 53% → 85%, around here 73% → 99% | Built |
+| After arriving, the old route no longer steers "paas mein" searches | Built |
 | Laya (NandhaKishorM/laya) as a fast decision layer before Evon: 19–25 % on the same requests, zero-shot; not used unless fine-tuned on our labels | Measured, rejected |
 
 ## 3. Voice
@@ -97,6 +98,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Reminders before a stop; Sam speaks up by itself ("Mannat 5 minute pehle bata dena") | Built |
 | Chains and brands you name are kept in the search ("starbucks dhundo": 0/6 → 5/6) | Built |
 | Reminders for every one of a chain on the way ("jab bhi Starbucks aaye, dus minute pehle bata dena"); a place Maps finds must carry the name they said | Built |
+| Keeps watch for any place of a kind ("aage mandir aaye toh batana", "petrol pump aaye toh batana"), not just a named one; told apart from a search now 36% → 79–83% | Built |
 | Distance-only answer without starting navigation ("Mysuru kitna door hai?") | Idea (noted fix) |
 | Route corridor copied to the phone for offline answers | Designed (spec §6.2) |
 | Proactive stop suggestions ("coffee 8 km mein, add karun?") | Designed (spec §6.4) |

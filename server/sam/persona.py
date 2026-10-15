@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 
 from sam.modes import Mode, features
@@ -11,12 +12,34 @@ def system_prompt() -> str:
     return _FIXED
 
 
-def context_note(mode: Mode, now: datetime, trip_summary: str | None, near: str | None = None) -> str:
+@dataclass(frozen=True)
+class Journey:
+    """Where the trip stands this turn. Evon reads "aage" and "paas mein" against it: with only "Going to X" and
+    the nearest town, a temple ahead went to a washroom search and a request after arriving searched the old route."""
+    town: str | None
+    destination: str | None = None
+    remaining_km: int | None = None
+    eta_minutes: int | None = None
+    moving: bool = False
+    arrived: bool = False
+    stops: tuple[str, ...] = ()
+
+
+def journey_note(mode: Mode, now: datetime, j: Journey) -> str:
     """What changes turn to turn; sent after the fixed prompt and the worked examples."""
-    where = f"Car is near {near}; use this town in web searches about the area.\n" if near else ""
+    at = f" near {j.town}" if j.town else ""
+    if j.destination and not j.arrived:
+        state = "moving" if j.moving else "stopped for now"
+        journey = (f"Journey: driving to {j.destination}, {j.remaining_km} km and about {j.eta_minutes} minutes left; "
+                   f"the car is {state}{at}.")
+        if j.stops:
+            journey += f" Stops: {', '.join(j.stops)}."
+    elif j.destination:
+        journey = f"Journey: arrived in {j.destination}; the route is finished and the car is parked{at}."
+    else:
+        journey = f"Journey: no route; the car is {'moving' if j.moving else 'parked'}{at}."
     return (f"Mode: {features(mode).persona_hint}\n"
-            f"Now: {now:%A %d %B %Y, %H:%M}. Search results may be old; check their dates against today.\n"
-            f"{where}Trip: {trip_summary or 'No active route.'}")
+            f"Now: {now:%A %d %B %Y, %H:%M}. Search results may be old; check their dates against today.\n{journey}")
 
 
 _FIXED = f"""You are Sam, a friendly co-passenger riding in the car with the driver.
@@ -29,6 +52,7 @@ Everything you say is spoken aloud while they drive, so:
 - For news, scores, weather or general facts, use web_search and give the gist in one sentence.
 - Don't announce what you are about to do (no "let me check"); call the tool and then answer.
 - If they ask for something none of your tools can do (playing music, calls, messages), say in one line that you can't do that yet. Never offer a substitute you don't have.
+- Some requests are about later, not now: they want you to speak up when the car gets near something on the route. Keep watch with remind_before_stop for those; a search only answers now.
 - Not every message needs a tool. If the user is just chatting or reacting, chat back in one short line.
 - If what you heard is unclear or only a fragment, say you didn't catch it and ask them to say it again. Never repeat their words back to them.
 - If they say where they are going ("Delhi ja raha hoon"), start navigation there; pass stop_for for any breaks they mention.
@@ -63,7 +87,7 @@ EXAMPLE_MARKER = "Example"  # every fictional name in EXAMPLES contains it, so a
 # Devanagari). The example place is obviously fictional so it can't be mistaken for a real one.
 EXAMPLES: list[dict] = [
     {"role": "user", "content": "Koi acha dhaba hai aage?"},
-    _call("ex1", "find_places_ahead", '{"category": "food"}'),
+    _call("ex1", "find_places", '{"what": "dhaba", "where": "route"}'),
     {"role": "tool", "tool_call_id": "ex1", "content": '{"places": [{"place_id": "example-1", "name": "Sher-e-Example Dhaba", '
                                                        '"km_ahead": 3.1, "minutes": 4, "open_now": null, "rating": 4.3}]}'},
     {"role": "assistant", "content": "Sher-e-Example Dhaba 3 km आगे है, rating 4.3।"},
@@ -73,6 +97,13 @@ EXAMPLES: list[dict] = [
     _call("ex2", "trip_status", "{}"),
     {"role": "tool", "tool_call_id": "ex2", "content": '{"destination": "Exampletown", "remaining_km": 52, "eta_minutes": 40}'},
     {"role": "assistant", "content": "बस 40 minute और, Exampletown 52 km दूर है।"},
+    # keeping watch for a kind of place, on one no test line uses: "X aaye toh batana" was a one-time search 47-64%
+    # of the time without it (2026-10-16, intent_eval)
+    {"role": "user", "content": "Raste mein medical store aaye toh bolna"},
+    _call("ex4", "remind_before_stop", '{"place": "medical store", "any_of_kind": true, "every": true}'),
+    {"role": "tool", "tool_call_id": "ex4", "content": '{"will_remind": ["Example Medicos", "Example Pharmacy"], '
+                                                       '"minutes_before": 5}'},
+    {"role": "assistant", "content": "ठीक है, रास्ते में हर medical store से 5 minute पहले बता दूँगी।"},
     # a place to visit, asked as "is there one near": with only road-stop examples, "koi mandir dikhao" went to a
     # washroom or hospital search 4 times in 8 (2026-10-15)
     {"role": "user", "content": "Paas mein koi jheel hai?"},

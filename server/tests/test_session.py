@@ -400,7 +400,7 @@ async def test_evon_is_told_which_town_the_car_is_in():
     await session.handle_text('{"type": "debug.text", "text": "ghoomne layak kya hai?"}')
     await session.idle()
     notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
-    assert any("Car is near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
+    assert any("parked near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
     await session.close()
 
 

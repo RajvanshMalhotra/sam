@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 PREFETCH_CATEGORIES = ("fuel", "food", "coffee", "washroom")
 REFRESH_AFTER_M = 20_000
 DEFAULT_SPEED_KMH = 40.0
+ARRIVED_WITHIN_M = 2000
 
 
 class NoGpsFix(Exception):
@@ -48,6 +49,13 @@ class Navigator:
         self._cache: dict[str, tuple[float, list[Place]]] = {}  # category → (route metre mark at fetch, places)
         self._known: dict[str, Place] = {}
         self._generation = 0  # bumps on every start(); a slower, older start() never overwrites a newer route
+
+    @property
+    def arrived(self) -> bool:
+        """At the destination and stopped: the old route no longer says where "aage" is."""
+        if self.route is None or self.position is None:
+            return False
+        return self._cum[-1] - self._cum[self._route_idx()] <= ARRIVED_WITHIN_M and self.speed_kmh < 5
 
     def update_position(self, pos: LatLng, speed_kmh: float) -> None:
         self.position = pos
