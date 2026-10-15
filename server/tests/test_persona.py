@@ -17,7 +17,7 @@ def test_prompt_names_sam_and_spoken_style_rules():
 def test_journey_note_has_time_and_says_when_there_is_no_route():
     c = journey_note(Mode.SIMPLE, NIGHT, Journey("Thanesar"))
     assert "21:30" in c
-    assert "no route" in c and "parked in Thanesar" not in c and "parked near Thanesar" in c
+    assert "no route; the car is stopped for now near Thanesar" in c
 
 
 def test_journey_note_has_mode_hint_and_the_trip_so_far():
@@ -61,3 +61,12 @@ def test_rules_from_the_kurukshetra_conversation():
     assert "wider search" in p                      # "pahad aaspas?" deserves Morni Hills, not "nothing found"
     assert "maps_unavailable" in p                  # Maps quota out was reported as "GPS abhi nahi mil raha"
     assert "something they like" in p               # "I like Big Chill cheesecake" got a web search
+
+
+def test_sam_notices_how_long_the_car_has_been_parked_and_what_is_playing():
+    # "mandir dikhao" at 6 am in a quiet car is darshan; at 7 pm with Punjabi songs it may be an outing
+    c = journey_note(Mode.SIMPLE, NIGHT, Journey("Thanesar", parked_minutes=25,
+                                                 music=('playing "Brown Munde" by AP Dhillon (Spotify)',)))
+    assert "parked for 25 minutes near Thanesar" in c
+    assert 'Music: playing "Brown Munde" by AP Dhillon (Spotify).' in c
+    assert "Music" not in journey_note(Mode.SIMPLE, NIGHT, Journey("Thanesar"))

@@ -38,6 +38,8 @@
         android:textSize="12sp" />
     <Button android:id="@+id/safetyPermissions" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:text="Allow SOS permissions" />
+    <Button android:id="@+id/phoneApps" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Let Sam see the music and use the calendar" />
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
         <EditText android:id="@+id/debugText" android:layout_width="0dp" android:layout_weight="1"

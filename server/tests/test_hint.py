@@ -12,7 +12,7 @@ URL = "http://localhost:8002"
 async def test_a_hint_comes_back_as_a_tool_name():
     respx.post(f"{URL}/hint").mock(return_value=httpx.Response(200, json={"choice": "sights", "confidence": 0.81}))
     async with httpx.AsyncClient() as http:
-        assert await ToolHint(http, URL).guess("koi thrilling jagah batao") == "find_places_to_visit"
+        assert await ToolHint(http, URL).guess("koi thrilling jagah batao") == "search"
 
 
 @respx.mock

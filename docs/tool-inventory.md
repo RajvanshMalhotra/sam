@@ -69,3 +69,42 @@ and hand-written lines went 84% → 85%.
 - Requests that point to a memory: about 72%.
 - "shaam ko kahin chalte hain" (open-ended, needs a preference): often answered without a tool.
 - Food along the route usually goes to the Swiggy search around the car.
+
+## One search, observations, phone apps (2026-10-16, later)
+
+Following the review's direction: let Evon decide, with fewer lines to guess at.
+
+- **`search(what, near?, within_km?, exclude?)`** replaces `find_places`, `find_food` and `find_places_to_visit`. Where
+  it looks follows the journey:
+  - while driving a route: along the route ahead;
+  - parked for 10 minutes or more, or arrived: around the car, with Swiggy too for food;
+  - when Evon gives `near`: around that town.
+
+  There is no `destination` field any more: Evon filled it for "Chandigarh mein hotel" and started a route there.
+- **No more rewriting searches with memories.** The facts on the search's topic go into the results, in the
+  instruction to choose, ahead of the list.
+- **What Sam notices** each turn: the time, the trip (driving, parked for N minutes, or arrived) and the songs playing.
+  Android reads the songs from media sessions; this needs notification access.
+- **A watch list:** a kind or chain to be told about is looked for again every 20 km and never announced twice.
+- **`phone(action: alarm | timer | calendar | note)`:** done by the phone's own apps.
+
+**Measured** (intent_eval 6 samples per line; real transcripts 8 per line):
+
+| | Before (0d2e95d) | After |
+|---|---|---|
+| Test set, fully right | 85% | 86–91% (repeat runs vary by about ±5 points) |
+| Real transcripts | 89% | 89% |
+| Hand-written lines | 86% | 85% |
+| "Tell me when" requests | 83% | 97–100% |
+| Food along the route | 17% | 100% |
+| Searches in another town | 0–67% | 67–100% |
+
+**Picking among results** (answer_eval, 7 situations x6): 64%.
+- Diet, favourites and a favourite that isn't among the results are mostly handled.
+- The mood from the music is never used ("temple, evening with Punjabi songs" 0/6).
+- Thinking on the answer step reaches 71% but adds about 3.5 s per reply, so it is off.
+
+**Tried and dropped**
+- A prompt line asking Evon to ask when a request is unclear: no better questions, and fewer searches on clear
+  requests.
+- Thinking on the answer step: see above.

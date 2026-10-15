@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -29,6 +30,11 @@ class MainActivity : AppCompatActivity() {
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.all { it }) startSam() else SamState.log("permissions denied: $granted")
+    }
+    private val calendar = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // music next: Android shows media sessions only to an app allowed in notification access
+        if (!NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName))
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +59,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.start).setOnClickListener { requestAndStart() }
         findViewById<Button>(R.id.stop).setOnClickListener { stopService(Intent(this, SamService::class.java)) }
         safety.bind()
+        findViewById<Button>(R.id.phoneApps).setOnClickListener {
+            calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+        }
         val debug = findViewById<EditText>(R.id.debugText)
         findViewById<Button>(R.id.send).setOnClickListener {
             debug.text.toString().takeIf { it.isNotBlank() }?.let { SamState.debugText.tryEmit(it) }

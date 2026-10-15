@@ -21,6 +21,11 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Ask for the loudspeaker on an auto-answered call (normal permission, no prompt). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- "6 baje alarm laga do", "10 minute ka timer": the phone's clock app does it, with no screen to tap. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- "kal shaam 6 baje dinner calendar mein daal do": straight into the main calendar. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- The calling permissions must not hide the app from phones without a SIM (tablets). -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -47,6 +52,15 @@
                 <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>
         </receiver>
+        <!-- Media sessions (what is playing) are only given to an allowed notification listener. -->
+        <service
+            android:name=".media.NowPlayingListener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".SamService"
             android:exported="false"

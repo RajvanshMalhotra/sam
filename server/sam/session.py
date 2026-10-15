@@ -14,7 +14,8 @@ from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
-    AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, Overheard, Priority, SetMode,
+    AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
+    Overheard, PhoneAction, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
@@ -75,8 +76,10 @@ class Session:
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
-        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm,
+        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now,
                               user=lambda: self.trip.user_id if self.trip else "")
+        self._watching: asyncio.Task | None = None
+        self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
         self._audio_bytes = 0
@@ -130,6 +133,10 @@ class Session:
                 await self.speak(REMINDER.format(name=name, minutes=minutes), Priority.ANSWER)
             if visit := self._visits.update((msg.lat, msg.lng), msg.speed_kmh, self._nav.known_places()):
                 await self._on_visit(*visit)
+            if self._tools.watching and (self._watching is None or self._watching.done()):
+                self._watching = asyncio.create_task(self._tools.check_watches())
+        elif isinstance(msg, NowPlaying):
+            self._on_song(msg)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
@@ -378,15 +385,33 @@ class Session:
             return f"About {asked[0]}: {text}"
         return text
 
+    def _on_song(self, msg: NowPlaying) -> None:
+        song = f'"{msg.title}"' + (f" by {msg.artist}" if msg.artist else "") + (f" ({msg.app})" if msg.app else "")
+        if not msg.title:
+            if self._songs:
+                self._songs[0] = (self._songs[0][0], False)    # paused or stopped
+            return
+        self._songs = [(song, msg.playing)] + [(s, False) for s, _ in self._songs if s != song][:2]
+
+    def _music(self) -> tuple[str, ...]:
+        """What is playing and what played before: the mood of the drive, from the songs themselves."""
+        if not self._songs:
+            return ()
+        (newest, playing), earlier = self._songs[0], [s for s, _ in self._songs[1:]]
+        lines = [f"playing {newest}" if playing else f"nothing playing now; last was {newest}"]
+        if earlier:
+            lines.append("before that " + ", ".join(earlier))
+        return tuple(lines)
+
     def _journey(self) -> Journey:
         pos = self._nav.position
         town = nearest_town(*pos) if pos else None
-        moving = self._nav.speed_kmh >= 5
+        moving, parked, music = self._nav.speed_kmh >= 5, self._nav.parked_minutes, self._music()
         if self._nav.route is None or pos is None:
-            return Journey(town, moving=moving)
+            return Journey(town, moving=moving, parked_minutes=parked, music=music)
         s = self._nav.status()
         return Journey(town, s["destination"], s["remaining_km"], s["eta_minutes"], moving=moving,
-                       arrived=self._nav.arrived, stops=tuple(s["stops"]))
+                       arrived=self._nav.arrived, stops=tuple(s["stops"]), parked_minutes=parked, music=music)
 
     # ---- TurnSink ------------------------------------------------------------
 
@@ -398,6 +423,10 @@ class Session:
     async def quote(self, ref: Reference) -> None:
         voice, language, speed = casting_for(ref)
         await self._speech.put((ref.line, Priority.ANSWER, {"voice": voice, "language": language, "speed": speed}))
+
+    async def phone(self, action: PhoneAction) -> None:
+        self._log("phone_action", action=action.action)
+        await self._send(action)
 
     async def navigate(self, action: Navigate) -> None:
         self._log("destination_set", destination=action.destination.label, stops=len(action.waypoints))
@@ -456,7 +485,7 @@ class Session:
         await self._speech.join()
 
     async def close(self) -> None:
-        tasks = [t for t in (self._turn, self._overhearing, self._barging, self._resume, self._speaker) if t]
+        tasks = [t for t in (self._turn, self._overhearing, self._barging, self._resume, self._watching, self._speaker) if t]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

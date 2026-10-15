@@ -80,63 +80,12 @@ _NOT_FOR_SAM = re.compile(
     re.IGNORECASE)
 
 
-# Seeing a memory isn't using it: in one pass Evon wrote "dessert" for someone who loves Big Chill cheesecake and
-# "hotel" for someone travelling with a dog; relevant memories reached the search 11% of the time (2026-10-15,
-# mem_eval3, 30 requests x8). One short focused call on the search Evon wrote raised that to 74%, with memories
-# that don't bear on it left out 98% of the time, for about 0.4 s on searches where a taste can matter.
-_TAILOR = """Sam, an in-car assistant, is about to search for {what}, with the search words: {words}
-The user asked: "{text}"
-
-What Sam knows about the user from past trips:
-{facts}
-
-If one of these facts is about the thing being searched, rewrite the search words to use it: a diet they keep, a
-favourite place, brand or dish that fits what they asked for, who travels with them when finding a place to stay, or the
-kinds of places they enjoy when finding places to visit. A fact about places to visit never changes a food or drink
-search, and the other way round. What they asked for always comes first: never add a fact that goes against it, and
-if they named a dish, place, brand or chain, keep exactly that and change it only for a diet they keep.
-Reply with the new search words only (a few words, in English), or SAME if no fact is about this search."""
-
-
-async def tailor_search(llm: Any, what: str, words: str | None, text: str, memories: list[str],
-                        timeout_s: float = 1.5) -> str | None:
-    """New search words that use a memory bearing on this search, or None to keep Evon's. Slow or unclear: None."""
-    prompt = _TAILOR.format(what=what, words=words or "(none)", text=text, facts="\n".join(f"- {m}" for m in memories))
-    try:
-        async with asyncio.timeout(timeout_s):
-            reply = "".join([e.text async for e in llm.stream([{"role": "user", "content": prompt}], [])])
-    except Exception as e:
-        log.info("search not tailored: %s", e.__class__.__name__)
-        return None
-    reply = re.sub(r"(?s)<think>.*?</think>", "", reply).strip().strip('"\'.').strip()
-    if not reply or "\n" in reply or len(reply) > 60 or reply.upper().startswith("SAME"):
-        return None
-    return None if words and reply.casefold() == words.casefold() else reply
-
-
-# When they named what they want, a favourite may narrow it only if it is that thing or sells it (Domino's for "pizza",
-# never Baskin Robbins for "dosa" or Third Wave Coffee for "Starbucks"). Asked inside the rewrite, Evon got this wrong;
-# asked alone, it is a plain question of fact.
-_FITS = """Someone is searching for: "{words}"
-Sam knows this about them: "{fact}"
-Is that fact about {words} itself, or about a place or brand that sells {words}? Answer yes or no."""
-
-
-async def fits(llm: Any, fact: str, words: str, timeout_s: float = 1.0) -> bool:
-    try:
-        async with asyncio.timeout(timeout_s):
-            reply = "".join([e.text async for e in llm.stream(
-                [{"role": "user", "content": _FITS.format(words=words, fact=fact)}], [])])
-    except Exception as e:
-        log.info("favourite not checked: %s", e.__class__.__name__)
-        return False
-    return re.sub(r"(?s)<think>.*?</think>", "", reply).strip().lower().startswith("yes")
-
-
-# A place search names its target in free words ("dhaba", "temple", "Starbucks"), so which memories may shape it is
-# asked, not looked up in a word list: one short call, remembered, since the same few words come back all trip.
+# A search names its target in free words ("dhaba", "temple", "Starbucks"). What kind of search it is (Swiggy too for
+# food; which memories to show with the results) is asked, not looked up in a word list: one short call, remembered,
+# since the same few words come back all trip.
 _SEARCH_TOPIC = """Someone is searching Maps for: "{what}"
-Is it somewhere to eat or drink, somewhere to stay the night, or something else? Answer with one word: food, stay or other."""
+Is it somewhere to eat or drink, somewhere to stay the night, somewhere to visit or see, or something else?
+Answer with one word: food, stay, sights or other."""
 _search_topics: dict[str, str] = {}
 
 
@@ -152,7 +101,7 @@ async def search_topic(llm: Any, what: str, timeout_s: float = 1.0) -> str:
         log.info("search topic unknown: %s", e.__class__.__name__)
         return "other"                                   # not remembered: asked again next time
     reply = re.sub(r"(?s)<think>.*?</think>", "", reply).lower()
-    topic = next((t for t in ("food", "stay", "other") if t in reply), "other")
+    topic = next((t for t in ("food", "stay", "sights", "other") if t in reply), "other")
     if len(_search_topics) < 512:
         _search_topics[key] = topic
     return topic

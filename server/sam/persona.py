@@ -14,8 +14,8 @@ def system_prompt() -> str:
 
 @dataclass(frozen=True)
 class Journey:
-    """Where the trip stands this turn. Evon reads "aage" and "paas mein" against it: with only "Going to X" and
-    the nearest town, a temple ahead went to a washroom search and a request after arriving searched the old route."""
+    """What Sam notices this turn, besides the words: where the trip stands and what is playing. Evon reads a request
+    against it ("mandir dikhao" at 6 am in a quiet car is darshan; at 7 pm with Punjabi songs it may be an outing)."""
     town: str | None
     destination: str | None = None
     remaining_km: int | None = None
@@ -23,23 +23,32 @@ class Journey:
     moving: bool = False
     arrived: bool = False
     stops: tuple[str, ...] = ()
+    parked_minutes: int | None = None
+    music: tuple[str, ...] = ()        # what is playing now first, if anything, then what played before
 
 
 def journey_note(mode: Mode, now: datetime, j: Journey) -> str:
     """What changes turn to turn; sent after the fixed prompt and the worked examples."""
     at = f" near {j.town}" if j.town else ""
+    if j.moving:
+        car = "moving"
+    elif j.parked_minutes is not None:
+        car = f"parked for {j.parked_minutes} minutes"
+    else:
+        car = "stopped for now"
     if j.destination and not j.arrived:
-        state = "moving" if j.moving else "stopped for now"
         journey = (f"Journey: driving to {j.destination}, {j.remaining_km} km and about {j.eta_minutes} minutes left; "
-                   f"the car is {state}{at}.")
+                   f"the car is {car}{at}.")
         if j.stops:
             journey += f" Stops: {', '.join(j.stops)}."
     elif j.destination:
-        journey = f"Journey: arrived in {j.destination}; the route is finished and the car is parked{at}."
+        journey = f"Journey: arrived in {j.destination}; the route is finished and the car is {car}{at}."
     else:
-        journey = f"Journey: no route; the car is {'moving' if j.moving else 'parked'}{at}."
+        journey = f"Journey: no route; the car is {car}{at}."
+    music = f"\nMusic: {'; '.join(j.music)}." if j.music else ""
     return (f"Mode: {features(mode).persona_hint}\n"
-            f"Now: {now:%A %d %B %Y, %H:%M}. Search results may be old; check their dates against today.\n{journey}")
+            f"Now: {now:%A %d %B %Y, %H:%M}. Search results may be old; check their dates against today.\n"
+            f"{journey}{music}")
 
 
 _FIXED = f"""You are Sam, a friendly co-passenger riding in the car with the driver.
@@ -87,7 +96,7 @@ EXAMPLE_MARKER = "Example"  # every fictional name in EXAMPLES contains it, so a
 # Devanagari). The example place is obviously fictional so it can't be mistaken for a real one.
 EXAMPLES: list[dict] = [
     {"role": "user", "content": "Koi acha dhaba hai aage?"},
-    _call("ex1", "find_places", '{"what": "dhaba", "where": "route"}'),
+    _call("ex1", "search", '{"what": "dhaba"}'),
     {"role": "tool", "tool_call_id": "ex1", "content": '{"places": [{"place_id": "example-1", "name": "Sher-e-Example Dhaba", '
                                                        '"km_ahead": 3.1, "minutes": 4, "open_now": null, "rating": 4.3}]}'},
     {"role": "assistant", "content": "Sher-e-Example Dhaba 3 km आगे है, rating 4.3।"},
@@ -107,7 +116,7 @@ EXAMPLES: list[dict] = [
     # a place to visit, asked as "is there one near": with only road-stop examples, "koi mandir dikhao" went to a
     # washroom or hospital search 4 times in 8 (2026-10-15)
     {"role": "user", "content": "Paas mein koi jheel hai?"},
-    _call("ex3", "find_places_to_visit", '{"kind": "lake"}'),
+    _call("ex3", "search", '{"what": "lake"}'),
     {"role": "tool", "tool_call_id": "ex3", "content": '{"places": [{"place_id": "example-2", "name": "Example Jheel", '
                                                        '"km_away": 6, "rating": 4.5}]}'},
     {"role": "assistant", "content": "Example Jheel 6 km दूर है, rating 4.5।"},

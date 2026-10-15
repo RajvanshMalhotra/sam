@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from sam.geo import (
@@ -15,6 +17,7 @@ PREFETCH_CATEGORIES = ("fuel", "food", "coffee", "washroom")
 REFRESH_AFTER_M = 20_000
 DEFAULT_SPEED_KMH = 40.0
 ARRIVED_WITHIN_M = 2000
+PARKED_AFTER_S = 600     # stopped this long (a signal or a jam is shorter): parked, wherever it is
 
 
 class NoGpsFix(Exception):
@@ -37,7 +40,10 @@ class PlaceAhead:
 
 
 class Navigator:
-    def __init__(self, routes: RoutesClient, places: PlacesClient, corridor_km: float = 50.0):
+    def __init__(self, routes: RoutesClient, places: PlacesClient, corridor_km: float = 50.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._stopped_since: float | None = None
         self._routes = routes
         self._places = places
         self._corridor_m = corridor_km * 1000
@@ -57,9 +63,25 @@ class Navigator:
             return False
         return self._cum[-1] - self._cum[self._route_idx()] <= ARRIVED_WITHIN_M and self.speed_kmh < 5
 
+    @property
+    def parked_minutes(self) -> int | None:
+        """Minutes stopped, once that is long enough to be parked; None while moving or only briefly stopped."""
+        if self._stopped_since is None or self._clock() - self._stopped_since < PARKED_AFTER_S:
+            return None
+        return int((self._clock() - self._stopped_since) // 60)
+
+    @property
+    def progress_km(self) -> float:
+        """How far along the route the car is."""
+        return self._cum[self._route_idx()] / 1000 if self.route and self.position else 0.0
+
     def update_position(self, pos: LatLng, speed_kmh: float) -> None:
         self.position = pos
         self.speed_kmh = speed_kmh
+        if speed_kmh >= 5:
+            self._stopped_since = None
+        elif self._stopped_since is None:
+            self._stopped_since = self._clock()
 
     def _require_position(self) -> LatLng:
         if self.position is None:

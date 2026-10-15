@@ -31,6 +31,10 @@ data class Context(
 @Serializable @SerialName("debug.text") data class DebugText(val text: String) : PhoneMsg
 @Serializable @SerialName("mode.set") data class SetMode(val mode: String) : PhoneMsg
 
+/** What the phone's media app is playing, sent when it changes. */
+@Serializable @SerialName("now_playing")
+data class NowPlaying(val title: String, val artist: String = "", val app: String = "", val playing: Boolean = true) : PhoneMsg
+
 @Serializable sealed interface ServerMsg
 
 @Serializable @SerialName("utterance.start")
@@ -49,6 +53,18 @@ data class UtteranceStart(
 /** The driver asked for help by voice: start the cancellable SOS countdown. */
 @Serializable @SerialName("sos.request") data object SosRequest : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
+
+/** Do it with the phone's own apps: alarm (hour, minute), timer (seconds), calendar (start, minutes), note. */
+@Serializable @SerialName("phone.action")
+data class PhoneAction(
+    val action: String,
+    val text: String = "",
+    val hour: Int? = null,
+    val minute: Int? = null,
+    val seconds: Int? = null,
+    val start: String? = null,
+    val minutes: Int? = null,
+) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg
 

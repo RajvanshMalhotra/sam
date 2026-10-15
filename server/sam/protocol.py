@@ -64,8 +64,18 @@ class SetMode(BaseModel):
     mode: Mode
 
 
+class NowPlaying(BaseModel):
+    """What the phone is playing (title and artist from the media app), sent when it changes. Sam reads the mood of
+    the drive from the song itself; no audio is analysed for it."""
+    type: Literal["now_playing"] = "now_playing"
+    title: str = Field(default="", max_length=200)
+    artist: str = Field(default="", max_length=200)
+    app: str = Field(default="", max_length=100)
+    playing: bool = True
+
+
 PhoneMessage = Annotated[
-    Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode],
+    Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode, NowPlaying],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -126,6 +136,19 @@ class BargeVerdict(BaseModel):
     nothing else follows yet) or "replace" (a new request, answered next)."""
     type: Literal["barge.verdict"] = "barge.verdict"
     verdict: Literal["resume", "stop", "replace"]
+
+
+class PhoneAction(BaseModel):
+    """Do it with the phone's own apps: alarm (hour, minute, text as its label), timer (seconds, text), calendar
+    (start as local 'YYYY-MM-DDTHH:MM', minutes, text as the title) or note (text)."""
+    type: Literal["phone.action"] = "phone.action"
+    action: Literal["alarm", "timer", "calendar", "note"]
+    text: str = ""
+    hour: int | None = Field(default=None, ge=0, le=23)
+    minute: int | None = Field(default=None, ge=0, le=59)
+    seconds: int | None = Field(default=None, gt=0)
+    start: str | None = None
+    minutes: int | None = Field(default=None, gt=0)
 
 
 class SosRequest(BaseModel):

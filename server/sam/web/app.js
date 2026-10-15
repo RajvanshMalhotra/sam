@@ -317,6 +317,7 @@ function onMessage(m) {
     case "debug.transcript": say("you", esc(m.text)); break;
     case "debug.overheard": say("you", `<em>overheard:</em> ${esc(m.text)} <span class="small">→ ${m.verdict}</span>`); break;
     case "debug.latency": $("latency").textContent = Object.entries(m.stages).map(([k, v]) => `${k} ${v}`).join(" · "); break;
+    case "phone.action": say("sys", `Phone: ${esc(phoneAction(m))}`); break;   // the phone's own apps do it
     case "error": say("sys", `Server: ${esc(m.message)}`); break;
   }
   showState();
@@ -535,6 +536,20 @@ $("teach").onclick = () => {
   if (enroller) { enroller = null; say("sys", "Stopped teaching."); showState(); return; }
   say("sys", `Say “Hey Sam” ${ENROLL_CLIPS} times, pausing after each, the way you'd say it in the car. Then a few look-alikes, then talk normally for ${TALK_S} s.`);
   enroller = new Enroller();
+};
+function phoneAction(m) {
+  const two = (n) => String(n).padStart(2, "0");
+  if (m.action === "alarm") return `alarm at ${two(m.hour)}:${two(m.minute)} ${m.text ? `“${m.text}”` : ""}`;
+  if (m.action === "timer") return `timer for ${Math.round(m.seconds / 60)} min ${m.text ? `“${m.text}”` : ""}`;
+  if (m.action === "calendar") return `calendar: “${m.text}” at ${m.start.replace("T", " ")} for ${m.minutes} min`;
+  return `note: “${m.text}”`;
+}
+$("song").onsubmit = (e) => {
+  e.preventDefault();
+  const title = $("songTitle").value.trim();
+  if (!wanted) return;
+  send({ type: "now_playing", title, artist: $("songArtist").value.trim(), app: title ? "test page" : "", playing: !!title });
+  say("sys", title ? `Playing “${esc(title)}”` : "Music stopped");
 };
 $("say").onsubmit = (e) => {
   e.preventDefault();

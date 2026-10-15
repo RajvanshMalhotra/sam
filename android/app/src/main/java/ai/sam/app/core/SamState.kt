@@ -8,6 +8,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** A song from the phone's media apps. */
+data class Song(val title: String, val artist: String, val app: String, val playing: Boolean)
+
 /** Shared between MainActivity and SamService (same process). */
 object SamState {
     private val _log = MutableStateFlow<List<String>>(emptyList())
@@ -18,6 +21,8 @@ object SamState {
     val modeRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** TelephonyManager's EXTRA_STATE ("IDLE" / "RINGING" / "OFFHOOK"), kept by CallReceiver. */
     val callState = MutableStateFlow("IDLE")
+    /** What the phone is playing, kept by NowPlayingListener; Sam reads the mood of the drive from it. */
+    val nowPlaying = MutableStateFlow<Song?>(null)
     /** Latest GPS fix while a trip runs, for the SOS message. */
     @Volatile var lastLocation: android.location.Location? = null
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)

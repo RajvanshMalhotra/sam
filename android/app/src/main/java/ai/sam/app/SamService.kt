@@ -9,6 +9,7 @@ import ai.sam.app.core.Command
 import ai.sam.app.core.ListenController
 import ai.sam.app.core.SamState
 import ai.sam.app.nav.MapsLauncher
+import ai.sam.app.phone.PhoneActions
 import ai.sam.app.net.*
 import ai.sam.app.safety.CallGuard
 import ai.sam.app.safety.Sos
@@ -87,6 +88,7 @@ class SamService : Service(), SamSocket.Listener {
         startLocation()
         scope.launch { SamState.debugText.collect { socket.send(DebugText(it)) } }
         scope.launch { SamState.modeRequests.collect { socket.send(SetMode(it)) } }
+        scope.launch { SamState.nowPlaying.collect { sendSong() } }
         scope.launch {
             while (isActive) {
                 delay(2000)
@@ -145,8 +147,14 @@ class SamService : Service(), SamSocket.Listener {
         }
     }
 
+    private fun sendSong() {
+        val song = SamState.nowPlaying.value ?: return
+        socket.send(NowPlaying(song.title, song.artist, song.app, song.playing))
+    }
+
     override fun onOpen() {
         socket.send(TripStart(userId = userId, mode = mode))
+        sendSong()
         SamState.log("connected")
     }
 
@@ -163,6 +171,7 @@ class SamService : Service(), SamSocket.Listener {
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
             is Navigate -> MapsLauncher.launch(this, msg)
+            is PhoneAction -> PhoneActions.run(this, msg)
             SosRequest -> Sos.trigger(this, "voice")
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")

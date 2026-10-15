@@ -5,21 +5,22 @@ import re
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
 
 from sam.adapters.base import ToolCall
-from sam.google_places import CATEGORY_QUERIES, SIGHT_TYPES
+from sam.google_places import CATEGORY_QUERIES, Place
 from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
-from sam.protocol import Navigate, NavPoint
+from sam.protocol import Navigate, NavPoint, PhoneAction
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
-from sam.memory import Memory, NoMemory, fits, search_topic, tailor_search
+from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
 
@@ -44,50 +45,30 @@ TOOLS: list[dict] = [
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
                       "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
         []),
-    # One place search with where as its own field. With a road-needs category list, a temple ahead was filed as a
-    # hospital or washroom search and nothing could search around the car while a route was set: along-the-route
-    # requests were right 53% of the time, around-here ones 73%; with what + where, 85% and 99% (2026-10-16, intent_eval).
-    _fn("find_places",
-        "Find a specific kind of place, or a place they named, with Maps: where it is, how far, rating, open now. It "
-        "searches along the route ahead, around where the car is now, or around another town: set where from what "
-        "they mean and the journey.",
-        {"what": {"type": "string", "description": "What they are looking for, in a few English words: a kind of "
-                                                   "place ('temple', 'washroom', 'petrol pump', 'hotel', 'dhaba', "
-                                                   "'EV charger') or the name they said ('Starbucks', 'IndianOil')."},
-         "where": {"type": "string", "enum": ["route", "here", "town"],
-                   "description": "route: ahead on the route being driven; here: around the car's current spot; "
-                                  "town: around another town (give near)."},
-         "near": {"type": "string", "description": "The town, when where is town."},
-         # Evon often picks this tool over start_navigation for "Delhi ja raha hoon, raaste mein dhabe", but
-         # reliably fills this slot (26/30 vs 2/12 measured 2026-10-13), so either choice starts the route
-         "destination": {"type": "string",
-                         "description": "Where the user says they are going, if they said it in this request "
-                                        "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there and "
-                                        "searches along it."}},
-        ["what", "where"]),
-    _fn("find_food",
-        "Find where to eat or drink something specific around the car, from Swiggy: matching dishes, rating, open "
-        "now. For food along the route ahead, use find_places. To go to one, start_navigation with its name and area.",
-        {"query": {"type": "string",
-                   "description": "One term for what they want, not their sentence: 'salad', 'Subway', 'North "
-                                  "Indian', 'coffee', 'dessert'. If they only said they are hungry: 'thali' at "
-                                  "lunch or dinner, 'snacks' otherwise."}},
-        ["query"]),
-    _fn("find_places_to_visit",
-        "Suggest places worth going to for an outing (sights, nature, temples, forts, viewpoints, adventure, fun), "
-        "around the car or around another town (near): for open-ended 'where should we go' and for ideas. Put in "
-        "exclude every place they say they have already been to or don't want.",
-        {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
-                                                   "'fort', 'hill station', 'museum', 'adventure park', "
-                                                   "'amusement park', 'ruins'"},
+    # One search, and where it looks follows the journey. Three place tools made Evon guess where the lines were
+    # drawn ("aage koi mandir" as a hospital search, food on the route from Swiggy around the car); with one, Evon
+    # only says what, and a town if it is somewhere else (2026-10-16).
+    _fn("search",
+        "Find real places: a kind of place ('temple', 'washroom', 'dhaba', 'hotel'), something to eat ('biryani'), a "
+        "name they said ('Starbucks'), or ideas for where to go: sights, nature, sunset spots, adventure, thrilling or "
+        "offbeat places. It looks where it makes sense for the "
+        "journey: along the route ahead while driving one, around the car otherwise (with Swiggy for food), or "
+        "around another town if you give near. Results come with what you know about them that fits: use it to "
+        "choose among the results and say why, never to change what they asked for.",
+        {"what": {"type": "string", "description": "What they want, in a few English words: 'temple', 'washroom', "
+                                                   "'petrol pump', 'hotel', 'biryani', 'places to visit', or the "
+                                                   "name they said ('Starbucks', 'IndianOil')."},
+         "near": {"type": "string", "description": "A town to search around instead of the car's surroundings, "
+                                                  "only if they asked about somewhere else ('Chandigarh mein hotel')"},
+         "within_km": {"type": "integer", "description": "How far they would go, if it matters: default 15; a day "
+                                                        "trip about 150"},
+         # no destination field: Evon filled it for "Chandigarh mein hotel" and started a route there (2026-10-16);
+         # "Delhi ja raha hoon, raaste mein dhabe" still starts the route, from their own words (said_destination)
          "exclude": {"type": "array", "items": {"type": "string"},
-                     "description": "Places they have already visited or turned down"},
-         "within_km": {"type": "integer", "description": "How far they will go: default 60; a day trip about 150"},
-         "near": {"type": "string", "description": "A town or area, only if they ask about somewhere other than where "
-                                                  "the car is ('Delhi ja raha hoon, wahan kya dekhein' -> 'Delhi')"}},
-        ["kind"]),
+                     "description": "Places they have already been to or turned down"}},
+        ["what"]),
     _fn("add_stop",
-        "Add a place from find_places as a stop on the route. Call only after the user said yes.",
+        "Add a place from search as a stop on the route. Call only after the user said yes.",
         {"place_id": {"type": "string"}}, ["place_id"]),
     _fn("remind_before_stop",
         "Keep watch along the rest of the route and speak up a few minutes before the car reaches a place: one they "
@@ -99,7 +80,8 @@ TOOLS: list[dict] = [
                                                           "place"},
          "place_id": {"type": "string", "description": "Or a place_id found earlier"},
          "every": {"type": "boolean",
-                   "description": "True when they want it for each one on the way ('jab bhi koi Starbucks aaye')"},
+                   "description": "True when they want it for each one on the way ('jab bhi koi Starbucks aaye'); Sam "
+                                  "keeps looking ahead as the car goes"},
          "minutes_before": {"type": "integer",
                             "description": "As they said it: 'paanch' 5, 'dus' 10, 'pandrah' 15, 'aadha ghanta' 30. Default 5"},
          "destination": {"type": "string",
@@ -126,6 +108,18 @@ TOOLS: list[dict] = [
         "or what a place is known for. Answer in one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
+    # the phone's own apps, so an alarm rings even if Sam is closed
+    _fn("phone",
+        "Use the phone's own apps: set an alarm or a timer, add an event to the calendar, or save a note. A reminder "
+        "at a time ('6 baje yaad dilana') is an alarm with the reminder as its label. It can't make calls, send "
+        "messages or play music.",
+        {"action": {"type": "string", "enum": ["alarm", "timer", "calendar", "note"]},
+         "time": {"type": "string", "description": "For an alarm or event: 'HH:MM' (24-hour) today or the next time "
+                                                  "it comes, or 'YYYY-MM-DD HH:MM'"},
+         "minutes": {"type": "integer", "description": "For a timer: how long. For an event: how long it lasts "
+                                                      "(default 60)"},
+         "text": {"type": "string", "description": "The alarm's label, the event's title, or the note"}},
+        ["action"]),
 ]
 
 
@@ -141,6 +135,7 @@ class ToolOutcome:
     mode: Mode | None = None
     quote: Reference | None = None
     say: str | None = None      # said as is, instead of Evon's wording (a reminder's minutes must be the ones set)
+    phone: PhoneAction | None = None   # for the phone's own apps: alarm, timer, calendar, note
 
 
 # "pahle bata dena", also with a word or two between ("pahle mujhe bata dena"); "pehle batao" is "first tell me"
@@ -218,11 +213,6 @@ def same_place(named: str, actual: str) -> bool:
                or any(SequenceMatcher(None, w, h).ratio() >= 0.75 for h in have) for w in words)
 
 
-# Searches whose words a memory may change, and what each one looks for. A washroom, pump, ATM, hospital or mechanic
-# has nothing a taste could change: asked anyway, Evon wrote "vegetarian washroom" (2026-10-15).
-_TAILORED = {"find_food": ("query", "restaurants that serve"), "find_places": ("what", "places"),
-             "find_places_to_visit": ("kind", "places to visit")}
-
 # Maps finds these road needs by its own words ("public toilet", not "washroom"); anything else is searched as said
 _ROAD_NEEDS = {"toilet": "washroom", "toilets": "washroom", "restroom": "washroom", "public toilet": "washroom",
                "petrol pump": "fuel", "petrol": "fuel", "car repair": "mechanic"}
@@ -234,11 +224,32 @@ def road_need(what: str) -> str | None:
     return w if w in CATEGORY_QUERIES else None
 
 
-def _said(words: str | None, text: str) -> bool:
-    """Search words the user said themselves ("dosa", "Starbucks", "lake"), not Evon's own ("dessert" for "kuch meetha")."""
-    content = [w for w in re.findall(r"[a-z]+", (words or "").lower()) if len(w) >= 3]
-    heard = _squash(text)
-    return bool(content) and all(_squash(w) in heard for w in content)
+_MEMORY_TOPICS = {"food": {"food", "diet"}, "stay": {"stay"}, "sights": {"sights"}}
+_GENERIC_TYPES = {"point_of_interest", "establishment", "store", "food"}
+WATCH_EVERY_KM = 20      # a route search returns a few places; further ones are found as the car gets nearer
+
+
+@dataclass
+class Watch:
+    """A kind of place ("temple") or a chain ("Starbucks") to keep looking for ahead, this trip."""
+    place: str
+    any_of_kind: bool
+    minutes: int
+    checked_at_km: float
+    once: bool                # "mandir aaye toh batana": the next one; "jab bhi Starbucks aaye": each one
+
+
+def _when(text: str, now: datetime) -> datetime | None:
+    """'18:30' (today, or tomorrow once it has passed) or '2026-10-17 18:30'."""
+    text = text.strip().replace("T", " ")
+    try:
+        if len(text) > 5:
+            return datetime.strptime(text, "%Y-%m-%d %H:%M")
+        t = datetime.strptime(text, "%H:%M")
+    except ValueError:
+        return None
+    when = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+    return when if when > now else when + timedelta(days=1)
 
 
 def thin(points: list, most: int = 400) -> list:
@@ -257,25 +268,27 @@ class ToolBox:
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "",
-                 food: SwiggyFood | None = None, llm: Any = None):
+                 food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now):
         self._nav = navigator
-        self._llm = llm             # folds a memory that bears on a search into its words
+        self._llm = llm             # says what kind of search it is: food, a stay, sights or other
         self._food = food
-        self._search = search
+        self._web = search
         self._memory = memory or NoMemory()
         self._user = user
         self._spawn = spawn
         self._clock = clock
         self._last_quote = float("-inf")
         self._reminders: dict[str, int] = {}  # place_id → minutes before arrival
+        self._reminded: set[str] = set()       # place_ids already spoken about: a watch never adds them again
+        self._watches: list[Watch] = []        # kinds or chains to keep looking for ahead, this trip
+        self._now = now
         self.said_minutes: int | None = None   # from the user's own words this turn; beats the model's number
         self.said_destination: str | None = None   # "X ja raha hoon" in this turn's words
         self.said_text: str = ""                    # this turn's words: places named in them are ones they know
         self._handlers = {
             "start_navigation": self._start_navigation,
-            "find_places": self._find_places,
-            "find_food": self._find_food,
-            "find_places_to_visit": self._find_places_to_visit,
+            "search": self._search,
+            "phone": self._phone,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
@@ -287,46 +300,10 @@ class ToolBox:
         }
 
     async def run(self, call: ToolCall) -> ToolOutcome:
-        call, tailored = await self._tailored(call)
         out = await self._run(call)
-        if tailored and "error" not in out.result:
-            out.result = {**out.result, "searched_for": tailored}
         log.info("tool %s(%s) -> %s", call.name, json.dumps(call.arguments, ensure_ascii=False),
                  json.dumps(out.result, ensure_ascii=False))
         return out
-
-    async def _tailored(self, call: ToolCall) -> tuple[ToolCall, str | None]:
-        """Selective recall at search time: one short call decides if a memory bears on this search."""
-        slot, what = _TAILORED.get(call.name, (None, ""))
-        if not (slot and self._llm) or "_invalid_json" in call.arguments:
-            return call, None
-        words = call.arguments.get(slot)
-        if call.name == "find_places_to_visit":
-            topics, needs = {"sights"}, set()
-        elif call.name == "find_food":
-            topics, needs = {"food", "diet"}, {"diet"}
-        else:
-            # a specific kind of place they asked for: a temple stays a temple ("temple near forts" for "mandir",
-            # 2026-10-15); only food and a place to stay have needs and favourites that can narrow it
-            need = road_need(words or "")
-            topic = ("food" if need in ("food", "coffee") else "stay" if need == "hotel" else "other") if need \
-                else await search_topic(self._llm, words or "")
-            topics, needs = {"food": ({"food", "diet"}, {"diet"}), "stay": ({"stay"}, {"stay"})}.get(topic, (set(), set()))
-        named = call.name == "find_places" or _said(words, self.said_text)
-        if named and call.name == "find_places_to_visit":
-            return call, None            # a kind of place they named ("lake") is searched as they said it
-        # only memories on this search's topic: the rest is how "sunset point aloo paratha" happened
-        on_topic = await self._memory.about(self._user(), topics) if topics else []
-        if on_topic and named:
-            liked = [f for f in on_topic if not needs & f.topics]
-            ok = await asyncio.gather(*(fits(self._llm, f, words) for f in liked))
-            on_topic = [f for f in on_topic if needs & f.topics] + [f for f, good in zip(liked, ok) if good]
-        if not on_topic:
-            return call, None
-        words = await tailor_search(self._llm, what, call.arguments.get(slot), self.said_text, on_topic)
-        if not words:
-            return call, None
-        return ToolCall(call.id, call.name, {**call.arguments, slot: words}), words
 
     async def _run(self, call: ToolCall) -> ToolOutcome:
         handler = self._handlers.get(call.name)
@@ -369,7 +346,9 @@ class ToolBox:
         else:
             route = await self._nav.start(destination)
         self._spawn(self._nav.prefetch())
-        self._reminders.clear()
+        self._reminders.clear()           # a new trip: what to watch for starts over
+        self._reminded.clear()
+        self._watches.clear()
         result = {"destination": route.label, "distance_km": round(route.distance_m / 1000),
                   "duration_minutes": round(route.duration_s / 60)}
         if route.address:
@@ -407,23 +386,56 @@ class ToolBox:
             except UnknownPlace:
                 if not place:        # Evon sometimes adds an id borrowed from the worked examples
                     raise
+        watch = (every or any_of_kind) and bool(place)
         if not found:
             # any temple will do for "mandir aaye toh batana"; a name must match ("Starbucks" isn't Cafe Aroma)
             named = [a.place for a in await self._nav.find_on_route(place)
                      if any_of_kind or same_place(place, a.place.name)]
-            if not named:
+            if not named and not watch:
                 return ToolOutcome({**result, "error": "place_not_found_on_route"}, navigate=navigate)
             found = named if every else named[:1]
         minutes = max(1, int(self.said_minutes or minutes_before))
         for p in found:
             self._reminders[p.id] = minutes
+        if watch and (every or not found):    # keep looking ahead: for each one, or until the first turns up
+            self._watches.append(Watch(place, any_of_kind, minutes, self._nav.progress_km, once=not every))
+        route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if "route" in result else ""
+        if not found:
+            result |= {"watching_for": place, "minutes_before": minutes, "note": "none on the route yet"}
+            return ToolOutcome(result, navigate=navigate, say=f"{route}अभी रास्ते में कोई {place} नहीं दिखा, आगे "
+                                                               f"देखती रहूँगी और {minutes} minute पहले बता दूँगी।")
         names = [speakable(p.name) for p in found]
         result |= {"will_remind": names if every else names[0], "minutes_before": minutes}
-        route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if "route" in result else ""
         if every:
             return ToolOutcome(result, navigate=navigate, say=f"{route}रास्ते में हर {speakable(place.strip().title())} से "
                                                                f"{minutes} minute पहले बता दूँगी।")
         return ToolOutcome(result, navigate=navigate, say=f"{route}{names[0]} से {minutes} minute पहले बता दूँगी।")
+
+    @property
+    def watching(self) -> bool:
+        return bool(self._watches)
+
+    async def check_watches(self) -> None:
+        """Look ahead again for what they asked to hear about, every WATCH_EVERY_KM of the route: Maps gives a few
+        places per search, so ones further on turn up as the car gets nearer. Never the same place twice."""
+        if self._nav.route is None or self._nav.position is None:
+            return
+        at = self._nav.progress_km
+        for w in list(self._watches):
+            if at - w.checked_at_km < WATCH_EVERY_KM:
+                continue
+            w.checked_at_km = at
+            try:
+                ahead = await self._nav.find_on_route(w.place)
+            except Exception as e:
+                log.warning("watch for %s skipped: %s", w.place, e.__class__.__name__)
+                continue
+            new = [a.place for a in ahead if (w.any_of_kind or same_place(w.place, a.place.name))
+                   and a.place.id not in self._reminders and a.place.id not in self._reminded]
+            for p in new[:1] if w.once else new:
+                self._reminders[p.id] = w.minutes
+            if w.once and new:
+                self._watches.remove(w)
 
     def due_reminders(self) -> list[tuple[str, int]]:
         """(place name, minutes away) for reminders whose time has come; each fires once."""
@@ -435,20 +447,25 @@ class ToolBox:
                 continue  # no GPS fix yet
             if minutes is None:
                 del self._reminders[place_id]  # already passed
+                self._reminded.add(place_id)
             elif minutes <= before:
                 del self._reminders[place_id]
+                self._reminded.add(place_id)
                 due.append((speakable(self._nav.place(place_id).name), minutes))
         return due
 
-    async def _find_places(self, what: str, where: str = "route", near: str | None = None,
-                           destination: str | None = None) -> ToolOutcome:
-        """Along the route ahead, around the car, or around another town: where comes from Evon, and a finished
-        route (arrived, parked) no longer counts as the way ahead."""
-        if not what or not what.strip():
+    async def _search(self, what: str, near: str | None = None, within_km: int | None = None,
+                      exclude: list[str] | None = None, destination: str | None = None) -> ToolOutcome:
+        """One search; where it looks follows the journey. Along the route ahead while driving one; around the car
+        otherwise, with Swiggy too for food (Maps has the dhaba in the hills, Swiggy knows menus and what is open);
+        around another town when they asked about one. What Sam knows about them comes back with the results, for
+        Evon to choose with: a memory never changes the search itself ("temple near forts" for "mandir", 2026-10-15)."""
+        what = (what or "").strip()
+        if not what:
             return ToolOutcome({"error": "invalid_arguments"})
-        category = road_need(what)
-        query = None if category else what.strip()
-        text = query or CATEGORY_QUERIES[category]
+        need = road_need(what)
+        text = CATEGORY_QUERIES[need] if need else what
+        within = max(2, min(int(within_km or 15), 200))
         result: dict[str, Any] = {}
         navigate = None
         if not destination and self._nav.route is None:
@@ -456,91 +473,100 @@ class ToolBox:
         if destination and not self._already_at(destination):
             started = await self._start_navigation(destination)
             result["route"], navigate = started.result, started.navigate
-            where = "route"
-        if where == "town" and not near and self._nav.route is not None:
-            near = self._nav.route.label                  # "Chandigarh mein hotel" on the way there
-        if where == "town" and near and not self._in_town(near):
+        if near and not self._in_town(near):
             if not (center := await self._locate(near)):
                 return ToolOutcome({**result, "error": "place_not_found", "near": near}, navigate=navigate)
-            found = await self._nav.find_near(text, 15, limit=5, center=center)
-            result["places"] = [{"place_id": p.id, "name": speakable(p.name), "area": p.address, "open_now": p.open_now,
-                                 "rating": p.rating} for p, _ in found[:3]]
+            found, topic = await asyncio.gather(self._nav.find_near(text, min(within, 30), limit=8, center=center),
+                                                self._topic(what, need))
             result["near"] = near
-        elif where == "route" and self._nav.route is not None and not self._nav.arrived:
-            result["places"] = [
-                {"place_id": a.place.id, "name": speakable(a.place.name), "km_ahead": a.km_ahead, "minutes": a.minutes,
-                 "open_now": a.place.open_now, "rating": a.place.rating}
-                for a in await self._nav.find_ahead(category or "", query)]
+            places = [self._place(p, area=p.address) for p, _ in found]
+        elif self._on_the_way():
+            ahead, topic = await asyncio.gather(self._nav.find_ahead(need or "", None if need else what, limit=5),
+                                                self._topic(what, need))
+            places = [self._place(a.place, km_ahead=a.km_ahead, minutes=a.minutes) for a in ahead]
         else:
-            found = sorted(await self._nav.find_near(text, 10), key=lambda pk: pk[1])
-            result["places"] = [{"place_id": p.id, "name": speakable(p.name), "km_away": km, "open_now": p.open_now,
-                                 "rating": p.rating} for p, km in found[:3]]
-            if found:
-                result["note"] = "km_away is straight from the car."
-        if not result["places"]:
-            return ToolOutcome({**result, "note": "nothing found; say so"}, navigate=navigate)
-        if query:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
-            result["note"] = (result.get("note", "") + f" Maps knows names and kinds of place, not menus: don't say "
-                              f"any of these serve {query}.").strip()
+            found, topic = await asyncio.gather(self._nav.find_near(text, within, limit=8), self._topic(what, need))
+            places = [self._place(p, km_away=km) for p, km in found]
+            if topic == "food" and (restaurants := await self._swiggy(what)):
+                result["restaurants"] = restaurants
+            result["note"] = "km_away is straight from the car."
+        known = [_squash(x) for x in (exclude or []) if len(_squash(x)) >= 3]
+        places = [p for p in places if not any(k in _squash(p["name"]) for k in known)][:5]
+        restaurants = result.pop("restaurants", None)
+        if not (places or restaurants):
+            return ToolOutcome({**result, "places": [], "note": "nothing found; say so, or try once wider"},
+                               navigate=navigate)
+        if not need:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
+            result["note"] = (result.get("note", "") + f" Maps knows names and kinds of place, not menus: don't "
+                              f"say a place from Maps serves {what}.").strip()
+        facts = (await self._memory.about(self._user(), _MEMORY_TOPICS[topic]))[:5] if topic in _MEMORY_TOPICS else []
+        # Read out as a list, the results ignored a vegetarian's diet 4 times in 6; with what Sam knows said in the
+        # instruction, ahead of the list, 1 in 6 (2026-10-16, answer_eval)
+        known_line = f"What you know about them: {' '.join(facts)} " if facts else ""
+        result["choose"] = (f"{known_line}Suggest the one or two that suit them best right now, given that, the time "
+                            f"and the mood, and say why in a few words; don't read out the whole list.")
+        result["places"] = places
+        if restaurants:
+            result["restaurants"] = restaurants
         return ToolOutcome(result, navigate=navigate)
 
-    async def _find_food(self, query: str) -> ToolOutcome:
-        """Swiggy knows what places serve and whether they're open; without it (no login, an error, no GPS), Maps."""
+    def _on_the_way(self) -> bool:
+        """Driving a route: "aage" is the road. Arrived, or parked a while, it is around the car again."""
+        return self._nav.route is not None and not self._nav.arrived and self._nav.parked_minutes is None
+
+    async def _topic(self, what: str, need: str | None) -> str | None:
+        if need:
+            return "food" if need in ("food", "coffee") else "stay" if need == "hotel" else "other"
+        return await search_topic(self._llm, what) if self._llm else None
+
+    @staticmethod
+    def _place(p: Place, **where: Any) -> dict[str, Any]:
+        kind = next((t.replace("_", " ") for t in p.types if t not in _GENERIC_TYPES), None)
+        return {"place_id": p.id, "name": speakable(p.name), **({"kind": kind} if kind else {}), **where,
+                "open_now": p.open_now, "rating": p.rating}
+
+    async def _swiggy(self, what: str) -> list[dict[str, Any]]:
         pos = self._nav.position
-        if self._food is None or pos is None or (self.said_destination and self._nav.route is None):
-            return await self._find_places(query or "food", "route")    # on the way somewhere: along the route
+        if self._food is None or pos is None:
+            return []
         try:
-            found = await self._food.search(query, pos)
+            found = await self._food.search(what, pos)
         except SwiggyUnavailable as e:
-            log.warning("swiggy unavailable, using Maps: %s", e)
-            return await self._find_places(query or "food", "route")
-        if not found:
-            return ToolOutcome({"restaurants": [], "note": f"nothing on Swiggy for {query} near here"})
+            log.warning("swiggy unavailable: %s", e)
+            return []
         restaurants = []
-        for r in found:
+        for r in found[:3]:
             item = {"name": speakable(r.name), "area": r.area, "km_away": r.km_away, "open_now": r.open_now,
-                    "rating": r.rating, "serves": r.cuisines, "dishes": r.dishes}
+                    "rating": r.rating, "serves": r.cuisines, "dishes": r.dishes, "from": "Swiggy"}
             if r.opens_at and not r.open_now:
                 item["opens_at"] = r.opens_at
             restaurants.append({k: v for k, v in item.items() if v not in (None, [])})
-        return ToolOutcome({"restaurants": restaurants,
-                            "note": "km_away is straight from the car, not along the route"})
+        return restaurants
 
-    async def _find_places_to_visit(self, kind: str, exclude: list[str] | None = None,
-                                    within_km: int = 60, near: str | None = None) -> ToolOutcome:
-        """Two Maps searches at once (what they asked for, and attractions overall), merged, minus what they know.
-        Around the car, or around another town they name ("Delhi ja raha hoon, wahan kya dekhein")."""
-        within = max(5, min(int(within_km or 60), 200))
-        center = None
-        if near and not self._in_town(near):
-            if not (center := await self._locate(near)):
-                return ToolOutcome({"error": "place_not_found", "near": near})
-            within = min(within, 30)                      # around a city: the city, not the drive there
-        queries = [f"{kind.strip()} tourist attraction", "tourist attractions"] if kind.strip() else ["tourist attractions"]
-        results = await asyncio.gather(*(self._nav.find_near(q, within, center=center) for q in queries))
-        known = [_squash(x) for x in (exclude or [])]
-        said = _squash(self.said_text)
-        seen: set[str] = set()
-        places = []
-        for place, km in (r for found in results for r in found):
-            if place.types and not SIGHT_TYPES.intersection(place.types):
-                continue                               # a business that only matched the words
-            key = _squash(place.name)
-            if key in seen or (len(key) >= 4 and (key in said or any(k and (k in key or key in k) for k in known))):
-                continue
-            seen.add(key)
-            if center:                                     # in another town: where it is, not how far the car is
-                places.append({"place_id": place.id, "name": speakable(place.name), "rating": place.rating,
-                               "area": place.address})
+    async def _phone(self, action: str, time: str | None = None, minutes: int | None = None,
+                     text: str | None = None) -> ToolOutcome:
+        """The phone's own clock, calendar and notes do it, so it works even if Sam is closed."""
+        text = (text or "").strip()[:200]
+        if action == "timer":
+            if not minutes or not 0 < int(minutes) <= 24 * 60:
+                return ToolOutcome({"error": "invalid_arguments", "note": "a timer needs minutes"})
+            msg = PhoneAction(action="timer", seconds=int(minutes) * 60, text=text)
+        elif action == "note":
+            if not text:
+                return ToolOutcome({"error": "invalid_arguments", "note": "a note needs its text"})
+            msg = PhoneAction(action="note", text=text)
+        elif action in ("alarm", "calendar"):
+            when = _when(time or "", self._now())
+            if when is None:
+                return ToolOutcome({"error": "invalid_arguments", "note": "give the time as HH:MM"})
+            if action == "alarm":
+                msg = PhoneAction(action="alarm", hour=when.hour, minute=when.minute, text=text)
             else:
-                places.append({"place_id": place.id, "name": speakable(place.name), "km_away": km, "rating": place.rating})
-        if not places:
-            return ToolOutcome({"places": [], "note": f"nothing new found within {within} km; say so"})
-        if center:
-            return ToolOutcome({"near": near, "places": places[:5],
-                                "note": f"Real places in {near} from Maps. Suggest two or three, each with a short reason."})
-        return ToolOutcome({"places": places[:5], "note": "Real places from Maps (km_away is straight from the car). "
-                                                          "Suggest two or three, each with a short reason."})
+                msg = PhoneAction(action="calendar", start=f"{when:%Y-%m-%dT%H:%M}", text=text or "Sam",
+                                  minutes=max(5, min(int(minutes or 60), 24 * 60)))
+        else:
+            return ToolOutcome({"error": "invalid_arguments"})
+        return ToolOutcome({"sent_to_phone": msg.model_dump(exclude_none=True, exclude={"type"})}, phone=msg)
 
     async def _locate(self, near: str) -> tuple[float, float] | None:
         """A town from our list, else Maps' best match near the car."""
@@ -595,10 +621,10 @@ class ToolBox:
         return ToolOutcome({"forgotten": memory_id})
 
     async def _web_search(self, query: str) -> ToolOutcome:
-        if self._search is None:
+        if self._web is None:
             return ToolOutcome({"error": "web_search_unavailable"})
         try:   # with the note, Evon invented "3 km आगे, खुला है" from web pages 2 times in 20 instead of 6
-            return ToolOutcome({**await self._search.search(query), "note": WEB_NOTE})
+            return ToolOutcome({**await self._web.search(query), "note": WEB_NOTE})
         except httpx.HTTPError:
             return ToolOutcome({"error": "web_search_unavailable"})
 

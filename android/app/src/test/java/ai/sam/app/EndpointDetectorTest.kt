@@ -36,8 +36,8 @@ class EndpointDetectorTest {
         assertEquals(NO_SPEECH, d.feed(0.1f))
     }
 
-    @Test fun capsOneUtteranceAt20s() {
-        repeat(624) { assertEquals(CONTINUE, d.feed(0.9f)) }
+    @Test fun capsOneUtteranceAt40s() {   // 20 s cut long requests short (3c5cc4c)
+        repeat(1249) { assertEquals(CONTINUE, d.feed(0.9f)) }
         assertEquals(END, d.feed(0.9f))
     }
 }

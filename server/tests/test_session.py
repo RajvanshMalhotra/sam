@@ -400,7 +400,7 @@ async def test_evon_is_told_which_town_the_car_is_in():
     await session.handle_text('{"type": "debug.text", "text": "ghoomne layak kya hai?"}')
     await session.idle()
     notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
-    assert any("parked near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
+    assert any("near Thanesar, Kurukshetra district, Haryana" in n for n in notes)
     await session.close()
 
 
@@ -724,4 +724,29 @@ async def test_a_tool_hint_is_a_suggestion_and_nothing_is_forced_for_places():
     notes = [m["content"] for m in llm.received[0] if m["role"] == "system"]
     assert any("suggests the find_places_to_visit tool; use your own judgement" in n for n in notes)
     assert llm.tool_choices[0] is None
+    await session.close()
+
+
+async def test_the_song_playing_reaches_evon_with_the_request():
+    llm = FakeLlm([[LlmEvent(text="Chalo!")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "now_playing", "title": "Excuses", "artist": "AP Dhillon", "app": "Spotify"}')
+    await session.handle_text('{"type": "now_playing", "title": "Brown Munde", "artist": "AP Dhillon", "app": "Spotify"}')
+    await session.handle_text('{"type": "debug.text", "text": "mandir dikhao"}')
+    await session.idle()
+    notes = "\n".join(m["content"] for m in llm.received[0] if m["role"] == "system")
+    assert 'Music: playing "Brown Munde" by AP Dhillon (Spotify); before that "Excuses" by AP Dhillon (Spotify).' in notes
+    await session.close()
+
+
+async def test_a_phone_action_is_sent_to_the_phone():
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "phone", {"action": "timer", "minutes": 5, "text": "chai"})])],
+                   [LlmEvent(text="5 minute का timer लगा दिया।")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "paanch minute ka timer laga do"}')
+    await session.idle()
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert sent and sent[0]["action"] == "timer" and sent[0]["seconds"] == 300
     await session.close()

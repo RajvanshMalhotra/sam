@@ -9,7 +9,7 @@ import logging
 import httpx
 
 log = logging.getLogger(__name__)
-TOOL_FOR = {"nav": "start_navigation", "places": "find_places", "food": "find_food", "sights": "find_places_to_visit",
+TOOL_FOR = {"nav": "start_navigation", "places": "search", "food": "search", "sights": "search",
             "add": "add_stop", "remind": "remind_before_stop", "recall": "what_i_remember", "forget": "forget_memory",
             "status": "trip_status", "mode": "set_mode", "web": "web_search", "none": "none"}
 
