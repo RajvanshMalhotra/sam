@@ -6,28 +6,28 @@ from sam.memory import Mem0Memory, NoMemory, forgets_everything, is_sensitive
 
 
 class FakeMem0:
-    """Stands in for mem0.AsyncMemory: the same add/search shapes."""
+    """Stands in for mem0.AsyncMemory: the same add/get_all shapes. Facts it holds are tagged as food."""
     def __init__(self, found=(), delay=0.0):
-        self.found, self.delay, self.added, self.searched = list(found), delay, [], []
+        self.found, self.delay, self.added, self.read = list(found), delay, [], []
 
-    async def search(self, query, *, top_k=20, filters=None, **kw):
-        self.searched.append((query, top_k, filters))
+    async def get_all(self, *, filters=None, top_k=20, **kw):
+        self.read.append(filters)
         await asyncio.sleep(self.delay)
-        return {"results": [{"id": str(i), "memory": m, "score": 0.9} for i, m in enumerate(self.found)]}
+        return {"results": [{"id": str(i), "memory": m, "metadata": {"topics": ["food"]}} for i, m in enumerate(self.found)]}
 
     async def add(self, messages, *, user_id=None, **kw):
         self.added.append((messages, user_id))
         return {"results": []}
 
 
-async def test_recall_returns_what_mem0_found_for_this_user_only():
+async def test_about_reads_this_users_facts_only():
     fake = FakeMem0(["Likes masala chai", "Rohan is vegetarian"])
-    assert await Mem0Memory(fake).recall("rajvansh", "chai kahan milegi?") == ["Likes masala chai", "Rohan is vegetarian"]
-    assert fake.searched == [("chai kahan milegi?", 5, {"user_id": "rajvansh"})]
+    assert set(await Mem0Memory(fake).about("rajvansh", {"food"})) == {"Likes masala chai", "Rohan is vegetarian"}
+    assert fake.read == [{"user_id": "rajvansh"}]
 
 
-async def test_slow_recall_is_skipped_so_the_answer_is_never_held_up():
-    assert await Mem0Memory(FakeMem0(["x"], delay=1.0), timeout_s=0.05).recall("u", "q") == []
+async def test_a_slow_memory_store_is_skipped_so_the_answer_is_never_held_up():
+    assert await Mem0Memory(FakeMem0(["x"], delay=1.0), timeout_s=0.05).about("u", {"food"}) == []
 
 
 async def test_remember_sends_only_the_users_words_for_this_user():
@@ -56,7 +56,7 @@ def test_ordinary_talk_is_not_sensitive(text):
 async def test_no_memory_remembers_nothing():
     m = NoMemory()
     await m.remember("u", "a")
-    assert await m.recall("u", "a") == []
+    assert await m.about("u", {"food"}) == []
 
 
 def test_memory_is_off_unless_enabled():
@@ -123,9 +123,9 @@ async def test_facts_the_extractor_should_not_have_kept_are_deleted_at_once():
     assert "expiration_date" in fake.add_kwargs[0]           # facts expire unless they stay useful
 
 
-async def test_recall_never_returns_a_blocked_fact_even_if_one_slipped_in():
+async def test_a_blocked_fact_is_never_used_even_if_one_slipped_in():
     fake = FakeMem0(["Likes masala chai", "Card number ends in 1111"])
-    assert await Mem0Memory(fake).recall("u", "chai?") == ["Likes masala chai"]
+    assert await Mem0Memory(fake).about("u", {"food"}) == ["Likes masala chai"]
 
 
 async def test_the_user_can_see_and_erase_what_sam_remembers():
@@ -231,17 +231,17 @@ async def test_a_saved_fact_is_tagged_with_its_topics():
     assert "Travels with their dog Bruno" in tagger.received[0][0]["content"]
 
 
-async def test_recall_carries_topics_and_tags_old_facts_later():
+async def test_facts_carry_their_topics_and_old_untagged_ones_are_tagged_later():
     class Tagged(FakeMem0):
-        async def search(self, query, **kw):
+        async def get_all(self, **kw):
             return {"results": [{"id": "a", "memory": "Is vegetarian", "metadata": {"topics": ["food"]}},
                                 {"id": "b", "memory": "Likes lakes"}]}
     fake = Tagged()
     fake.vector_store = Store()
     memory = Mem0Memory(fake, tagger=FakeLlm([[LlmEvent(text="sights")]]))
-    found = await memory.recall("u", "kuch khaana")
-    assert found == ["Is vegetarian", "Likes lakes"]
-    assert isinstance(found[0], Fact) and found[0].topics == {"food"} and found[1].topics == frozenset()
+    found = await memory.about("u", {"food", "sights"})
+    assert found == ["Is vegetarian"]                  # an untagged fact waits for its tags
+    assert isinstance(found[0], Fact) and found[0].topics == {"food"}
     await asyncio.gather(*memory._tagging.values())
     assert fake.vector_store.payloads == {"b": {"topics": ["sights"]}}
 

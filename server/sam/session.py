@@ -24,7 +24,7 @@ from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
 from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
-from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything, recall_note
+from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
@@ -331,9 +331,11 @@ class Session:
                 self._log("safety_alert", kind="drowsy")
                 await self.speak(DROWSY, Priority.ANSWER)   # fixed words, never left to the model
                 context = f"{context}\n{DROWSY_HINT}"
-            memories, hint = await asyncio.gather(self._memory.recall(self.trip.user_id, text), self._hint.guess(text))
-            if memories:
-                context += "\n" + recall_note(memories)
+            # Memories stay out of this call: it picks the tool and writes the search. A memory that bears on that
+            # search is folded in afterwards (ToolBox._tailored), and one their words point to ("pichli baar wala
+            # dhaba") is asked for with what_i_remember. With memories in view, searches were tailored less (67% vs
+            # 75%) and the tool was picked no better (94% both; 2026-10-15, three sets of 248 requests, mem_eval6).
+            hint = await self._hint.guess(text)
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
             async with asyncio.timeout(self._turn_timeout):

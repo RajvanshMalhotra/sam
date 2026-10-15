@@ -7,7 +7,7 @@ indexes them in an on-disk Qdrant store, and the most relevant few come back bef
 Data minimisation, three locks deep:
 1. the extractor is told to keep only trip facts (TRIP_ONLY) and ignore everything else;
 2. a fixed check (keep_fact) deletes any extracted fact that is personal-but-irrelevant or sensitive
-   (age, colours, money, cards, IDs, contact details, passwords...), and filters recall again;
+   (age, colours, money, cards, IDs, contact details, passwords...), and filters what is read back again;
 3. exchanges containing sensitive data are never sent to the extractor at all.
 Facts expire after a year; Mem0's history copy stays in RAM; the user can list and erase everything.
 Nothing leaves our server and Mem0's telemetry is off. A slow or failed lookup is skipped, never waited on.
@@ -78,17 +78,6 @@ _NOT_FOR_SAM = re.compile(
     r"phone|mobile|e-?mail|address|password|passcode|otp|cvv|pin)\b"
     r"|\b[A-Z]{5}\d{4}[A-Z]\b|\b[6-9]\d{9}\b|\S+@\S+\.\w+",
     re.IGNORECASE)
-
-
-# Recalled memories are similar to the request, not necessarily about it: "User needs good dhabas on the way to
-# Delhi" pulled "Delhi for a day, kya dekhein" to a food search. As background the main call uses only when it bears
-# on the request, they were ignored when they should be 96% of the time instead of 89% (2026-10-14, mem_eval).
-# Folding one into a search is tailor_search's job: told to do it in the main call too, Evon mixed favourites into
-# searches for something else ("Third Wave Coffee Starbucks" for "starbucks dhundo", 2026-10-15).
-def recall_note(memories: list[str]) -> str:
-    return ("What you know about them from past trips: lasting tastes and needs, not what they are asking for now, "
-            "and some may be out of date. Let one shape your answer only when it bears on this request.\n"
-            + "\n".join(f"- {m}" for m in memories))
 
 
 # Seeing a memory isn't using it: in one pass Evon wrote "dessert" for someone who loves Big Chill cheesecake and
@@ -179,7 +168,6 @@ async def topics_of(llm: Any, fact: str) -> list[str]:
 
 
 class Memory(Protocol):
-    async def recall(self, user_id: str, query: str) -> list[str]: ...
     async def about(self, user_id: str, topics: set[str]) -> list[str]: ...
     async def remember(self, user_id: str, user_text: str) -> None: ...
     async def note(self, user_id: str, fact: str) -> None: ...
@@ -188,9 +176,6 @@ class Memory(Protocol):
 
 
 class NoMemory:
-    async def recall(self, user_id: str, query: str) -> list[str]:
-        return []
-
     async def about(self, user_id: str, topics: set[str]) -> list[str]:
         return []
 
@@ -208,8 +193,8 @@ class NoMemory:
 
 
 class Mem0Memory:
-    def __init__(self, mem0: Any, timeout_s: float = 0.5, limit: int = 5, tagger: Any = None):
-        self._mem0, self._timeout, self._limit = mem0, timeout_s, limit
+    def __init__(self, mem0: Any, timeout_s: float = 0.5, tagger: Any = None):
+        self._mem0, self._timeout = mem0, timeout_s
         self._tagger = tagger                     # an LLM that thinks: tags are made in the background
         self._tagging: dict[str, asyncio.Task] = {}
         self._tag_slots = asyncio.Semaphore(2)    # a store saved before tags gets tagged two at a time, not all at once
@@ -235,23 +220,6 @@ class Mem0Memory:
             "history_db_path": ":memory:",   # Mem0's change history: never a second copy on disk
             "custom_instructions": TRIP_ONLY,
         }))
-
-    async def recall(self, user_id: str, query: str) -> list[str]:
-        try:
-            async with asyncio.timeout(self._timeout):
-                found = await self._mem0.search(query, top_k=self._limit, filters={"user_id": user_id})
-        except Exception as e:
-            log.warning("memory recall skipped: %s", e.__class__.__name__)
-            return []
-        facts = []
-        for m in found.get("results", []):
-            if not (m.get("memory") and keep_fact(m["memory"])):
-                continue
-            topics = (m.get("metadata") or {}).get("topics") or ()
-            if not topics:
-                self._tag_later(m["id"], m["memory"])     # saved before tags existed
-            facts.append(Fact(m["memory"], topics))
-        return facts
 
     async def about(self, user_id: str, topics: set[str], most: int = 8) -> list[str]:
         """Every kept fact on these topics, newest first: a search needs "is vegetarian" even when "kuch khaane ko
@@ -286,7 +254,7 @@ class Mem0Memory:
             await asyncio.to_thread(self._mem0.vector_store.update, memory_id, None, {"topics": topics})
         except Exception as e:
             log.warning("memory: could not tag a fact: %s", e.__class__.__name__)
-            self._tagging.pop(memory_id, None)          # tried again on a later recall
+            self._tagging.pop(memory_id, None)          # tried again on a later lookup
 
     async def remember(self, user_id: str, user_text: str) -> None:
         if is_sensitive(user_text):

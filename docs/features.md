@@ -49,6 +49,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Real jokes on request | Built |
 | Chats back without a pointless lookup when you're just reacting | Live |
 | Picks the right first tool for 80 % of 96 hand-labelled Hinglish requests (Evon, as live; many misses need earlier context) | Measured 14 Oct |
+| Picks the right place tool by what you want, not how near: temples, gurudwaras and lakes go to places to visit, "rukne ki jagah" to hotels; tool choice on the memory sets 94% → 97% | Built |
 | Laya (NandhaKishorM/laya) as a fast decision layer before Evon: 19–25 % on the same requests, zero-shot; not used unless fine-tuned on our labels | Measured, rejected |
 
 ## 3. Voice
@@ -135,7 +136,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 |---|---|
 | Remembers only trip facts: food and drink, diet, break habits, companions' travel needs, frequent places, dates you ask it to keep | Built (server-side Mem0; moving to the phone) |
 | Three locks: the extractor keeps only trip facts → a fixed check deletes anything else → sensitive talk never reaches memory | Built |
-| Selective recall: memories are background for the answer; a search is tailored by one short extra call that sees only memories on its topic (food, diet, stay, sights, tagged when saved). Something you named is narrowed only by needs or by a favourite that sells it. Used when they should be 11% → 69%, ignored when they should be 93% (3 sets, 248 cases each) | Built |
+| Selective recall: the main call picks the tool without seeing memories; a search is then tailored by one short extra call that sees only memories on its topic (food, diet, stay, sights, tagged when saved), and a request that points to a memory ("pichli baar wala dhaba") asks for it with what_i_remember. Something you named is narrowed only by needs or by a favourite that sells it. Used when they should be 11% → 77%, ignored when they should be 96% (3 sets, 248 cases each) | Built |
 | "Kya yaad hai mere baare mein?" lists; "ye bhool jao" or "sab bhool jao" erases | Built |
 | Facts expire after a year unless still useful | Built |
 | Memory lives only on your phone, encrypted; the server keeps nothing | Designed (v2 §4) |

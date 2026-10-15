@@ -44,10 +44,13 @@ TOOLS: list[dict] = [
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
                       "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
         []),
+    # Evon split the two place tools by how near ("paas mein koi mandir" searched washrooms, "aaj raat rukne ki jagah"
+    # searched places to visit); split by what is sought, tool choice went 94% -> 97% and those 0-3/8 -> 8/8 (2026-10-15)
     _fn("find_places_ahead",
         "Find places on the road ahead (next 50 km, or near the car if no route): fuel, food, coffee, "
-        "washrooms, ATMs, hospitals, mechanics or hotels. For places worth visiting, use find_places_to_visit; "
-        "to be reminded before a place, use remind_before_stop.",
+        "washrooms, ATMs, hospitals, mechanics or hotels ('rukne ki jagah' for the night). Only for these road "
+        "needs; for a temple, gurudwara, lake, park or any place to visit or see, use find_places_to_visit, even "
+        "when it is close by; to be reminded before a place, use remind_before_stop.",
         {"category": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
          # without this, "starbucks dhundo" searched any cafe 6 times in 6; with it, brands were kept 48/60 vs 36/60
          "query": {"type": "string", "description": "The name they said, if they named a place, chain or brand "
@@ -74,7 +77,7 @@ TOOLS: list[dict] = [
         ["query"]),
     _fn("find_places_to_visit",
         "Find real places worth visiting near the car from Maps: lakes, viewpoints, sunset spots, nature parks, "
-        "temples, forts, hills, museums, and fun, thrilling or offbeat places (adventure parks, amusement parks, "
+        "temples (mandir, gurudwara), forts, hills, museums, and fun, thrilling or offbeat places (adventure parks, amusement parks, "
         "old ruins) ('ghoomne ki jagah', 'peaceful / scenic / romantic spot', 'thrilling jagah', 'aur aisi jagah'). "
         "Put in exclude every place they say they have already been to or don't want.",
         {"kind": {"type": "string", "description": "One or two words: 'sunset point', 'lake', 'nature park', 'temple', "
@@ -102,7 +105,10 @@ TOOLS: list[dict] = [
                          "description": "Where the user says they are going, if they said it in this request "
                                         "('Delhi ja raha hoon' -> 'Delhi'). Sam starts the route there first."}},
         []),
-    _fn("what_i_remember", "List what Sam remembers about the user from past trips, when they ask.", {}, []),
+    # memories don't reach the main call, so a request that points to one must ask for it (7 times in 8, 2026-10-15)
+    _fn("what_i_remember", "List what Sam remembers about the user from past trips: when they ask what you remember, "
+        "or when their request points to something from before that you need first ('pichli baar wala dhaba', "
+        "'mera favourite cafe').", {}, []),
     _fn("forget_memory",
         "Forget one remembered fact (by id from what_i_remember) or everything, when the user asks.",
         {"memory_id": {"type": "string"}, "everything": {"type": "boolean"}}, []),

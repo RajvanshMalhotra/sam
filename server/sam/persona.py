@@ -73,15 +73,13 @@ EXAMPLES: list[dict] = [
     _call("ex2", "trip_status", "{}"),
     {"role": "tool", "tool_call_id": "ex2", "content": '{"destination": "Exampletown", "remaining_km": 52, "eta_minutes": 40}'},
     {"role": "assistant", "content": "बस 40 minute और, Exampletown 52 km दूर है।"},
-    # a memory that doesn't bear on the request is left alone (the Delhi sights request went to a dhaba search after
-    # "needs good dhabas on the way to Delhi" was recalled); folding one into a search is sam.memory.tailor_search's job
-    {"role": "system", "content": "What you know about them from past trips:\n- Loves the kulfi at Examplewala.\n"
-                                  "- Needs a dhaba stop on the way to Exampletown."},
-    {"role": "user", "content": "Aage ATM hai kya?"},
-    _call("ex3", "find_places_ahead", '{"category": "atm"}'),
-    {"role": "tool", "tool_call_id": "ex3", "content": '{"places": [{"place_id": "example-2", "name": "Example Bank ATM", '
-                                                       '"km_ahead": 1.2, "minutes": 2, "open_now": null, "rating": null}]}'},
-    {"role": "assistant", "content": "Example Bank ATM 1 km आगे है।"},
+    # a place to visit, asked as "is there one near": with only road-stop examples, "koi mandir dikhao" went to a
+    # washroom or hospital search 4 times in 8 (2026-10-15)
+    {"role": "user", "content": "Paas mein koi jheel hai?"},
+    _call("ex3", "find_places_to_visit", '{"kind": "lake"}'),
+    {"role": "tool", "tool_call_id": "ex3", "content": '{"places": [{"place_id": "example-2", "name": "Example Jheel", '
+                                                       '"km_away": 6, "rating": 4.5}]}'},
+    {"role": "assistant", "content": "Example Jheel 6 km दूर है, rating 4.5।"},
     {"role": "system", "content": "That was an example of style only. The real trip starts now; none of those "
                                   "places or numbers exist."},
 ]
