@@ -382,3 +382,15 @@ async def test_tool_call_markup_in_the_reply_is_never_spoken():
     await TurnRunner(llm, StubToolBox({}), TurnTimer()).run("SYS", [], "jagah", sink,
                                                             context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
     assert sink.spoken == ["Kunti Ghat 2.5 km दूर है।"]
+
+
+async def test_a_sentence_borrowed_from_the_examples_is_never_said_and_is_looked_up_instead():
+    # "petrol pump kahan hai" got the prompt's own style line as an answer, with no search (2026-10-16)
+    llm = FakeLlm([[LlmEvent(text="Example pump 0.4 km आगे है, एक minute में।")],
+                   [LlmEvent(tool_calls=[ToolCall("c1", "trip_status", {})])],
+                   [LlmEvent(text="बस 40 minute और।")]])
+    sink = RecordingSink()
+    tools = StubToolBox({"trip_status": ToolOutcome({"remaining_km": 52, "eta_minutes": 40})})
+    await runner(llm, tools).run("SYS", [], "petrol pump kahan hai", sink)
+    assert sink.spoken == ["बस 40 minute और।"]
+    assert "from the examples" in llm.received[1][-1]["content"]

@@ -108,3 +108,58 @@ Following the review's direction: let Evon decide, with fewer lines to guess at.
 - A prompt line asking Evon to ask when a request is unclear: no better questions, and fewer searches on clear
   requests.
 - Thinking on the answer step: see above.
+
+## Asking back, the pre-answer check, and where the time goes (2026-10-16, night)
+
+**Where a search turn's time goes** (live replay, quiet GPU, ms after they stop talking):
+
+| Step | Done at |
+|---|---|
+| Laya hint | 40–170 |
+| Evon's tool call | 330–800 |
+| Maps search done | 520–1,150 |
+| First words of the answer | +100 |
+| First sentence | 1,040–1,670 |
+| Real speech | +~350 |
+
+- **The hint stays.** Without it, real transcripts fall from 90% to 83%.
+- **Memories are now read while Maps searches**, not after.
+- **A thinking pass doesn't fit anywhere.** It takes 3–14 s on the shared GPU. The only free window is about 0.7–1.2 s,
+  between the end of speech and the search results.
+
+**The check just before answering.** Each was measured on `answer_eval`: 7 moments, 6–8 samples each.
+
+| Approach | Result |
+|---|---|
+| Memories in the "choose" line, before the list (shipped) | Diet 7/8, favourites 8/8; overall 64–71% |
+| A separate "pick the ids, then speak" step | 70%. Fixed diet (8/8) but invented "Third Wave Coffee" for CCD; +1 s |
+| A "read of the moment" made in parallel | 69% (fast, 1.8 s) / 64% (thinking, 14 s) |
+| Worked examples that choose with a reason | Shorter, reasoned replies, but invented facts ("Punjabi Tadka… pure veg") |
+
+The music's mood never changed a choice in any variant.
+
+**A real fact problem found and fixed.** Asked "petrol pump kahan hai", Evon sometimes spoke the system prompt's own
+style sentence ("IndianOil pump 0.4 km आगे है") with no search. Those sentences now carry the example marker, so they
+are never said, and the turn is retried once with the instruction to look it up.
+
+**Asking back.**
+
+| Approach | Vague requests asked about |
+|---|---|
+| A prompt line | 11% (it also cut searches on clear requests) |
+| A worked example | 11% |
+| An `ask_back` tool | 25% |
+| Tool and example together | 17% |
+| A side yes/no question to Evon | 0% or 100%, depending on the wording |
+
+Evon's "yes" probability was 0.98–0.99 for both vague and clear lines. Even Evon with thinking agreed with hand labels
+only 59–73/80, so it couldn't label training data either.
+
+The fix is two MuRIL classifiers:
+- Trained on about 7k lines. The open ones were hand-picked from Evon's candidates (about 450), and the said ones come
+  from generated pools plus Laya's labelled set.
+- Both must score at least 0.8; then the turn is told to use `ask_back`.
+- Hand test set: 33/40 open caught, 39/40 said kept.
+- Asked by mistake: 0/30 real transcripts, 1/96 hand routing lines ("chai kahan milegi"), 2 of the intent set ("kahin
+  sunset dekhne chalein", "lunch kahan karein yahan").
+- Still missed: plain boredom ("bore ho raha hoon"), "kidhar chalein", "aaj kya scene hai".

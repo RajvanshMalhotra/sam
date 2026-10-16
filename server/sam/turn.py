@@ -18,6 +18,10 @@ from sam.tools import TOOLS, ToolBox
 FILLERS = ["हम्म…", "एक sec…", "रुको ज़रा…", "अच्छा…", "बस एक moment…"]
 REPEATED = ("You just said that in your last answer, word for word. They want something different: look it up again "
             "another way, or say in one line that you found nothing else.")
+# Asked "petrol pump kahan hai", Evon sometimes said the prompt's own style sentence ("... pump 0.4 km आगे है") as if
+# found, 2-4 times in 6 (2026-10-16); those sentences carry the example marker now, so they are caught and looked up
+BORROWED = ("Those places and numbers are from the examples, not this trip. Look it up with your tools, or say in one "
+            "line that you don't know.")
 _MARKUP = re.compile(r"<tool_call>.*?(?:</tool_call>|\Z)|\{\s*\"name\"\s*:.*?\}\s*\}|</?tool_call>|<\|[^|>]*\|>"
                      r"|</?function[^>]*>", re.DOTALL)
 NOT_REMINDED = "Reminder set नहीं हो पाया; जगह का नाम एक बार फिर बताइए।"
@@ -151,7 +155,7 @@ class TurnRunner:
         self._hinglish = spoke_hinglish(user_text)
         last = next((m.get("content") or "" for m in reversed(history) if m["role"] == "assistant" and m.get("content")), "")
         self._last_answer = {_norm(x) for x in re.split(r"(?<=[.!?।])\s+", last) if x.strip()}
-        self._repeated = self._spoke = False
+        self._repeated = self._spoke = self._borrowed = False
         retried = False
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
@@ -166,15 +170,16 @@ class TurnRunner:
             assistant = _assistant_message(text, calls)
             messages.append(assistant)
             new.append(assistant)
-            if not calls and self._repeated and not self._spoke and not retried and not last:
+            if not calls and (self._repeated or self._borrowed) and not self._spoke and not retried and not last:
                 # asked again for something *else*, Evon said its last answer word for word (2026-10-14)
                 retried = True
                 messages.pop(), new.pop()
-                messages.append({"role": "system", "content": REPEATED})
+                messages.append({"role": "system", "content": BORROWED if self._borrowed else REPEATED})
                 continue
             if not calls:
                 return new
             lookups = asyncio.gather(*(self._toolbox.run(c) for c in calls))
+            lookups.add_done_callback(lambda _: self._timer.mark("tools_done"))
             if not text and not self._filler_spoken:
                 try:      # a quick lookup needs no filler; a slow one gets one short line
                     outcomes = await asyncio.wait_for(asyncio.shield(lookups), self._filler_after)
@@ -230,6 +235,7 @@ class TurnRunner:
             if not sentence or sentence.startswith("{") or sentence.startswith("["):
                 return
             if EXAMPLE_MARKER in sentence:           # the model borrowed a place from the worked examples
+                self._borrowed = True
                 return
             if _norm(sentence) in self._last_answer:   # never the last answer again, word for word
                 self._repeated = True
@@ -253,6 +259,7 @@ class TurnRunner:
                     await sink.quote(ref)
                 return
             if len(said) < MAX_SENTENCES:
+                self._timer.mark("first_sentence_written")       # before respelling: what the speller costs
                 if self._speller and self._hinglish and all_english(sentence):
                     sentence = await self._speller.to_hinglish(sentence)
                 elif self._speller:
@@ -290,4 +297,6 @@ class TurnRunner:
                 self._timer.mark("llm_first_text")
                 for sentence in splitter.feed(event.text):
                     await say(sentence)
+            if event.tool_calls:
+                self._timer.mark("tool_call")
             calls.extend(event.tool_calls)

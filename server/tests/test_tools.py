@@ -72,7 +72,7 @@ def call(name, **args):
 
 def test_tool_specs_are_well_formed():
     names = {t["function"]["name"] for t in TOOLS}
-    assert names == {"start_navigation", "search", "phone", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
+    assert names == {"start_navigation", "search", "phone", "ask_back", "add_stop", "trip_status", "set_mode", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory"}
     assert all(t["type"] == "function" and "parameters" in t["function"] for t in TOOLS)
 
 
@@ -457,3 +457,10 @@ async def test_a_search_can_be_somewhere_other_than_where_the_car_is():
     assert out.result["places"][0] == {"place_id": "lg", "name": "Lodhi Garden", "kind": "park",
                                        "area": "Lodhi Rd, New Delhi", "open_now": None, "rating": 4.6}
     assert out.result["near"] == "Delhi"
+
+
+async def test_asking_back_speaks_the_question_as_written():
+    toolbox, _ = box(StubNavigator())
+    out = await toolbox.run(call("ask_back", question="कुछ खाने का मन है या कहीं घूमने का?"))
+    assert out.say == "कुछ खाने का मन है या कहीं घूमने का?"
+    assert (await toolbox.run(call("ask_back", question=" "))).result["error"] == "invalid_arguments"

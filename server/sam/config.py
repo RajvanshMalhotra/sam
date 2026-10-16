@@ -33,5 +33,6 @@ class Settings(BaseSettings):
     wake_dir: str = "var/wake"
     laya_url: str = ""    # Laya tool-hint service (infra/hpc/laya/serve.py); empty → no hint, Evon alone
     eou_model_dir: str = ""  # the fine-tuned end-of-turn model (model.onnx, tokenizer.json); empty → the word rule only
+    open_model_dir: str = ""  # open-request classifiers, comma-separated dirs (model.onnx, tokenizer.json); empty → Evon decides when to ask
     swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable

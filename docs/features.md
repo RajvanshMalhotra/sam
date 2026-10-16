@@ -50,6 +50,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Chats back without a pointless lookup when you're just reacting | Live |
 | Picks the right first tool for 80 % of 96 hand-labelled Hinglish requests (Evon, as live; many misses need earlier context) | Measured 14 Oct |
 | One `search` for every place: Evon says *what* (and a town, if somewhere else); where it looks follows the journey: along the route while driving, around the car when parked or arrived (Maps and Swiggy together for food), around another town when asked. Fully right on 64 unseen Hinglish requests 67% → 86–91%; your real transcripts 89%, the same as before | Built |
+| Asks back when a request leaves out what kind of thing ("shaam ko kahin chalte hain" → "कुछ खाने का मन है या कहीं घूमने का?"): two fine-tuned MuRIL classifiers (~15 ms each, CPU, beside the hint) must both be sure, then Evon writes the question. Catches 33/40 open requests; asks by mistake on about 1.5% of clear ones, 0/30 real transcripts. A prompt rule, a worked example or Evon's own yes/no got 6–25% | Built |
 | What Sam notices each turn: time, driving / parked for N minutes / arrived, and the song playing (from the phone's media apps) | Built (music doesn't yet change choices measurably) |
 | Memories ride along with search results for Evon to choose with, never rewriting the search; picks the right result for the moment 64% (vegetarian 4–5/6, favourite chain 6/6, evening mood 0/6) | Built |
 | After arriving, the old route no longer steers "paas mein" searches | Built |

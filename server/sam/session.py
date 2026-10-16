@@ -19,6 +19,7 @@ from sam.protocol import (
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
+from sam.openreq import OpenRequest
 from sam.hint import ToolHint, hint_note
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
@@ -56,7 +57,7 @@ class Session:
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
-                 turn_end: TurnEnd | None = None, hint: ToolHint | None = None):
+                 turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -73,6 +74,7 @@ class Session:
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
         self._turn_end = turn_end or TurnEnd(None)
         self._hint = hint or ToolHint(None, "")
+        self._open_request = open_request or OpenRequest(None)
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
@@ -340,12 +342,16 @@ class Session:
             # search is folded in afterwards (ToolBox._tailored), and one their words point to ("pichli baar wala
             # dhaba") is asked for with what_i_remember. With memories in view, searches were tailored less (67% vs
             # 75%) and the tool was picked no better (94% both; 2026-10-15, three sets of 248 requests, mem_eval6).
-            hint = await self._hint.guess(text)
+            hint, is_open = await asyncio.gather(self._hint.guess(text), self._open_request.is_open(text))
+            self.timer.mark("hint")
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance
+                if is_open and not force:      # they want to do something, not what: Evon asks, in its own words
+                    log.info("open request: asking back")
+                    force = "ask_back"
                 self._tools.said_minutes = spoken_minutes(text) if force else None
                 self._tools.said_destination = going_to(text)
                 self._tools.said_text = text      # places they name, and stops they ask for, come from their words

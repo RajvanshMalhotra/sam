@@ -750,3 +750,21 @@ async def test_a_phone_action_is_sent_to_the_phone():
     sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
     assert sent and sent[0]["action"] == "timer" and sent[0]["seconds"] == 300
     await session.close()
+
+
+async def test_an_open_request_makes_sam_ask_back_and_a_clear_one_does_not():
+    # "shaam ko kahin chalte hain" went to a dhaba search; a sure "open" from the classifier makes Evon ask instead
+    from sam.openreq import OpenRequest
+    question = "कुछ खाने का मन है या कहीं घूमने का?"
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "ask_back", {"question": question})])],
+                   [LlmEvent(text="Chalo!")]])
+    session, wire = make(llm=llm, open_request=OpenRequest(None, scorer=lambda t: 0.87 if "kahin chal" in t else 0.02))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "shaam ko kahin chalte hain"}')
+    await session.idle()
+    assert question in spoken(wire)
+    assert llm.tool_choices[0] == "ask_back"
+    await session.handle_text('{"type": "debug.text", "text": "biryani khani hai"}')
+    await session.idle()
+    assert llm.tool_choices[1] is None
+    await session.close()

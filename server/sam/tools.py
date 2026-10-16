@@ -108,6 +108,14 @@ TOOLS: list[dict] = [
         "or what a place is known for. Answer in one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
+    # one question back instead of a guess: "shaam ko kahin chalte hain" went to a dhaba search (2026-10-16)
+    _fn("ask_back",
+        "Ask one short question back instead of guessing, when the request could mean quite different things (food, "
+        "a drive, a place to visit, something to do) and nothing about the trip, the time or the music settles it. "
+        "Not when they named a kind of place, a dish, a destination or something to know.",
+        {"question": {"type": "string", "description": "The question, in their language, offering a few choices that "
+                                                       "fit the moment, e.g. 'कुछ खाने का मन है या कहीं घूमने का?'"}},
+        ["question"]),
     # the phone's own apps, so an alarm rings even if Sam is closed
     _fn("phone",
         "Use the phone's own apps: set an alarm or a timer, add an event to the calendar, or save a note. A reminder "
@@ -289,6 +297,7 @@ class ToolBox:
             "start_navigation": self._start_navigation,
             "search": self._search,
             "phone": self._phone,
+            "ask_back": self._ask_back,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
@@ -468,6 +477,8 @@ class ToolBox:
         within = max(2, min(int(within_km or 15), 200))
         result: dict[str, Any] = {}
         navigate = None
+        # what Sam knows is read while Maps searches, then narrowed to this search's topic
+        known_facts = asyncio.create_task(self._memory.about(self._user(), set().union(*_MEMORY_TOPICS.values())))
         if not destination and self._nav.route is None:
             destination = self.said_destination
         if destination and not self._already_at(destination):
@@ -499,7 +510,7 @@ class ToolBox:
         if not need:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
             result["note"] = (result.get("note", "") + f" Maps knows names and kinds of place, not menus: don't "
                               f"say a place from Maps serves {what}.").strip()
-        facts = (await self._memory.about(self._user(), _MEMORY_TOPICS[topic]))[:5] if topic in _MEMORY_TOPICS else []
+        facts = [f for f in await known_facts if _MEMORY_TOPICS.get(topic, set()) & set(getattr(f, "topics", ()))][:5]
         # Read out as a list, the results ignored a vegetarian's diet 4 times in 6; with what Sam knows said in the
         # instruction, ahead of the list, 1 in 6 (2026-10-16, answer_eval)
         known_line = f"What you know about them: {' '.join(facts)} " if facts else ""
@@ -542,6 +553,12 @@ class ToolBox:
                 item["opens_at"] = r.opens_at
             restaurants.append({k: v for k, v in item.items() if v not in (None, [])})
         return restaurants
+
+    async def _ask_back(self, question: str) -> ToolOutcome:
+        question = (question or "").strip()
+        if not question:
+            return ToolOutcome({"error": "invalid_arguments"})
+        return ToolOutcome({"asked": question}, say=question)
 
     async def _phone(self, action: str, time: str | None = None, minutes: int | None = None,
                      text: str | None = None) -> ToolOutcome:
