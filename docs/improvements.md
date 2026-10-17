@@ -1,0 +1,173 @@
+# How Sam got better at understanding and answering
+
+A log of the improvements to Sam's understanding and answering (commits `1f9b6fb` to `5399bae`, 2026-10-14 to
+2026-10-17). Each entry gives the problem, its root cause, the fix and the measured result. The full tool audit
+is in [tool-inventory.md](tool-inventory.md), and the feature list is in [features.md](features.md).
+
+## How we worked
+
+**Root cause first.** Each symptom was traced to what Evon saw or could not do before anything was changed. Rules
+were added only where measurement showed nothing else worked. Phrase lists and keyword overrides were removed
+wherever Evon could decide by itself.
+
+**Measure on Hinglish Sam hasn't seen.** Every change was scored on held-out lines written the way Prisma transcribes
+speech: Latin letters, lowercase, casual spellings and the odd misheard word.
+
+| Eval | What it checks | Size |
+|---|---|---|
+| Real transcripts | Tool choice on real Prisma transcripts | 8 samples per line (3 was too noisy, ±7 points) |
+| Hand-written routing lines | Tool choice | 96 lines |
+| `intent_eval` | The tool, where to look and what to look for, in a journey state (driving, parked, arrived) | 89 requests: a dev split of 25 from the routing review and a test split of 64 new lines, judged only in aggregate |
+| `answer_eval` | Whether the reply picks the right result for the moment (diet, favourites, time, music) | 7 moments, 6–8 samples each |
+| Open-request hand set | Whether Sam asks back when it should | 40 open and 40 clear lines, written before any training data |
+| Regression run | Nothing else broke | 443 server tests and the Android unit tests |
+
+**The rules we kept to:**
+- Change one variable at a time.
+- Report results per stage and per category, not just overall.
+- Never tune on test-split lines one by one.
+- Replays use a fake-TTS test server, to spare the small Maps and Gnani quotas.
+
+## The improvements
+
+### 1. Evon picks the tool, with a hint (`1f9b6fb`)
+- **Problem:** keyword overrides routed requests by phrase, and broke on anything worded differently.
+- **Fix:** the overrides were removed. Evon picks the tool itself, and Laya, a small fine-tuned classifier, adds a
+  hint.
+- **Result:** keep the hint. Real transcripts are 90% with it and 83% without, and it takes 40–170 ms.
+
+### 2. Memories out of the main call (`39df3cb`)
+- **Problem:** memories in the main prompt pulled Evon toward the wrong tool.
+- **Fix:** Evon chooses the tool without seeing memories. Memories come in only after the tool is chosen.
+- **Result:** tool choice on the memory sets went from 97% to 99%, and irrelevant memories were ignored 98% of the
+  time (95% before).
+
+### 3. Read the request against the journey (`0d2e95d`)
+- **Problem:** the tool audit showed the search scope was tied to the kind of place. Road needs could only be searched
+  along the route and attractions only around the car, so "aage koi mandir aayega" had no tool that could answer it.
+  A finished route also kept steering searches.
+- **Fix:**
+  - One search taking what and where.
+  - A journey note each turn: driving, parked or arrived. A route counts as finished within 2 km of the
+    destination and stopped.
+  - Reminders for any place of a kind, not only places with the word in their name.
+- **Result** (`intent_eval`, fully right):
+
+  | Measure | Before | After |
+  |---|---|---|
+  | Test set | 67% | 84% |
+  | Dev set | 57% | 82% |
+  | Along the route | 53% | 85% |
+  | Around here | 73% | 99% |
+  | Monitoring ("batana jab…") | 36% | 79–83% |
+
+### 4. One search that follows the journey (`974d47d`)
+- **Problem:** three place tools overlapped, and Evon had to guess between them.
+- **Fix:** one `search(what, near?, within_km?, exclude?)`. The journey decides where it looks:
+  - **Driving:** along the route.
+  - **Parked 10+ minutes or arrived:** around the car, with Swiggy too for food.
+  - **`near` given:** around that town.
+
+  The `destination` field was dropped because Evon filled it and started routes nobody asked for. Facts on the
+  search's topic go in front of the results, instead of the old memory rewrite step.
+- **Also added:**
+  - Sam notices the time, the trip and the music playing.
+  - A watch list re-searches every 20 km and never repeats a place.
+  - A `phone` tool for alarms, timers, calendar entries and notes.
+- **Result:**
+
+  | Measure | Before | After |
+  |---|---|---|
+  | "Tell me when" requests | 83% | 97–100% |
+  | Food along the route | 17% | 100% |
+  | Searches in another town | 0–67% | 67–100% |
+  | Real transcripts | 89% | 89% |
+
+### 5. Asking back when a request is open (`5399bae`)
+- **Problem:** "shaam ko kahin chalte hain" got a guess, not a question.
+- **Root cause:** with thinking off, Evon cannot tell a vague request from a clear one. When asked a side "is this
+  clear?" question, its "yes" probability was 0.98 on vague lines and 0.99 on clear ones. Even with thinking on, it
+  agreed with hand labels on only 59–73 of 80 lines.
+
+  | What we tried first | Vague requests asked about |
+  |---|---|
+  | A prompt rule "ask if unclear" | 11%, and it cut searches on clear requests |
+  | A worked example | 11–17% |
+  | An `ask_back` tool alone | 25% |
+  | Evon's own yes/no | 0% or 100%, depending on the wording |
+
+- **Fix:** two MuRIL classifiers, trained on about 7k lines. The roughly 450 open lines were hand-picked from Evon's
+  candidates; the clear lines come from generated pools and Laya's labelled set.
+  - They run beside the hint, about 15 ms each on CPU.
+  - When both score at least 0.8, the turn is told to use `ask_back`, and Evon still writes the question itself.
+- **Result:**
+  - 33/40 open requests caught and 39/40 clear ones kept.
+  - Asked by mistake: 0/30 real transcripts and about 1.5% of clear lines overall.
+  - Live: "shaam ko kahin chalte hain" → "कुछ खाने का मन है या कहीं घूमने का?" in 0.43 s.
+  - Still missed: "bore ho raha hoon", "kidhar chalein", "aaj kya scene hai".
+
+### 6. The check before answering (`5399bae`)
+- **Memory check:** memories on the search's topic are fetched while Maps searches. They go in the instruction to
+  choose, ahead of the result list. Diet was respected 7/8 times and favourite chains 8/8.
+- **Fact check:**
+  - **The bug:** asked "petrol pump kahan hai", Evon sometimes recited a style sentence from its own prompt
+    ("IndianOil pump 0.4 km आगे है") without searching.
+  - **The cause:** the prompt's examples looked like real answers.
+  - **The fix:** every example sentence now carries a marker. Any reply that contains the marker is dropped, and the
+    turn is retried once with an instruction to look it up.
+- **Tried and dropped:**
+
+  | Approach | Result |
+  |---|---|
+  | A separate "pick the ids, then speak" step | 70%, +1 s, and it invented "Third Wave Coffee" |
+  | A "read of the moment" made in parallel | 64–69%, 1.8–14 s |
+  | Worked examples that choose with a reason | Invented facts ("Punjabi Tadka… pure veg") |
+  | Thinking on the answer step | 71%, but +3.5 s |
+
+  `answer_eval` stays at 62–71% whatever the variant, and the music's mood never changed a choice.
+
+## Where the time goes
+
+A search turn, live replay on a quiet GPU, timed from when they stop talking:
+
+| Step | Done at |
+|---|---|
+| Laya hint and the ask-back classifiers (in parallel) | 40–170 ms |
+| Evon's tool call | 330–800 ms |
+| Maps search done (memories fetched alongside) | 520–1,150 ms |
+| First sentence written | 1,040–1,670 ms |
+| Speech starts | about +350 ms |
+
+- The speller can add up to 300 ms to the first sentence.
+- The only free parallel window is about 0.7–1.2 s, before the search results arrive. It already holds the hint, the
+  classifiers and the memory fetch.
+- Thinking takes 3–14 s on the shared GPU, so it can't be hidden in that window. Thinking stays off for turns.
+
+## Listening and turn-taking
+
+- **Speech detection:** Silero VAD v5, run directly on the phone and the test page (the same model pipecat wraps). A
+  turn ends after 1 s of silence.
+- **End of turn:** our own MuRIL model plus a word rule decide whether a request is finished. On 80 test requests, it
+  answered 40/40 finished requests and held 36/40 mid-thought ones:
+
+  | Method | Finished, answered | Mid-thought, held |
+  |---|---|---|
+  | MuRIL model + word rule (shipped) | 40/40 | 36/40 |
+  | LiveKit's turn detector | 31/40 | 23/40 |
+
+- Pipecat's audio-based Smart Turn has not been measured.
+
+## Still open
+- Plain boredom phrases need more open-ended training lines.
+- The music's mood doesn't change which place Sam picks.
+- The first-sentence speller costs up to 300 ms.
+- Thinking would need a dedicated or less-shared GPU.
+- Not yet measured: pipecat's Smart Turn.
+- Not yet tested live: asking back on the phone and on the test page.
+
+## Where things live
+- **Server:** `server/sam/openreq.py` (ask-back classifiers), `server/sam/turn.py` (example-marker check), and
+  `server/sam/session.py` (parallel hint and classifiers, timing marks).
+- **Models on the HPC:** `~/research_1/models/` (`open_onnx`, `open_onnx3`, `eou_onnx`), set in `infra/hpc/env.sh`.
+- **Eval scripts:** `intent_eval.py`, `answer_eval.py`, `ask_eval.py`, `tool_eval.py` and the `open_*.py` training
+  scripts, in `~/research_1/evals` on the HPC.
