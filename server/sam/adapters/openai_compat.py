@@ -23,28 +23,30 @@ class OpenAICompatLlm:
 
     async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                      tool_choice: str | None = None) -> AsyncIterator[LlmEvent]:
-        kwargs: dict[str, Any] = {}
-        if tools:
-            kwargs["tools"] = tools
-        if tool_choice:
-            kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
-        stream = await self._client.chat.completions.create(
-            model=self._model,
-            messages=messages,
-            stream=True,
-            temperature=0.6,
-            top_p=0.95,
-            max_tokens=self._max_tokens,
-            extra_body={"chat_template_kwargs": {"enable_thinking": self._enable_thinking},
-                        **({"thinking_token_budget": self._thinking_budget}
-                           if self._enable_thinking and self._thinking_budget else {})},
-            **kwargs,
-        )
+        # The last, tool-less round only words what was found: thinking there planned another search it couldn't
+        # make, and said nothing at all (2026-10-17, convo eval).
+        async for event in self._stream(messages, tools, tool_choice, self._enable_thinking and bool(tools)):
+            yield event
+
+    async def _stream(self, messages, tools, tool_choice, think: bool) -> AsyncIterator[LlmEvent]:
+        stream = await self._open(messages, tools, tool_choice, think)
+        reasoned = 0
         partial: dict[int, dict[str, str]] = {}
         async for chunk in stream:
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
+            extra = delta.model_extra or {}
+            if extra.get("reasoning") or extra.get("reasoning_content"):
+                reasoned += 1
+                continue
+            if think and self._thinking_budget and reasoned >= self._thinking_budget - 1 and not partial:
+                # cut off at the budget, Evon carries on reasoning in the reply, and that would be spoken
+                # ("Starbucks, Indian Coffee House... Hmm. Maybe another search?"): this round again, no thinking
+                await stream.close()
+                async for event in self._stream(messages, tools, tool_choice, think=False):
+                    yield event
+                return
             if delta.content:
                 yield LlmEvent(text=delta.content)
             for tc in delta.tool_calls or []:
@@ -56,14 +58,36 @@ class OpenAICompatLlm:
                 if tc.function and tc.function.arguments:
                     slot["args"] += tc.function.arguments
         if partial:
-            calls = []
-            for index in sorted(partial):
-                slot = partial[index]
-                try:
-                    args = json.loads(slot["args"] or "{}")
-                    if not isinstance(args, dict):
-                        args = {"_invalid_json": slot["args"]}
-                except json.JSONDecodeError:
-                    args = {"_invalid_json": slot["args"]}
-                calls.append(ToolCall(id=slot["id"] or f"call_{index}", name=slot["name"], arguments=args))
-            yield LlmEvent(tool_calls=calls)
+            yield LlmEvent(tool_calls=_calls(partial))
+
+    async def _open(self, messages, tools, tool_choice, think: bool):
+        kwargs: dict[str, Any] = {}
+        if tools:
+            kwargs["tools"] = tools
+        if tool_choice:
+            kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
+        return await self._client.chat.completions.create(
+            model=self._model,
+            messages=messages,
+            stream=True,
+            temperature=0.6,
+            top_p=0.95,
+            max_tokens=self._max_tokens,
+            extra_body={"chat_template_kwargs": {"enable_thinking": think},
+                        **({"thinking_token_budget": self._thinking_budget} if think and self._thinking_budget else {})},
+            **kwargs,
+        )
+
+
+def _calls(partial: dict[int, dict[str, str]]) -> list[ToolCall]:
+    calls = []
+    for index in sorted(partial):
+        slot = partial[index]
+        try:
+            args = json.loads(slot["args"] or "{}")
+            if not isinstance(args, dict):
+                args = {"_invalid_json": slot["args"]}
+        except json.JSONDecodeError:
+            args = {"_invalid_json": slot["args"]}
+        calls.append(ToolCall(id=slot["id"] or f"call_{index}", name=slot["name"], arguments=args))
+    return calls

@@ -70,3 +70,44 @@ async def test_a_tool_can_be_required_by_name():
     assert body["tool_choice"] == {"type": "function", "function": {"name": "remind_before_stop"}}
     _ = [e async for e in llm.stream([{"role": "user", "content": "x"}], tools=tools)]
     assert "tool_choice" not in json.loads(seen[-1].content)
+
+
+def thinking_llm(*bodies: bytes, budget: int = 3) -> tuple[OpenAICompatLlm, list]:
+    seen: list = []
+    replies = list(bodies)
+
+    def handler(request):
+        seen.append(request)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=replies.pop(0))
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    return OpenAICompatLlm(base_url=BASE, api_key="k", model="model", http_client=client, enable_thinking=True,
+                           thinking_budget=budget), seen
+
+
+TOOLS = [{"type": "function", "function": {"name": "search", "parameters": {"type": "object"}}}]
+
+
+async def test_thinking_is_capped_and_never_spoken():
+    llm, seen = thinking_llm(sse({"reasoning": "They want a pump."}, {"content": "Pump 2 km आगे है।"}))
+    events = [e async for e in llm.stream([{"role": "user", "content": "petrol?"}], tools=TOOLS)]
+    assert [e.text for e in events] == ["Pump 2 km आगे है।"]
+    body = json.loads(seen[-1].content)
+    assert body["chat_template_kwargs"] == {"enable_thinking": True} and body["thinking_token_budget"] == 3
+
+
+async def test_the_last_round_without_tools_does_not_think():
+    # thinking there planned a search it couldn't make, and said nothing (2026-10-17)
+    llm, seen = thinking_llm(sse({"content": "Kuch nahi mila."}))
+    [e async for e in llm.stream([{"role": "user", "content": "dhaba?"}], tools=[])]
+    body = json.loads(seen[-1].content)
+    assert body["chat_template_kwargs"] == {"enable_thinking": False} and "thinking_token_budget" not in body
+
+
+async def test_a_round_cut_off_at_the_budget_is_asked_again_without_thinking():
+    # cut off mid-thought, Evon went on reasoning in the reply, which would have been spoken
+    cut = sse({"reasoning": "a"}, {"reasoning": "b"}, {"reasoning": "c"}, {"content": "Hmm, maybe another search"})
+    llm, seen = thinking_llm(cut, sse({"content": "Starbucks 0.3 km पर है।"}))
+    events = [e async for e in llm.stream([{"role": "user", "content": "coffee?"}], tools=TOOLS)]
+    assert [e.text for e in events] == ["Starbucks 0.3 km पर है।"]
+    assert json.loads(seen[-1].content)["chat_template_kwargs"] == {"enable_thinking": False}

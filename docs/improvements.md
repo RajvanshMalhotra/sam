@@ -126,6 +126,49 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
 
   `answer_eval` stays at 62–71% whatever the variant, and the music's mood never changed a choice.
 
+### 7. A conversation eval, and Evon thinks (`3da385d`)
+- **Problem:** one test session on the page (cafes in Delhi, Big Chill, a hotel in Vrindavan) broke in six ways that
+  none of our single-line sets caught. They check one request at a time, so follow-ups, corrections, mishearings,
+  counts and things Sam can't do were never tested together.
+- **How it is measured now:** `server/evals/convo.py` runs whole conversations through Sam's real session code: the
+  prompt, hint, ask-back, tools, retries, memory and speech queue. They run against a stand-in Maps and web
+  (`evals/world.py`), so no quota is spent.
+  - **Scenarios** (`evals/scenarios.py`): 21 conversations and 66 turns, written the way people talk to Sam (rambling
+    Hinglish, plain English, misheard words). They cover follow-ups ("three more", "doosra wala", "wahin chalo"),
+    corrections, counts ("top 3", "sirf ek"), prices and booking, things Sam can't do, SOS, phone jobs, memory, late
+    night and driving.
+  - **Checks on every reply:** that it answers, invents no place, price or distance, doesn't narrate ("let me
+    check"), uses the user's language and stays short.
+  - **Each turn also says what a good reply must do,** loosely enough that a question back passes where it fits.
+- **Root causes it found and fixed:**
+
+  | Failure | Cause | Fix |
+  |---|---|---|
+  | "three more" returned the same five, then nothing | `exclude` was matched against names; Evon passes place_ids | Exclude by place_id too |
+  | "mujhe star bucks jaana hai" → "Starbucks नहीं मिला" | A route to the words they said ("star bucks") failed and took the search down with it | A failed route never sinks the search |
+  | Silence after three searches | The last round removed the tools without saying why; Evon answered nothing | The last round says "answer now from what you found" |
+  | English questions answered in Hindi | "Reply in English" was buried in a Hinglish prompt | The turn's note says they spoke English |
+  | "Top five cafes" → two | The results' instruction said "one or two" | As many as they asked for, else one or two |
+  | "Price compare karo" → "I can't" | Web search didn't mention prices | Web search covers prices, rates and where to book |
+  | "Route to India Gate" in Hindi for an English speaker | Fixed confirmations were Hindi only | An English version of each |
+
+- **Thinking, measured on the same 66 turns (3 runs each):**
+
+  | | Turns right | First sentence (one user) |
+  |---|---|---|
+  | Before the fixes, thinking off | 70% | 0.9 s |
+  | Fixes, thinking off | 75% | 0.9 s |
+  | Fixes, thinking on (256 tokens) | **81–84%** | **2.2 s** (90th 3.0 s) |
+
+  Before the fixes, thinking gained only 2 points: the broken tools around it hid what it could do. After them,
+  thinking fixed the things Sam can't do (12/12 vs 3/12), hotel prices (3/3 vs 0/3), Big Chill and "top 3".
+  It is now on for the turn only. vLLM 0.31's `thinking_token_budget` caps it at 256 tokens, and the speller,
+  search-topic and barge-in calls stay fast. The turn timeout is 25 s with thinking. Two traps found on the way:
+  - **The last, tool-less round** thought "let's search again", couldn't, and said nothing. It no longer thinks;
+    its only job is to say what was found.
+  - **Thinking cut off at the cap** went on in the reply ("Hmm, maybe another search…"), which would be spoken. A
+    round that reaches the cap is asked again without thinking. Empty replies went from 6 to 1 in 198.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:
@@ -141,7 +184,8 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
 - The speller can add up to 300 ms to the first sentence.
 - The only free parallel window is about 0.7–1.2 s, before the search results arrive. It already holds the hint, the
   classifiers and the memory fetch.
-- Thinking takes 3–14 s on the shared GPU, so it can't be hidden in that window. Thinking stays off for turns.
+- Unlimited thinking took 3–14 s on the shared GPU. With a 256-token cap it adds about 1.3 s for one user, and it is
+  on for turns since `3da385d`.
 
 ## Listening and turn-taking
 
@@ -161,7 +205,9 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
 - Plain boredom phrases need more open-ended training lines.
 - The music's mood doesn't change which place Sam picks.
 - The first-sentence speller costs up to 300 ms.
-- Thinking would need a dedicated or less-shared GPU.
+- Turns still failing in the conversation eval: asking back with family ("bachhon ke saath kahin chalein"), a
+  place they have already been to suggested again, "coal" acted on, and "book kar do" adding a stop.
+- Thinking time could be hidden by running a fast call's searches while the thinking call decides.
 - Not yet measured: pipecat's Smart Turn.
 - Not yet tested live: asking back on the phone and on the test page.
 
@@ -169,5 +215,8 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
 - **Server:** `server/sam/openreq.py` (ask-back classifiers), `server/sam/turn.py` (example-marker check), and
   `server/sam/session.py` (parallel hint and classifiers, timing marks).
 - **Models on the HPC:** `~/research_1/models/` (`open_onnx`, `open_onnx3`, `eou_onnx`), set in `infra/hpc/env.sh`.
+- **Conversation eval:** `server/evals/` (`convo.py`, `scenarios.py`, `world.py`). Run from `server/` on the HPC:
+  `uv run python evals/convo.py <label> 3`, with `THINK=256` for thinking; `--rescore <file.jsonl>` scores a saved
+  run again.
 - **Eval scripts:** `intent_eval.py`, `answer_eval.py`, `ask_eval.py`, `tool_eval.py` and the `open_*.py` training
   scripts, in `~/research_1/evals` on the HPC.
