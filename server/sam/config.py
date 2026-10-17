@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     llm_api_key: str = "not-needed"
     llm_model: str = "model"
     use_echo_llm: bool = False
+    # Evon thinks before each turn's answer, up to this many tokens; 0 = no thinking. On 66 real-style conversation
+    # turns: 84% right with 256 vs 75% without; first sentence 2.2 s vs 0.9 s for one user (2026-10-17, convo eval)
+    llm_thinking_budget: int = 0
     fake_transcript: str = ""  # dev only: what FakeStt "hears" when no Gnani key is set
     gnani_api_key: str = ""     # one key for Prisma STT and Timbre TTS; empty → stand-ins
     gnani_daily_call_limit: int = 1000  # runaway guard: ~₹0.18 a call, 5k credits (2026-10-13) → ≥27 days at the cap

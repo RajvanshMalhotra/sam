@@ -18,4 +18,5 @@ export SAM_MODELS="$HOME/research_1/models"   # small fine-tuned models, kept of
 export SAM_EOU_MODEL_DIR="$SAM_MODELS/eou_onnx"   # fine-tuned MuRIL end-of-turn model; missing → the word rule alone
 # two fine-tuned MuRIL open-request classifiers; both must be sure before Sam asks back. Missing → Evon decides
 export SAM_OPEN_MODEL_DIR="$SAM_MODELS/open_onnx,$SAM_MODELS/open_onnx3"
+export SAM_LLM_THINKING_BUDGET=256   # Evon thinks before answering: 84% vs 75% of turns right, ~1.3 s more
 export SAM_LAYA_URL="http://localhost:8002"   # Laya tool hints (infra/hpc/laya/serve.py, tmux sam-laya); down → no hint

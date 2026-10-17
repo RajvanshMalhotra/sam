@@ -65,7 +65,8 @@ TOOLS: list[dict] = [
          # no destination field: Evon filled it for "Chandigarh mein hotel" and started a route there (2026-10-16);
          # "Delhi ja raha hoon, raaste mein dhabe" still starts the route, from their own words (said_destination)
          "exclude": {"type": "array", "items": {"type": "string"},
-                     "description": "Places they have already been to or turned down"}},
+                     "description": "Places to leave out, by name or place_id: ones they have been to, turned "
+                                    "down, or already heard from you ('three more')"}},
         ["what"]),
     _fn("add_stop",
         "Add a place from search as a stop on the route. Call only after the user said yes.",
@@ -105,7 +106,8 @@ TOOLS: list[dict] = [
         ["id"]),
     _fn("web_search",
         "Search the web for anything Maps can't answer: news, cricket scores, weather, facts, opening hours, events, "
-        "or what a place is known for. Answer in one or two spoken sentences.",
+        "prices and rates (hotel rooms, tickets, fuel) and where to book, or what a place is known for. Answer in "
+        "one or two spoken sentences.",
         {"query": {"type": "string", "description": "A short search query, e.g. 'India vs Australia score today'"}},
         ["query"]),
     # one question back instead of a guess: "shaam ko kahin chalte hain" went to a dhaba search (2026-10-16)
@@ -143,6 +145,7 @@ class ToolOutcome:
     mode: Mode | None = None
     quote: Reference | None = None
     say: str | None = None      # said as is, instead of Evon's wording (a reminder's minutes must be the ones set)
+    say_en: str | None = None   # the same for someone speaking English: "okay take me there" got Hindi (2026-10-17)
     phone: PhoneAction | None = None   # for the phone's own apps: alarm, timer, calendar, note
 
 
@@ -372,7 +375,15 @@ class ToolBox:
             return ToolOutcome(result, navigate=self._navigate())
         say = (f"{result['destination']} का रास्ता Maps में खोल दिया, {result['distance_km']} km, "
                f"लगभग {result['duration_minutes']} minute।")
-        return ToolOutcome(result, navigate=self._navigate(), say=say)
+        say_en = (f"Route to {result['destination']} is open in Maps: {result['distance_km']} km, about "
+                  f"{result['duration_minutes']} minutes.")
+        return ToolOutcome(result, navigate=self._navigate(), say=say, say_en=say_en)
+
+    async def _start_route_or_say_why(self, destination: str) -> ToolOutcome:
+        try:
+            return await self._start_navigation(destination)
+        except (RouteNotFound, httpx.HTTPError):
+            return ToolOutcome({"error": "destination_not_found", "destination": destination})
 
     async def _remind_before_stop(self, place_id: str | None = None, place: str | None = None,
                                   minutes_before: int = 5, destination: str | None = None,
@@ -384,7 +395,7 @@ class ToolBox:
         if not destination and self._nav.route is None:
             destination = self.said_destination
         if destination and not self._already_at(destination):
-            started = await self._start_navigation(destination)   # clears old reminders: a new trip
+            started = await self._start_route_or_say_why(destination)   # clears old reminders: a new trip
             result["route"], navigate = started.result, started.navigate
         found = []
         if place_id and not every:
@@ -408,17 +419,24 @@ class ToolBox:
             self._reminders[p.id] = minutes
         if watch and (every or not found):    # keep looking ahead: for each one, or until the first turns up
             self._watches.append(Watch(place, any_of_kind, minutes, self._nav.progress_km, once=not every))
-        route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if "route" in result else ""
+        started = "route" in result and "destination" in result["route"] and "error" not in result["route"]
+        route = f"{result['route']['destination']} का रास्ता शुरू कर दिया। " if started else ""
+        route_en = f"Route to {result['route']['destination']} started. " if started else ""
         if not found:
             result |= {"watching_for": place, "minutes_before": minutes, "note": "none on the route yet"}
             return ToolOutcome(result, navigate=navigate, say=f"{route}अभी रास्ते में कोई {place} नहीं दिखा, आगे "
-                                                               f"देखती रहूँगी और {minutes} minute पहले बता दूँगी।")
+                                                               f"देखती रहूँगी और {minutes} minute पहले बता दूँगी।",
+                               say_en=f"{route_en}No {place} on the route yet; I'll keep looking and tell you "
+                                      f"{minutes} minutes before one.")
         names = [speakable(p.name) for p in found]
         result |= {"will_remind": names if every else names[0], "minutes_before": minutes}
         if every:
-            return ToolOutcome(result, navigate=navigate, say=f"{route}रास्ते में हर {speakable(place.strip().title())} से "
-                                                               f"{minutes} minute पहले बता दूँगी।")
-        return ToolOutcome(result, navigate=navigate, say=f"{route}{names[0]} से {minutes} minute पहले बता दूँगी।")
+            kind = speakable(place.strip().title())
+            return ToolOutcome(result, navigate=navigate, say=f"{route}रास्ते में हर {kind} से {minutes} minute पहले "
+                                                               f"बता दूँगी।",
+                               say_en=f"{route_en}I'll tell you {minutes} minutes before every {kind} on the way.")
+        return ToolOutcome(result, navigate=navigate, say=f"{route}{names[0]} से {minutes} minute पहले बता दूँगी।",
+                           say_en=f"{route_en}I'll tell you {minutes} minutes before {names[0]}.")
 
     @property
     def watching(self) -> bool:
@@ -482,7 +500,8 @@ class ToolBox:
         if not destination and self._nav.route is None:
             destination = self.said_destination
         if destination and not self._already_at(destination):
-            started = await self._start_navigation(destination)
+            # "mujhe star bucks jaana hai": no route to "star bucks", but the search still finds Starbucks (2026-10-17)
+            started = await self._start_route_or_say_why(destination)
             result["route"], navigate = started.result, started.navigate
         if near and not self._in_town(near):
             if not (center := await self._locate(near)):
@@ -501,8 +520,10 @@ class ToolBox:
             if topic == "food" and (restaurants := await self._swiggy(what)):
                 result["restaurants"] = restaurants
             result["note"] = "km_away is straight from the car."
+        # by name ("kal Brahma Sarovar gaya") or by the place_id just read out ("three more", 2026-10-17)
         known = [_squash(x) for x in (exclude or []) if len(_squash(x)) >= 3]
-        places = [p for p in places if not any(k in _squash(p["name"]) for k in known)][:5]
+        places = [p for p in places if p["place_id"] not in (exclude or [])
+                  and not any(k in _squash(p["name"]) for k in known)][:5]
         restaurants = result.pop("restaurants", None)
         if not (places or restaurants):
             return ToolOutcome({**result, "places": [], "note": "nothing found; say so, or try once wider"},
@@ -514,8 +535,10 @@ class ToolBox:
         # Read out as a list, the results ignored a vegetarian's diet 4 times in 6; with what Sam knows said in the
         # instruction, ahead of the list, 1 in 6 (2026-10-16, answer_eval)
         known_line = f"What you know about them: {' '.join(facts)} " if facts else ""
-        result["choose"] = (f"{known_line}Suggest the one or two that suit them best right now, given that, the time "
-                            f"and the mood, and say why in a few words; don't read out the whole list.")
+        # "give me the top five cafes" got two: "one or two" won over their own number (2026-10-17, convo eval)
+        result["choose"] = (f"{known_line}Suggest the ones that suit them best right now, given that, the time and "
+                            f"the mood, and say why in a few words: as many as they asked for, else one or two; "
+                            f"don't read out the whole list.")
         result["places"] = places
         if restaurants:
             result["restaurants"] = restaurants

@@ -30,7 +30,7 @@ from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
-from sam.speller import Speller
+from sam.speller import Speller, all_english
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
@@ -49,6 +49,9 @@ RESUME_RETRY_S = 30.0
 _LATENCY_REPORT = object()
 
 
+ENGLISH_TURN = "They spoke English this time: answer in English."
+
+
 class Session:
     """One phone connection. Holds only in-memory turn state; the trip lives in the TripStore."""
 
@@ -57,7 +60,8 @@ class Session:
                  clock: Callable[[], float] = time.time, now: Callable[[], datetime] = datetime.now,
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
-                 turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None):
+                 turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
+                 turn_llm: LlmAdapter | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -82,7 +86,8 @@ class Session:
                               user=lambda: self.trip.user_id if self.trip else "")
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
-        self._runner = TurnRunner(llm, self._tools, self.timer, speller=Speller(llm))
+        # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
+        self._runner = TurnRunner(turn_llm or llm, self._tools, self.timer, speller=Speller(llm))
         self._audio: asyncio.Queue | None = None
         self._audio_bytes = 0
         self._stt_deadline: asyncio.Timeout | None = None
@@ -346,6 +351,8 @@ class Session:
             self.timer.mark("hint")
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
+            if all_english(text):   # the persona's "reply in English" lost to its Hinglish examples half the time
+                context += "\n" + ENGLISH_TURN
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance

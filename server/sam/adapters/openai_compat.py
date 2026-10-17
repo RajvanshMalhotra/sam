@@ -13,12 +13,13 @@ class OpenAICompatLlm:
 
     def __init__(self, base_url: str, api_key: str, model: str,
                  enable_thinking: bool = False, max_tokens: int = 300,
-                 http_client: httpx2.AsyncClient | None = None):
+                 http_client: httpx2.AsyncClient | None = None, thinking_budget: int | None = None):
         self._client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=10.0, max_retries=1,
                                    http_client=http_client)
         self._model = model
         self._enable_thinking = enable_thinking
         self._max_tokens = max_tokens
+        self._thinking_budget = thinking_budget   # vLLM ends the thinking after this many tokens
 
     async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                      tool_choice: str | None = None) -> AsyncIterator[LlmEvent]:
@@ -34,7 +35,9 @@ class OpenAICompatLlm:
             temperature=0.6,
             top_p=0.95,
             max_tokens=self._max_tokens,
-            extra_body={"chat_template_kwargs": {"enable_thinking": self._enable_thinking}},
+            extra_body={"chat_template_kwargs": {"enable_thinking": self._enable_thinking},
+                        **({"thinking_token_budget": self._thinking_budget}
+                           if self._enable_thinking and self._thinking_budget else {})},
             **kwargs,
         )
         partial: dict[int, dict[str, str]] = {}

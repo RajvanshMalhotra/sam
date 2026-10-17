@@ -395,6 +395,15 @@ async def test_places_they_have_been_to_are_left_out():
     assert [p["name"] for p in out.result["places"]] == ["Jyotisar"] and out.result["places"][0]["km_away"] == 8.4
 
 
+async def test_places_already_suggested_are_left_out_by_their_id():
+    # "three more": Evon passed the place_ids it had just read out, and got the same five again (2026-10-17)
+    sandoz = (Place("ChIJczQDUH_9DDkR", "Cafe Sandoz", (0.0, 0.0), 4.8, True, "CP, Delhi"), 0.3)
+    nav = VisitNavigator({"cafe": [sandoz, sight("Diggin", 4.1)]})
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("search", what="cafe", exclude=["ChIJczQDUH_9DDkR"]))
+    assert [p["name"] for p in out.result["places"]] == ["Diggin"]
+
+
 async def test_nothing_found_is_said_plainly():
     nav = VisitNavigator({"lake": [sight("Brahma Sarovar", 2.1)]})
     toolbox, _ = box(nav)
@@ -464,3 +473,25 @@ async def test_asking_back_speaks_the_question_as_written():
     out = await toolbox.run(call("ask_back", question="कुछ खाने का मन है या कहीं घूमने का?"))
     assert out.say == "कुछ खाने का मन है या कहीं घूमने का?"
     assert (await toolbox.run(call("ask_back", question=" "))).result["error"] == "invalid_arguments"
+
+
+class NoRouteThere(StubNavigator):
+    async def start(self, destination_text):
+        raise RouteNotFound(destination_text)
+
+
+async def test_a_route_that_cant_be_found_never_sinks_the_search():
+    # "mujhe star bucks jaana hai": no route to "star bucks", and the search for Starbucks failed with it (2026-10-17)
+    nav = NoRouteThere()
+    toolbox, _ = box(nav)
+    toolbox.said_destination = "star bucks"
+    out = await toolbox.run(call("search", what="Starbucks"))
+    assert out.result["route"]["error"] == "destination_not_found" and out.result["places"]
+
+
+async def test_a_route_is_confirmed_in_english_too():
+    toolbox, spawned = box(StubNavigator())
+    out = await toolbox.run(call("start_navigation", destination="Hubli"))
+    assert "का रास्ता" in out.say and out.say_en.startswith("Route to Hubli")
+    for coro in spawned:
+        coro.close()

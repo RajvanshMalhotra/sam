@@ -66,6 +66,7 @@ class Deps:
     hint: ToolHint | None = None
     corridor_km: float = 50.0
     access_token: str = "dev-token"
+    turn_llm: LlmAdapter | None = None   # the thinking one, for turns; None = llm
 
 
 def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter]:
@@ -121,6 +122,10 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             llm = EchoLlm() if settings.use_echo_llm else OpenAICompatLlm(
                 settings.llm_base_url, settings.llm_api_key, settings.llm_model)
             stt, tts = speech_adapters(settings, http)
+            budget = settings.llm_thinking_budget
+            turn_llm = OpenAICompatLlm(settings.llm_base_url, settings.llm_api_key, settings.llm_model,
+                                       enable_thinking=True, max_tokens=300 + budget, thinking_budget=budget
+                                       ) if budget > 0 and not settings.use_echo_llm else None
             app.state.deps = Deps(
                 stt=stt,
                 llm=llm,
@@ -138,6 +143,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 hint=ToolHint(http, settings.laya_url) if settings.laya_url else None,
                 corridor_km=settings.corridor_km,
                 access_token=settings.access_token,
+                turn_llm=turn_llm,
             )
             try:
                 yield
@@ -207,7 +213,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
-            food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request,
+            food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
+            turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
         )
         try:
             while True:

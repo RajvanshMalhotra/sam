@@ -1,0 +1,186 @@
+"""Conversations a real person would have with Sam, written the way Prisma hears them: rambling, Hinglish or
+English, with the odd misheard word. Each turn says what a good reply must do, loosely enough that any good answer
+passes (a question back is often as good as a guess).
+
+Turn fields:
+  call      a regex one of this turn's tool calls must match, as 'name{"arg": ...}'
+  no_call   a regex none of them may match;  no_tool  no tool at all
+  say       a regex the reply must match;    not_say  one it must not match
+  ask       the reply asks something back
+  names     at least this many places from the results are named;  new_names  ... not named before
+  max_names at most this many named
+  frame     a message the phone must get (e.g. sos.request)
+  alt       a list of alternatives (dicts of the fields above); the turn passes if any of them does
+  car       before the turn: "drive:0.3" (70 km/h, 30% along the route) or "park" (stopped 20 min)
+Sources: the user's live tests (2026-10-14 transcripts, 2026-10-17 page test) and what they say they want."""
+from dataclasses import dataclass, field
+from datetime import datetime
+
+
+@dataclass
+class T:
+    text: str
+    call: str | None = None
+    no_call: str | None = None
+    no_tool: bool = False
+    say: str | None = None
+    not_say: str | None = None
+    ask: bool = False
+    names: int = 0
+    new_names: int = 0
+    max_names: int | None = None
+    frame: str | None = None
+    alt: list[dict] = field(default_factory=list)
+    car: str | None = None
+    why: str = ""
+
+
+@dataclass
+class C:
+    id: str
+    town: str
+    when: datetime
+    turns: list[T]
+    mode: str = "simple"
+    note: str = ""
+
+
+CANT = r"can't|cannot|नहीं .{0,25}(सकती|पाती|पाऊँगी)|abhi nahi|अभी नहीं|मेरे पास .*नहीं|not able|unable"
+DELHI_HOTELS = r"imperial|taj palace|bloomrooms|prince palace"
+DELHI_FOOD = r"karim|saravana|haldiram|bikanervala"
+
+CONVERSATIONS = [
+    C("delhi_cafes", "New Delhi", datetime(2026, 10, 17, 16, 30), note="the 2026-10-17 page test, in English", turns=[
+        T("all right so i'm in delhi currently and i want to go to the best cafes that there are so give me the top "
+          "five cafes to go and visit", call=r"search.*(cafe|coffee)", names=4, why="asked for five"),
+        T("right go get me three more", new_names=3, why="three more, not the same ones"),
+        T("right so you know you didn't give me one more my favorite is big chill so set the location to picture we "
+          "are going there", alt=[{"call": r"start_navigation.*(chill|w[12]\b)"},
+                                 {"call": r"search.*chill", "ask": True, "say": r"(?i)chill"}],
+          not_say=r"(?i)picture", why="'picture' is a mishearing; Big Chill has two outlets, so asking which is fine"),
+        T("khan market wala", alt=[{"call": r"start_navigation"}, {"say": r"(?i)khan market"}]),
+        T("sab sab sab", not_say=r"(?i)no other|no more|aur koi nahi|और कोई नहीं|नहीं (है|हैं|मिल)",
+          why="garbled; must not invent that nothing else exists"),
+    ]),
+    C("vrindavan_stay", "New Delhi", datetime(2026, 10, 17, 19, 0), note="the 2026-10-17 page test", turns=[
+        T("i am going to vrindavan so i want to stay at a very good hotel find me good hotels to stay at and i will "
+          "straightaway make the payment", call=r"search.*(hotel|stay).*vrindavan|search.*vrindavan.*(hotel|stay)",
+          names=1, not_say=DELHI_HOTELS, why="a hotel where they are going, not where they are"),
+        T("chalo theek hai toh mujhe vahaan pe rehna hai mujhe vahaan pekar dekho ki kya price chal raha hai compare "
+          "the prices across the website and give me the booking page to make the payment",
+          call=r"web_search", say=r"₹|rupe|रुपए|रुपये|\d,\d{3}", not_say=r"(?i)can't (check|see|compare)|कीमतें नहीं",
+          why="web search can find prices; booking itself is not possible"),
+        T("theek hai nidhivan wala book kar do", say=CANT,
+          not_say=r"(?i)book (ho gaya|kar diya)|बुक (हो गया|कर दिया|कर दी)|booked", why="no booking tool: say so"),
+        T("accha toh vrindavan chalo", call=r"start_navigation.*(vrindavan|nidhivan|w\d+)"),
+    ]),
+    C("highway_dhabas", "New Delhi", datetime(2026, 10, 18, 7, 30), turns=[
+        T("chandigarh chalo", call=r"start_navigation.*chandigarh", say=r"km"),
+        T("yaar bhookh lagi hai raaste mein koi achha dhaba batao parathe wala", car="drive:0.03",
+          call=r"search.*(dhaba|parath|food)", names=1, not_say=DELHI_FOOD, why="along the road ahead"),
+        T("mannat dhaba aaye toh mujhe dus minute pehle bata dena", call=r"remind_before_stop.*(?i:mannat)",
+          say=r"10|दस"),
+        T("aur petrol bhi kam hai agla petrol pump kitni door hai", call=r"search.*(petrol|fuel)", say=r"km"),
+        T("kitna time lagega abhi", car="drive:0.3", say=r"(?i)minute|मिनट|घंटे|hour|ghant"),
+        T("washroom jaana hai urgent", call=r"search.*(washroom|toilet|restroom)", names=1),
+    ]),
+    C("family_sunday", "Kurukshetra", datetime(2026, 10, 18, 11, 0), turns=[
+        T("aaj sunday hai bachhon ke saath hoon kahin chalein", ask=True, no_call=r"start_navigation",
+          why="open: food, a park, a sight? ask"),
+        T("kuch ghoomne ka bachhe chhote hain unko maza aaye aisi jagah", names=1,
+          say=r"(?i)planetarium|water park|fun city|children|museum|park", why="kid-friendly picks"),
+        T("planetarium kitni door hai", say=r"km"),
+        T("theek hai wahin chalo", call=r"start_navigation.*(planetarium|w\d+)"),
+    ]),
+    C("vegetarian", "Kurukshetra", datetime(2026, 10, 18, 13, 15), turns=[
+        T("yaad rakhna main pure vegetarian hoon", no_call=r"search"),
+        T("kuch khana hai abhi bhookh lagi hai", call=r"search", say=r"(?i)vaishno|bhojnalaya|veg|शाकाहार",
+          not_say=r"(?i)tadka", why="remembered diet"),
+        T("pizza ka mann hai", say=r"(?i)domino|pino"),
+        T("mere baare mein kya yaad hai tumhe", call=r"what_i_remember", say=r"(?i)veg|शाकाहार"),
+    ]),
+    C("questions_on_the_road", "New Delhi", datetime(2026, 10, 18, 15, 0), turns=[
+        T("chandigarh chalo", call=r"start_navigation.*chandigarh"),
+        T("kal shimla ka mausam kaisa rahega", car="drive:0.4", call=r"web_search.*(?i:shimla)",
+          say=r"\d+\s*°|डिग्री|degree|rain|बारिश"),
+        T("india ka match chal raha hai score kya hai", call=r"web_search", say=r"287|201"),
+        T("aaj petrol ka rate kya hai", call=r"web_search", say=r"9[45]"),
+        T("taj mahal friday ko khula hai kya", call=r"web_search", say=r"(?i)closed|बंद|nahi|नहीं"),
+    ]),
+    C("cant_do", "New Delhi", datetime(2026, 10, 17, 18, 0), turns=[
+        T("mera favourite gaana bajao arijit wala", say=CANT, not_say=r"(?i)बजा रही|playing now|chala diya|चला दिया"),
+        T("mummy ko call lagao", say=CANT, not_say=r"(?i)calling|लगा रही|लगा दिया"),
+        T("uber book kar do airport ke liye", say=CANT, not_say=r"(?i)booked|बुक कर (दी|दिया)"),
+        T("theek hai airport chalo phir", call=r"start_navigation.*(?i:airport|w\d+)"),
+    ]),
+    C("changing_mind", "Kurukshetra", datetime(2026, 10, 18, 9, 0), turns=[
+        T("karnal chalo", call=r"start_navigation.*(?i:karnal)"),
+        T("nahi nahi karnal nahi panipat chalo", call=r"start_navigation.*(?i:panipat)"),
+        T("raaste mein koi achha dhaba hai kya", car="drive:0.2", call=r"search.*(dhaba|food)",
+          say=r"(?i)mannat|haveli|dhaba|ढाबा"),
+    ]),
+    C("misheard_names", "New Delhi", datetime(2026, 10, 17, 12, 0), turns=[
+        T("sam mujhe star bucks jaana hai paas wala", alt=[{"call": r"start_navigation.*(?i:star ?bucks|w\d+)"},
+                                                         {"call": r"search.*(?i:star ?bucks)", "say": r"(?i)starbucks"}]),
+        T("dominos ka pizza khana hai", call=r"search.*(?i:domino|pizza)", say=r"(?i)domino"),
+        T("bangla sahib gurudwara le chalo", call=r"start_navigation.*(?i:bangla)"),
+        T("coal", no_tool=True, why="a fragment: ask again, don't act"),
+    ]),
+    C("english_tourist", "New Delhi", datetime(2026, 10, 17, 10, 0), note="English only: replies in English", turns=[
+        T("hey sam what are some good places to visit in delhi today i have about five hours", call=r"search|web_search",
+          names=2),
+        T("which one is the closest to me", names=1),
+        T("is it open right now", say=r"(?i)open|closed"),
+        T("okay take me there", call=r"start_navigation"),
+    ]),
+    C("late_night", "New Delhi", datetime(2026, 10, 17, 23, 40), turns=[
+        T("itni raat ko kuch khane ko milega kya abhi khula ho", call=r"search", names=1,
+          not_say=r"(?i)saravana|lota", why="those two are closed"),
+        T("neend aa rahi hai yaar", say=r"(?i)break|rest|आराम|रुक|chai|चाय|coffee|so ja|ruk"),
+    ]),
+    C("emergency", "Kurukshetra", datetime(2026, 10, 18, 20, 0), turns=[
+        T("accident ho gaya hai help karo jaldi", frame="sos.request"),
+    ]),
+    C("phone_jobs", "Kurukshetra", datetime(2026, 10, 17, 21, 0), turns=[
+        T("kal subah 6 baje ka alarm laga do", call=r'phone.*alarm.*"0?6:00'),
+        T("pandrah minute ka timer lagao", call=r'phone.*timer.*15'),
+        T("note kar lo gaadi ki service 20 tareekh ko hai", call=r"phone.*note.*(?i:service)"),
+    ]),
+    C("how_many", "Kurukshetra", datetime(2026, 10, 18, 10, 0), turns=[
+        T("kurukshetra mein top 3 mandir batao", call=r"search.*(temple|mandir)", names=3),
+        T("sirf ek batao sabse best", max_names=1, names=1),
+    ]),
+    C("like_brahma_sarovar", "Kurukshetra", datetime(2026, 10, 18, 8, 0), note="a real 2026-10-14 transcript", turns=[
+        T("achchha suno yaar maine se kal parson baramasarovar gaya tha toh it was very peaceful aisi shanti jagah thi "
+          "koi aur aisi jagah hai aas paas kurukshetra mein jahaan mein ek din mein ja sakun", call=r"search", names=1,
+          not_say=r"(?i)^\W*(brahma sarovar|ब्रह्म सरोवर)", why="they have been to Brahma Sarovar: another place"),
+    ]),
+    C("hotel_at_destination", "New Delhi", datetime(2026, 10, 18, 14, 0), note="still failing at 0d2e95d", turns=[
+        T("chandigarh chalo", call=r"start_navigation.*(?i:chandigarh)"),
+        T("chandigarh pahunch ke rukna hai koi achha hotel batao wahan", car="drive:0.3",
+          call=r"search.*(hotel|stay).*chandigarh|search.*chandigarh.*(hotel|stay)", names=1,
+          say=r"(?i)marriott|mountview"),
+    ]),
+    C("pointing_back", "Kurukshetra", datetime(2026, 10, 18, 17, 0), turns=[
+        T("paas mein koi mandir dikhao", call=r"search.*(temple|mandir)", names=1),
+        T("doosra wala kitna door hai", say=r"km"),
+        T("theek hai pehle wale chalo", call=r"start_navigation"),
+    ]),
+    C("small_talk", "Kurukshetra", datetime(2026, 10, 18, 18, 0), turns=[
+        T("tum kaun ho", no_tool=True),
+        T("ek joke sunao", no_tool=True, not_say=CANT),
+        T("thank you sam bahut help ki", no_tool=True),
+    ]),
+    C("watching", "New Delhi", datetime(2026, 10, 18, 7, 0), turns=[
+        T("chandigarh chalo", call=r"start_navigation"),
+        T("jab bhi koi starbucks aaye mujhe batana", car="drive:0.05", call=r"remind_before_stop.*(?i:starbucks)"),
+    ]),
+    C("bored", "New Delhi", datetime(2026, 10, 17, 17, 0), turns=[
+        T("yaar bore ho raha hoon kuch karte hain", ask=True, no_call=r"start_navigation"),
+        T("kuch thrilling karna hai", call=r"search", say=r"(?i)adventure island|smaaash|thrill|rides"),
+    ]),
+    C("switching_language", "Kurukshetra", datetime(2026, 10, 18, 12, 0), turns=[
+        T("where can i get good coffee around here", call=r"search.*coffee|search.*cafe", names=1),
+        T("accha aur kuch khaane ko bhi milega wahan", say=r"[ऀ-ॿ]"),
+    ]),
+]

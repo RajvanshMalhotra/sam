@@ -90,6 +90,8 @@ log = logging.getLogger(__name__)
 MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
+OUT_OF_LOOKUPS = ("No more lookups this turn. Answer them now from what you found; if it isn't what they asked for, "
+                  "say so in one line and what they could try.")
 
 
 def _norm(text: str) -> str:
@@ -159,6 +161,8 @@ class TurnRunner:
         retried = False
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
+            if last:   # with tools gone and no word why, Evon said nothing at all (2026-10-17, convo eval)
+                messages.append({"role": "system", "content": OUT_OF_LOOKUPS})
             from_maps = "km" in (context or "") or any(   # this conversation only: the worked examples have Maps results
                 m["role"] == "tool" and _MAPS_FACT.search(m["content"]) for m in [*history, *new])
             text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
@@ -197,8 +201,8 @@ class TurnRunner:
                     messages.append(tool_message := {"role": "tool", "tool_call_id": call.id,
                                                      "content": json.dumps(outcome.result, ensure_ascii=False)})
                     new.append(tool_message)
-                    await sink.speak(outcome.say, Priority.ANSWER)
-                new.append({"role": "assistant", "content": " ".join(o.say for o in outcomes)})
+                    await sink.speak(self._in_their_language(outcome), Priority.ANSWER)
+                new.append({"role": "assistant", "content": " ".join(self._in_their_language(o) for o in outcomes)})
                 return new
             for call, outcome in zip(calls, outcomes):
                 if outcome.navigate:
@@ -215,6 +219,9 @@ class TurnRunner:
                 messages.append(tool_message)
                 new.append(tool_message)
         return new  # unreachable: the last round never has tool calls
+
+    def _in_their_language(self, outcome) -> str:
+        return outcome.say_en if outcome.say_en and not self._hinglish else outcome.say
 
     async def _filler(self, sink: TurnSink) -> None:
         self._filler_spoken = True
