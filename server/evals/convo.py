@@ -3,7 +3,7 @@ queue) against the stand-in world in world.py. Every reply is checked against it
 rules any reply must keep: answer, invent nothing, no "let me check", the user's language, short enough.
 
     cd server && uv run python evals/convo.py <label> [runs per conversation] [conversation ids...]
-Env: THINK=<tokens> turns thinking on, capped at that many thinking tokens; MEM=0 runs without memory; OUT=<file.jsonl>.
+Env: THINK=<tokens> turns thinking on, capped at that many thinking tokens; EARLY=1 starts guessed lookups early; MEM=0 runs without memory; OUT=<file.jsonl>.
 Needs the HPC services: vLLM (Evon), Laya hint, embeddings (for memory)."""
 import asyncio
 import difflib
@@ -153,7 +153,7 @@ async def run_conversation(conv: C, http: httpx.AsyncClient, settings: Settings,
                       navigator=Navigator(routes, places, settings.corridor_km, clock=sim.clock), clock=sim.clock,
                       now=sim.now, search=web, memory=memory, food=None, turn_timeout=90 if THINK else 15,
                       hint=ToolHint(http, settings.laya_url) if settings.laya_url else None, open_request=open_req,
-                      turn_llm=turn_llm)
+                      turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1")
     turn_calls: list[tuple[str, dict, dict]] = []
     real_run = session._tools.run
 
@@ -309,6 +309,7 @@ async def main():
     logging.basicConfig(level=logging.WARNING)
     for name in ("sam", "httpx", "httpx2", "mem0"):
         logging.getLogger(name).setLevel(logging.ERROR)
+    logging.getLogger("sam.turn").setLevel(logging.INFO)   # "early lookups: N used, M not needed"
     label = sys.argv[1] if len(sys.argv) > 1 else "run"
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 2
     only = set(sys.argv[3:])

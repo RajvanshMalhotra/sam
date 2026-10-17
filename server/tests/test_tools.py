@@ -495,3 +495,12 @@ async def test_a_route_is_confirmed_in_english_too():
     assert "का रास्ता" in out.say and out.say_en.startswith("Route to Hubli")
     for coro in spawned:
         coro.close()
+
+
+def test_only_lookups_that_change_nothing_may_start_early():
+    toolbox, _ = box(StubNavigator())
+    assert toolbox.harmless(call("search", what="cafe")) and toolbox.harmless(call("web_search", query="score"))
+    assert not toolbox.harmless(call("start_navigation", destination="Hubli"))
+    assert not toolbox.harmless(call("remind_before_stop", place="Starbucks"))
+    toolbox.said_destination = "Delhi"          # "Delhi ja raha hoon, dhaba batao": this search starts the route
+    assert not toolbox.harmless(call("search", what="dhaba"))

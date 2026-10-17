@@ -61,7 +61,7 @@ class Session:
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
-                 turn_llm: LlmAdapter | None = None):
+                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -87,7 +87,8 @@ class Session:
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
-        self._runner = TurnRunner(turn_llm or llm, self._tools, self.timer, speller=Speller(llm))
+        self._runner = TurnRunner(turn_llm or llm, self._tools, self.timer, speller=Speller(llm),
+                                  early=llm if turn_llm and early_lookups else None)   # lookups start while it thinks
         self._audio: asyncio.Queue | None = None
         self._audio_bytes = 0
         self._stt_deadline: asyncio.Timeout | None = None

@@ -394,3 +394,62 @@ async def test_a_sentence_borrowed_from_the_examples_is_never_said_and_is_looked
     await runner(llm, tools).run("SYS", [], "petrol pump kahan hai", sink)
     assert sink.spoken == ["बस 40 minute और।"]
     assert "from the examples" in llm.received[1][-1]["content"]
+
+
+class ThinkingLlm(FakeLlm):
+    """Thinks before it answers: its first event comes only after a pause."""
+    def __init__(self, replies, pause=0.05):
+        super().__init__(replies)
+        self.pause = pause
+
+    async def stream(self, messages, tools, tool_choice=None):
+        await asyncio.sleep(self.pause)
+        async for event in super().stream(messages, tools, tool_choice):
+            yield event
+
+
+class HarmlessToolBox(StubToolBox):
+    def harmless(self, call):
+        return call.name in ("search", "web_search")
+
+
+def early_runner(llm, early, toolbox):
+    return TurnRunner(llm, toolbox, TurnTimer(), early=early)
+
+
+async def test_lookups_start_while_evon_thinks_and_are_not_run_twice():
+    search = ToolCall("t1", "search", {"what": "cafe", "near": "Delhi"})
+    llm = ThinkingLlm([[LlmEvent(tool_calls=[search])], [LlmEvent(text="Cafe Sandoz 0.3 km.")]])
+    early = FakeLlm([[LlmEvent(tool_calls=[ToolCall("e1", "search", {"near": "delhi ", "what": "Cafe"})])]])
+    tools = HarmlessToolBox({"search": ToolOutcome({"places": [{"name": "Cafe Sandoz", "km_away": 0.3}]})})
+    sink = RecordingSink()
+    new = await early_runner(llm, early, tools).run("SYS", [], "best cafes in delhi", sink)
+    assert tools.calls == ["search"]                       # started early, used once
+    assert new[2]["tool_call_id"] == "t1" and sink.spoken == ["Cafe Sandoz 0.3 km."]
+
+
+async def test_a_lookup_evon_did_not_ask_for_is_never_used():
+    llm = ThinkingLlm([[LlmEvent(tool_calls=[ToolCall("t1", "web_search", {"query": "Nidhivan hotel price"})])],
+                   [LlmEvent(text="₹3,950 on Booking.com.")]])
+    early = FakeLlm([[LlmEvent(tool_calls=[ToolCall("e1", "search", {"what": "hotel"})])]])
+    tools = HarmlessToolBox({"search": ToolOutcome({"places": []}),
+                             "web_search": ToolOutcome({"results": [{"snippet": "₹3,950"}]})})
+    new = await early_runner(llm, early, tools).run("SYS", [], "price compare karo", RecordingSink())
+    assert [m["tool_call_id"] for m in new if m["role"] == "tool"] == ["t1"]
+    assert "₹3,950" in new[2]["content"]
+
+
+async def test_lookups_that_change_something_wait_for_evon():
+    llm = ThinkingLlm([[LlmEvent(tool_calls=[ToolCall("t1", "start_navigation", {"destination": "Hubli"})])],
+                   [LlmEvent(text="Chalo.")]])
+    early = FakeLlm([[LlmEvent(tool_calls=[ToolCall("e1", "start_navigation", {"destination": "Hubli"})])]])
+    tools = HarmlessToolBox({"start_navigation": ToolOutcome({"ok": 1})})
+    await early_runner(llm, early, tools).run("SYS", [], "hubli chalo", RecordingSink())
+    assert tools.calls == ["start_navigation"]                   # once, and only when Evon asked
+
+
+def test_a_web_search_in_other_words_order_is_the_same_lookup():
+    from sam.turn import _same_lookup
+    a = ToolCall("a", "web_search", {"query": "nidhivan sarovar portico price vrindavan"})
+    b = ToolCall("b", "web_search", {"query": "Nidhivan Sarovar Portico Vrindavan price"})
+    assert _same_lookup(a) == _same_lookup(b)

@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Evon thinks before each turn's answer, up to this many tokens; 0 = no thinking. On 66 real-style conversation
     # turns: 84% right with 256 vs 75% without; first sentence 2.2 s vs 0.9 s for one user (2026-10-17, convo eval)
     llm_thinking_budget: int = 0
+    # while the turn thinks, a quick call guesses the lookups and starts them. Off: on the conversation eval only
+    # about 1 guess in 3 was what Evon then asked for, no gain showed in the median, and each miss costs a Maps call
+    early_lookups: bool = False
     fake_transcript: str = ""  # dev only: what FakeStt "hears" when no Gnani key is set
     gnani_api_key: str = ""     # one key for Prisma STT and Timbre TTS; empty → stand-ins
     gnani_daily_call_limit: int = 1000  # runaway guard: ~₹0.18 a call, 5k credits (2026-10-13) → ≥27 days at the cap

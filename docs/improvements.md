@@ -169,6 +169,23 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
   - **Thinking cut off at the cap** went on in the reply ("Hmm, maybe another search…"), which would be spoken. A
     round that reaches the cap is asked again without thinking. Empty replies went from 6 to 1 in 198.
 
+### 8. Lookups started while Evon thinks (built, off)
+- **Idea:** while the thinking call decides (1–2 s), a quick call with thinking off guesses the lookups, and those
+  start at once. A lookup Evon then asks for too is already done. Only lookups that change nothing run early: a
+  search (unless it starts a route), the web, trip status, memory. `EarlyLookups` in `server/sam/turn.py`.
+- **Measured** on the conversation eval:
+
+  | | Turns right | Guesses Evon also asked for | First sentence, median |
+  |---|---|---|---|
+  | Without | 81% | – | 4.1 s (6 at once) / 1.2 s (one user) |
+  | With | 79% | 31 of 90 | 4.3 s (6 at once) / 1.6 s (one user) |
+
+- **Why it doesn't pay:** the two calls agree on what to look for but not the details. The radius differs (100 vs
+  150 km), or the thinking call adds the car's own town as `near`. Each miss is an extra Maps call against a small
+  quota. It stays behind `SAM_EARLY_LOOKUPS`, off.
+- **Found on the way:** on the highway, the thinking call sometimes searches "agla petrol pump" around the
+  destination (`near: "chandigarh", within_km: 300`) instead of along the road.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:

@@ -132,10 +132,56 @@ def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
     return message
 
 
+def _same_lookup(call: ToolCall) -> str:
+    """'search{"what": "Cafe", "near": "delhi "}' and 'search{"near": "Delhi", "what": "cafe"}' are one lookup."""
+    args = {k: " ".join(v.casefold().split()) if isinstance(v, str) else v
+            for k, v in call.arguments.items() if v not in (None, "", [])}
+    if call.name == "web_search" and isinstance(args.get("query"), str):   # same words, any order
+        args["query"] = " ".join(sorted(set(args["query"].split())))
+    return call.name + json.dumps(args, sort_keys=True, ensure_ascii=False)
+
+
+class EarlyLookups:
+    """While Evon thinks (1-2 s), a quick call without thinking guesses the lookups, and those start at once: a
+    lookup Evon then asks for too is ready, or nearly. Only lookups that change nothing run early (a search, the
+    web, trip status, memory); a route, a reminder, a stop or a phone action waits for Evon's own decision."""
+
+    def __init__(self, llm: LlmAdapter, toolbox: ToolBox, messages: list[dict[str, Any]]):
+        self._toolbox = toolbox
+        self._started: dict[str, asyncio.Task] = {}
+        self.used = 0
+        self._asked: list[str] = []
+        self._guess = asyncio.create_task(self._start(llm, list(messages)))
+
+    async def _start(self, llm: LlmAdapter, messages: list[dict[str, Any]]) -> None:
+        async for event in llm.stream(messages, TOOLS):
+            for call in event.tool_calls:
+                if self._toolbox.harmless(call):
+                    self._started.setdefault(_same_lookup(call), asyncio.create_task(self._toolbox.run(call)))
+
+    async def run(self, call: ToolCall):
+        task = self._started.pop(_same_lookup(call), None)
+        self._asked.append(_same_lookup(call)[:80])
+        if task is None:
+            return await self._toolbox.run(call)
+        self.used += 1
+        return await task
+
+    def close(self) -> None:
+        if self.used or self._started:
+            log.info("early lookups: %d used, %d not needed; guessed %s, asked %s", self.used, len(self._started),
+                     [k[:80] for k in self._started], self._asked)
+        self._guess.cancel()
+        for task in self._started.values():   # guessed, but not what Evon wanted
+            task.cancel()
+
+
 class TurnRunner:
     def __init__(self, llm: LlmAdapter, toolbox: ToolBox, timer: TurnTimer, max_tool_rounds: int = 3,
-                 first_output_deadline_s: float = 1.5, speller: Speller | None = None, filler_after_s: float = 1.0):
+                 first_output_deadline_s: float = 1.5, speller: Speller | None = None, filler_after_s: float = 1.0,
+                 early: LlmAdapter | None = None):
         self._llm = llm
+        self._early = early   # a quick, unthinking model that starts lookups while llm thinks
         self._filler_after = filler_after_s
         self._next_filler = 0
         self._speller = speller
@@ -165,10 +211,20 @@ class TurnRunner:
                 messages.append({"role": "system", "content": OUT_OF_LOOKUPS})
             from_maps = "km" in (context or "") or any(   # this conversation only: the worked examples have Maps results
                 m["role"] == "tool" and _MAPS_FACT.search(m["content"]) for m in [*history, *new])
-            text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
-                                                   tools=[] if last else TOOLS,
-                                                   tool_choice=force_tool if round_no == 0 else None,
-                                                   from_maps=from_maps)
+            forced = force_tool if round_no == 0 else None
+            early = EarlyLookups(self._early, self._toolbox, messages) if self._early and not last and not forced \
+                else None
+            try:
+                text, calls = await self._stream_round(messages, sink, watch_deadline=round_no == 0,
+                                                       tools=[] if last else TOOLS, tool_choice=forced,
+                                                       from_maps=from_maps)
+            except BaseException:
+                if early:
+                    early.close()
+                raise
+            if early and not calls:   # an answer, or a retry: nothing early is needed
+                early.close()
+                early = None
             if last:
                 calls = []  # a model that still asks for tools is ignored, so history stays valid
             assistant = _assistant_message(text, calls)
@@ -182,7 +238,9 @@ class TurnRunner:
                 continue
             if not calls:
                 return new
-            lookups = asyncio.gather(*(self._toolbox.run(c) for c in calls))
+            lookups = asyncio.gather(*((early or self._toolbox).run(c) for c in calls))
+            if early:
+                lookups.add_done_callback(lambda _, e=early: e.close())
             lookups.add_done_callback(lambda _: self._timer.mark("tools_done"))
             if not text and not self._filler_spoken:
                 try:      # a quick lookup needs no filler; a slow one gets one short line

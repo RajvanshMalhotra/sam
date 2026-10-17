@@ -311,6 +311,16 @@ class ToolBox:
             "forget_memory": self._forget_memory,
         }
 
+    def harmless(self, call: ToolCall) -> bool:
+        """Only reads: safe to start before Evon has decided (TurnRunner's early lookups). A search can start the
+        route to where they said they're going, so that one waits."""
+        if call.name in ("web_search", "trip_status", "what_i_remember"):
+            return True
+        if call.name == "search":
+            going = self.said_destination if self._nav.route is None else None
+            return not call.arguments.get("destination") and not (going and not self._already_at(going))
+        return False
+
     async def run(self, call: ToolCall) -> ToolOutcome:
         out = await self._run(call)
         log.info("tool %s(%s) -> %s", call.name, json.dumps(call.arguments, ensure_ascii=False),
