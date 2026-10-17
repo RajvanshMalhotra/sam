@@ -15,7 +15,7 @@ from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
-    Overheard, PhoneAction, Priority, SetMode,
+    Overheard, PhoneAction, PhoneResult, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
@@ -52,6 +52,23 @@ _LATENCY_REPORT = object()
 ENGLISH_TURN = "They spoke English this time: answer in English."
 
 
+def phone_problem(msg: PhoneResult, english: bool = False) -> str:
+    who = msg.who or "them"
+    if msg.reason == "several":
+        names = ", ".join(msg.choices)
+        return f"There are {len(msg.choices)}: {names}. Which one?" if english else \
+            f"{len(msg.choices)} नाम मिले: {names}। किसे call करूँ?"
+    lines = {
+        "no_contact": (f"{who} isn't in your contacts.", f"Contacts में {who} नहीं मिला।"),
+        "no_permission": ("I need permission for that: allow it in the Sam app.",
+                          "इसके लिए permission चाहिए: Sam app में allow कर दीजिए।"),
+        "no_app": ("Spotify isn't on this phone.", "इस phone पर Spotify नहीं है।"),
+        "failed": ("The phone couldn't do that.", "Phone से ये नहीं हो पाया।"),
+    }
+    en, hi = lines[msg.reason]
+    return en if english else hi
+
+
 class Session:
     """One phone connection. Holds only in-memory turn state; the trip lives in the TripStore."""
 
@@ -77,6 +94,7 @@ class Session:
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
         self._turn_end = turn_end or TurnEnd(None)
+        self._english = False      # the last request was in English: what Sam says on its own follows it
         self._hint = hint or ToolHint(None, "")
         self._open_request = open_request or OpenRequest(None)
         self._overhearing: asyncio.Task | None = None
@@ -145,6 +163,8 @@ class Session:
                 self._watching = asyncio.create_task(self._tools.check_watches())
         elif isinstance(msg, NowPlaying):
             self._on_song(msg)
+        elif isinstance(msg, PhoneResult):
+            await self._on_phone_result(msg)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
@@ -352,7 +372,8 @@ class Session:
             self.timer.mark("hint")
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
-            if all_english(text):   # the persona's "reply in English" lost to its Hinglish examples half the time
+            self._english = all_english(text)
+            if self._english:   # the persona's "reply in English" lost to its Hinglish examples half the time
                 context += "\n" + ENGLISH_TURN
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
@@ -398,6 +419,14 @@ class Session:
         if asked and self._clock() - asked[1] <= ANSWER_WINDOW_S:
             return f"About {asked[0]}: {text}"
         return text
+
+    async def _on_phone_result(self, msg: PhoneResult) -> None:
+        """The phone couldn't do it as asked. Said in Sam's voice and kept in the conversation, so "Rahul Sharma
+        wala" after "do Rahul hain" calls the right one."""
+        line = phone_problem(msg, english=self._english)
+        log.info("phone %s: %s", msg.action, msg.reason)
+        self.history = trim_history(self.history + [{"role": "assistant", "content": line}])
+        await self.speak(line, Priority.ANSWER)
 
     def _on_song(self, msg: NowPlaying) -> None:
         song = f'"{msg.title}"' + (f" by {msg.artist}" if msg.artist else "") + (f" ({msg.app})" if msg.app else "")

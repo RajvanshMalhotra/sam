@@ -14,6 +14,8 @@
     <!-- SOS: text the emergency contacts a map link and call the first one (cellular, no data needed). -->
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- "Mummy ko call karo": the name is looked up on the phone; contacts are never sent anywhere -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Know when a call rings or is on (Sam pauses), who is calling (number needs the call-log permission
          on Android 10+), and answer emergency contacts / post-SOS callbacks for the driver. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -28,6 +30,14 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- The calling permissions must not hide the app from phones without a SIM (tablets). -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <!-- "Arijit ke gaane chalao": Spotify, or any music app that plays from a search -->
+    <queries>
+        <package android:name="com.spotify.music" />
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+    </queries>
 
     <application
         android:label="Sam"

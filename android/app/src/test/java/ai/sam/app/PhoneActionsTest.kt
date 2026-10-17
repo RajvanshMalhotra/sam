@@ -3,6 +3,7 @@ package ai.sam.app
 import ai.sam.app.net.Codec
 import ai.sam.app.net.NowPlaying
 import ai.sam.app.net.PhoneAction
+import ai.sam.app.net.PhoneResult
 import ai.sam.app.phone.PhoneActions
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -19,5 +20,14 @@ class PhoneActionsTest {
         assertEquals(PhoneAction("alarm", "Mummy ko call", hour = 6, minute = 30), msg)
         assertEquals("""{"type":"now_playing","title":"Brown Munde","artist":"AP Dhillon","app":"Spotify","playing":true}""",
             Codec.encode(NowPlaying("Brown Munde", "AP Dhillon", "Spotify")))
+    }
+
+    @Test fun callsMusicAndTheirResultsMatchTheServer() {
+        assertEquals(PhoneAction("call", who = "Mummy"),
+            Codec.decode("""{"type":"phone.action","action":"call","text":"","who":"Mummy"}"""))
+        assertEquals(PhoneAction("play", query = "Arijit Singh"),
+            Codec.decode("""{"type":"phone.action","action":"play","text":"","query":"Arijit Singh"}"""))
+        assertEquals("""{"type":"phone.result","action":"call","reason":"several","who":"Rahul","choices":["Rahul Gupta","Rahul Sharma"]}""",
+            Codec.encode(PhoneResult("call", "several", "Rahul", listOf("Rahul Gupta", "Rahul Sharma"))))
     }
 }

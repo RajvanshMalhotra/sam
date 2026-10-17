@@ -768,3 +768,12 @@ async def test_an_open_request_makes_sam_ask_back_and_a_clear_one_does_not():
     await session.idle()
     assert llm.tool_choices[1] is None
     await session.close()
+
+
+def test_a_call_the_phone_couldnt_place_is_explained_in_their_language():
+    from sam.protocol import PhoneResult
+    from sam.session import phone_problem
+    several = PhoneResult(action="call", reason="several", who="Rahul", choices=["Rahul Sharma", "Rahul Gupta"])
+    assert phone_problem(several) == "2 नाम मिले: Rahul Sharma, Rahul Gupta। किसे call करूँ?"
+    assert phone_problem(PhoneResult(action="call", reason="no_contact", who="Mummy"), english=True) == \
+        "Mummy isn't in your contacts."

@@ -171,7 +171,7 @@ class SamService : Service(), SamSocket.Listener {
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
             is Navigate -> MapsLauncher.launch(this, msg)
-            is PhoneAction -> PhoneActions.run(this, msg)
+            is PhoneAction -> PhoneActions.run(this, msg)?.let { socket.send(it) }   // "do Rahul hain: kaunsa?"
             SosRequest -> Sos.trigger(this, "voice")
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")

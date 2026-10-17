@@ -148,25 +148,25 @@ async def test_filler_is_not_repeated_when_slow_reply_is_a_slow_tool():
     assert sink.spoken[0] in FILLERS and sink.spoken[1:] == ["HP pump 6 km par hai."]
 
 
-async def test_long_reply_is_cut_to_two_sentences_and_history_keeps_only_what_was_said():
-    llm = FakeLlm([[LlmEvent(text="Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai. "
-                                  "Teesra bhi band hai. Stop add karun?")]])
+async def test_a_runaway_reply_is_cut_at_the_cap_and_history_keeps_only_what_was_said():
+    llm = FakeLlm([[LlmEvent(text="Ek 0.3 km. Do 1.3 km. Teen 2 km. Char 3 km. Paanch 4 km. Chhe 5 km. Saat 6 km.")]])
     sink = RecordingSink()
-    new = await runner(llm).run("SYS", [], "khana?", sink, context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
-    assert sink.spoken == ["Dhaba 0.3 km aage hai, khula hai.", "Doosra 1.3 km par band hai."]
-    assert new[-1]["content"] == "Dhaba 0.3 km aage hai, khula hai. Doosra 1.3 km par band hai."
+    new = await runner(llm).run("SYS", [], "top five?", sink, context="Trip: Going to Delhi, 120 km and about 150 minutes left.")
+    assert sink.spoken == ["Ek 0.3 km.", "Do 1.3 km.", "Teen 2 km.", "Char 3 km.", "Paanch 4 km."]
+    assert new[-1]["content"] == "Ek 0.3 km. Do 1.3 km. Teen 2 km. Char 3 km. Paanch 4 km."
 
 
 async def test_preamble_before_a_tool_call_is_capped_too():
     llm = FakeLlm([
-        [LlmEvent(text="Dekhta hoon. Aage ke dhabe check karta hoon. Ek minute."),
+        [LlmEvent(text="Dekhta hoon. Aage ke dhabe check karta hoon. Ek minute. Bas ek second. Ruko zara. Haan."),
          LlmEvent(tool_calls=[ToolCall("c1", "find_places_ahead", {"category": "food"})])],
         [LlmEvent(text="Dhaba 0.3 km aage hai.")],
     ])
     tools = StubToolBox({"find_places_ahead": ToolOutcome({"places": [{"name": "Dhaba", "km_ahead": 0.3}]})})
     sink = RecordingSink()
     new = await runner(llm, tools).run("SYS", [], "khana?", sink)
-    assert sink.spoken == ["Dekhta hoon.", "Aage ke dhabe check karta hoon.", "Dhaba 0.3 km aage hai."]
+    assert sink.spoken[:5] == ["Dekhta hoon.", "Aage ke dhabe check karta hoon.", "Ek minute.", "Bas ek second.",
+                               "Ruko zara."] and sink.spoken[-1] == "Dhaba 0.3 km aage hai."
     assert new[1]["tool_calls"][0]["function"]["name"] == "find_places_ahead"
 
 
@@ -273,7 +273,7 @@ async def test_a_distance_or_open_claim_with_nothing_from_maps_is_not_spoken():
     tools = StubToolBox({"web_search": ToolOutcome({"results": [{"title": "Krishna Cafe", "snippet": "4.1 of 5"}]})})
     sink = RecordingSink()
     new = await runner(llm, tools).run("SYS", [], "aaspaas kaunse restaurant khule hain", sink)
-    assert sink.spoken == [NOT_FROM_MAPS, "लोग इसे पसंद करते हैं।"]
+    assert sink.spoken == [NOT_FROM_MAPS, "लोग इसे पसंद करते हैं।", "Mezbaan भी अच्छा है।"]
     assert "3 km" not in new[-1]["content"]
 
 

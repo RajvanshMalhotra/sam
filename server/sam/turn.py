@@ -87,7 +87,9 @@ def sounds_unfinished(text: str) -> bool:
 
 
 log = logging.getLogger(__name__)
-MAX_SENTENCES = 2  # per LLM reply; Evon often ignores "be brief", and every sentence costs a Timbre call
+# per LLM reply: a runaway reply stops here. It was 2, and "give me the top five cafes" could never get more than
+# two, whatever Evon wrote (2026-10-17, convo eval); brevity is the persona's job
+MAX_SENTENCES = 5
 DIDNT_HEAR = "Sorry, ठीक से सुन नहीं पाई। एक बार फिर बोलिए?"
 TOO_SLOW = "इस बार जवाब आने में देर हो गई। एक बार फिर पूछिए?"
 OUT_OF_LOOKUPS = ("No more lookups this turn. Answer them now from what you found; if it isn't what they asked for, "

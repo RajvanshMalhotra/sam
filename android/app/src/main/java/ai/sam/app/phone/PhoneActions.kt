@@ -2,41 +2,121 @@ package ai.sam.app.phone
 
 import ai.sam.app.core.SamState
 import ai.sam.app.net.PhoneAction
+import ai.sam.app.net.PhoneResult
+import ai.sam.app.safety.CallAudio
 import android.Manifest
+import android.app.SearchManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.provider.MediaStore
+import android.telecom.TelecomManager
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * Sam asked the phone's own apps to do something: the clock app rings the alarm even if Sam is closed, the
- * calendar keeps the event, and notes stay on this phone (the server keeps nothing).
+ * Sam asked the phone itself to do something: the dialer calls a contact (looked up here; contacts never leave the
+ * phone), Spotify plays, the media keys pause or skip, the clock app rings the alarm even if Sam is closed, the
+ * calendar keeps the event, and notes stay on this phone (the server keeps nothing). What can't be done as asked
+ * comes back as a PhoneResult, for Sam to say.
  */
 object PhoneActions {
-    fun run(context: Context, a: PhoneAction) {
+    private const val SPOTIFY = "com.spotify.music"
+
+    fun run(context: Context, a: PhoneAction): PhoneResult? {
         try {
             when (a.action) {
+                "call" -> return call(context, a.who.orEmpty())
+                "play" -> return play(context, a.query.orEmpty())
+                "pause", "resume", "next", "previous" -> mediaKey(context, a.action)
                 "alarm" -> start(context, Intent(AlarmClock.ACTION_SET_ALARM)
-                    .putExtra(AlarmClock.EXTRA_HOUR, a.hour ?: return)
+                    .putExtra(AlarmClock.EXTRA_HOUR, a.hour ?: return null)
                     .putExtra(AlarmClock.EXTRA_MINUTES, a.minute ?: 0)
                     .putExtra(AlarmClock.EXTRA_MESSAGE, a.text.ifBlank { "Sam" })
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
                 "timer" -> start(context, Intent(AlarmClock.ACTION_SET_TIMER)
-                    .putExtra(AlarmClock.EXTRA_LENGTH, a.seconds ?: return)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, a.seconds ?: return null)
                     .putExtra(AlarmClock.EXTRA_MESSAGE, a.text.ifBlank { "Sam" })
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
-                "calendar" -> addEvent(context, a.text, startMillis(a.start ?: return), (a.minutes ?: 60) * 60_000L)
+                "calendar" -> addEvent(context, a.text, startMillis(a.start ?: return null), (a.minutes ?: 60) * 60_000L)
                 "note" -> Notes.add(context, a.text)
             }
-            SamState.log("phone: ${a.action} ${a.text}")
+            SamState.log("phone: ${a.action} ${a.text}${a.who ?: ""}${a.query ?: ""}")
         } catch (e: Exception) {
             SamState.log("phone: couldn't ${a.action}: ${e.message}")
+            return PhoneResult(a.action, "failed", a.who.orEmpty())
         }
+        return null
+    }
+
+    private fun granted(context: Context, permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun call(context: Context, who: String): PhoneResult? {
+        val canRead = granted(context, Manifest.permission.READ_CONTACTS)
+        return when (val pick = ContactMatch.pick(who, if (canRead) contacts(context) else emptyList())) {
+            is Pick.One -> { dial(context, pick.contact); null }
+            is Pick.Several -> PhoneResult("call", "several", who, pick.names)
+            Pick.None -> PhoneResult("call", if (canRead) "no_contact" else "no_permission", who)
+        }
+    }
+
+    /** Straight through, on speaker unless a car kit or headset is connected, as SOS calls do. */
+    private fun dial(context: Context, contact: Contact) {
+        val uri = Uri.fromParts("tel", contact.number, null)
+        if (!granted(context, Manifest.permission.CALL_PHONE)) {
+            start(context, Intent(Intent.ACTION_DIAL, uri))     // the dialer, filled in: one tap
+            return
+        }
+        val speaker = !CallAudio.handsFreeConnected(context)
+        context.getSystemService(TelecomManager::class.java).placeCall(
+            uri, Bundle().apply { putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, speaker) })
+        SamState.log("calling ${contact.name}")
+    }
+
+    private fun contacts(context: Context): List<Contact> = context.contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+        null, null, null,
+    )?.use { c ->
+        buildList { while (c.moveToNext()) add(Contact(c.getString(0).orEmpty(), c.getString(1).orEmpty())) }
+    } ?: emptyList()
+
+    /** Spotify plays the best match for what they said (Android's "play from search", as voice assistants use). */
+    private fun play(context: Context, query: String): PhoneResult? {
+        val search = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .putExtra(SearchManager.QUERY, query)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+        val spotify = Intent(search).setPackage(SPOTIFY)
+        val intent = when {
+            spotify.resolveActivity(context.packageManager) != null -> spotify
+            search.resolveActivity(context.packageManager) != null -> search   // another music app
+            else -> return PhoneResult("play", "no_app")
+        }
+        start(context, intent)
+        return null
+    }
+
+    /** To whichever app is playing (or played last), like the buttons on a headset. */
+    private fun mediaKey(context: Context, action: String) {
+        val code = when (action) {
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "resume" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            else -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        }
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
     /** "2026-10-17T18:00" in the phone's own time zone. */

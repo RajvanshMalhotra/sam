@@ -35,6 +35,10 @@ data class Context(
 @Serializable @SerialName("now_playing")
 data class NowPlaying(val title: String, val artist: String = "", val app: String = "", val playing: Boolean = true) : PhoneMsg
 
+/** A phone action that couldn't be done as asked (no_contact, several, no_permission, no_app, failed): Sam says so. */
+@Serializable @SerialName("phone.result")
+data class PhoneResult(val action: String, val reason: String, val who: String = "", val choices: List<String> = emptyList()) : PhoneMsg
+
 @Serializable sealed interface ServerMsg
 
 @Serializable @SerialName("utterance.start")
@@ -54,7 +58,8 @@ data class UtteranceStart(
 @Serializable @SerialName("sos.request") data object SosRequest : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
 
-/** Do it with the phone's own apps: alarm (hour, minute), timer (seconds), calendar (start, minutes), note. */
+/** Do it with the phone itself: call (who), play (query), pause / resume / next / previous, alarm (hour, minute),
+ *  timer (seconds), calendar (start, minutes), note. */
 @Serializable @SerialName("phone.action")
 data class PhoneAction(
     val action: String,
@@ -64,6 +69,8 @@ data class PhoneAction(
     val seconds: Int? = null,
     val start: String? = null,
     val minutes: Int? = null,
+    val who: String? = null,
+    val query: String? = null,
 ) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg

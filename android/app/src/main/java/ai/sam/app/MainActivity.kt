@@ -60,7 +60,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.stop).setOnClickListener { stopService(Intent(this, SamService::class.java)) }
         safety.bind()
         findViewById<Button>(R.id.phoneApps).setOnClickListener {
-            calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+            calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
+                Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))   // "Mummy ko call karo"
         }
         val debug = findViewById<EditText>(R.id.debugText)
         findViewById<Button>(R.id.send).setOnClickListener {

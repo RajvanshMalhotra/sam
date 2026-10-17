@@ -100,3 +100,15 @@ async def test_phone_actions_go_to_the_phones_own_apps():
     for bad in ({"action": "alarm", "time": "sometime"}, {"action": "timer"}, {"action": "note"}, {"action": "fly"}):
         out = await tools.run(ToolCall("c1", "phone", bad))
         assert out.result["error"] == "invalid_arguments" and out.phone is None
+
+
+async def test_calls_and_music_go_to_the_phone_and_are_confirmed_at_once():
+    box, _ = parked_box()
+    call = await box.run(ToolCall("c", "call", {"who": "Mummy"}))
+    assert call.phone.action == "call" and call.phone.who == "Mummy" and call.say_en == "Calling Mummy."
+    play = await box.run(ToolCall("p", "music", {"action": "play", "what": "Arijit Singh"}))
+    assert play.phone.query == "Arijit Singh" and "Spotify" in play.say
+    skip = await box.run(ToolCall("n", "music", {"action": "next"}))
+    assert skip.phone.action == "next" and skip.say == "अगला गाना।"
+    bare = await box.run(ToolCall("b", "music", {"action": "play"}))     # "gaana chalao": carry on playing
+    assert bare.phone.action == "resume"

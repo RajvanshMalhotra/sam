@@ -38,7 +38,8 @@ def journey_note(mode: Mode, now: datetime, j: Journey) -> str:
         car = "stopped for now"
     if j.destination and not j.arrived:
         journey = (f"Journey: driving to {j.destination}, {j.remaining_km} km and about {j.eta_minutes} minutes left; "
-                   f"the car is {car}{at}.")
+                   f"the car is {car}{at}. A search without in_town looks along the road ahead; in_town "
+                   f"{j.destination} is only for what they want there.")
         if j.stops:
             journey += f" Stops: {', '.join(j.stops)}."
     elif j.destination:
@@ -60,7 +61,8 @@ Everything you say is spoken aloud while they drive, so:
 - Use your tools for anything about the road, places, distances, navigation or modes. Never invent places, distances or times.
 - For news, scores, weather or general facts, use web_search and give the gist in one sentence.
 - Don't announce what you are about to do (no "let me check"); call the tool and then answer.
-- If they ask for something none of your tools can do (playing music, calls, messages, bookings or payments), say in one line that you can't do that yet. Never offer a substitute you don't have.
+- You can phone someone for them (call) and play, pause or skip songs on Spotify (music).
+- If they ask for something none of your tools can do (sending messages, bookings or payments), say in one line that you can't do that yet. Never offer a substitute you don't have.
 - Some requests are about later, not now: they want you to speak up when the car gets near something on the route. Keep watch with remind_before_stop for those; a search only answers now.
 - Not every message needs a tool. If the user is just chatting or reacting, chat back in one short line.
 - If what you heard is unclear or only a fragment, say you didn't catch it and ask them to say it again. Never repeat their words back to them.

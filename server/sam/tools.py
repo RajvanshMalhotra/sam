@@ -53,13 +53,16 @@ TOOLS: list[dict] = [
         "name they said ('Starbucks'), or ideas for where to go: sights, nature, sunset spots, adventure, thrilling or "
         "offbeat places. It looks where it makes sense for the "
         "journey: along the route ahead while driving one, around the car otherwise (with Swiggy for food), or "
-        "around another town if you give near. Results come with what you know about them that fits: use it to "
+        "around another town if you give in_town. Results come with what you know about them that fits: use it to "
         "choose among the results and say why, never to change what they asked for.",
         {"what": {"type": "string", "description": "What they want, in a few English words: 'temple', 'washroom', "
                                                    "'petrol pump', 'hotel', 'biryani', 'places to visit', or the "
                                                    "name they said ('Starbucks', 'IndianOil')."},
-         "near": {"type": "string", "description": "A town to search around instead of the car's surroundings, "
-                                                  "only if they asked about somewhere else ('Chandigarh mein hotel')"},
+         # "raaste mein dhaba" while driving to Chandigarh became near=Chandigarh, widened three times: thinking read
+         # a field called "near" as "say where", and the destination was the place in mind (2026-10-17)
+         "in_town": {"type": "string", "description": "Only when they want something in another town ('Chandigarh "
+                                                     "mein hotel', 'Vrindavan mein rukna hai'): that town. Leave it "
+                                                     "out otherwise; the search then follows the journey."},
          "within_km": {"type": "integer", "description": "How far they would go, if it matters: default 15; a day "
                                                         "trip about 150"},
          # no destination field: Evon filled it for "Chandigarh mein hotel" and started a route there (2026-10-16);
@@ -119,10 +122,24 @@ TOOLS: list[dict] = [
                                                        "fit the moment, e.g. 'कुछ खाने का मन है या कहीं घूमने का?'"}},
         ["question"]),
     # the phone's own apps, so an alarm rings even if Sam is closed
+    # three tools, not one: as one "phone" tool with ten actions, "nidhivan wala book kar do" played the hotel's name
+    # on Spotify and "message bhej do" became a note "sent" to Rahul (2026-10-17, convo eval)
+    _fn("call",
+        "Phone someone now from the phone's contacts, or a number. It only places a voice call: no messages.",
+        {"who": {"type": "string", "description": "The person as they said it ('Mummy', 'Rahul Sharma') or a "
+                                                 "phone number"}},
+        ["who"]),
+    _fn("music",
+        "Songs on Spotify: play what they ask for, or pause, resume, skip to the next or go back to the previous "
+        "song. Only music.",
+        {"action": {"type": "string", "enum": ["play", "pause", "resume", "next", "previous"]},
+         "what": {"type": "string", "description": "For play: a song, artist, film, playlist or mood as they said "
+                                                  "it ('Arijit Singh', 'Kun Faya Kun', 'road trip songs')"}},
+        ["action"]),
     _fn("phone",
-        "Use the phone's own apps: set an alarm or a timer, add an event to the calendar, or save a note. A reminder "
-        "at a time ('6 baje yaad dilana') is an alarm with the reminder as its label. It can't make calls, send "
-        "messages or play music.",
+        "The phone's clock, calendar and notes: set an alarm or a timer, add an event to the calendar, or save a note "
+        "for the driver on this phone (a note is never sent to anyone). A reminder at a time ('6 baje yaad dilana') "
+        "is an alarm with the reminder as its label.",
         {"action": {"type": "string", "enum": ["alarm", "timer", "calendar", "note"]},
          "time": {"type": "string", "description": "For an alarm or event: 'HH:MM' (24-hour) today or the next time "
                                                   "it comes, or 'YYYY-MM-DD HH:MM'"},
@@ -201,6 +218,10 @@ def going_to(text: str) -> str | None:
     if not words or any(w.lower() in _NOT_A_PLACE for w in words):
         return None
     return " ".join(words)
+
+
+_MEDIA_SAID = {"pause": ("Music रोक दिया।", "Paused."), "resume": ("Music फिर से चला दिया।", "Playing again."),
+               "next": ("अगला गाना।", "Next song."), "previous": ("पिछला गाना।", "Previous song.")}
 
 
 def _squash(name: str) -> str:
@@ -300,6 +321,8 @@ class ToolBox:
             "start_navigation": self._start_navigation,
             "search": self._search,
             "phone": self._phone,
+            "call": self._call,
+            "music": self._music,
             "ask_back": self._ask_back,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
@@ -491,15 +514,19 @@ class ToolBox:
                 due.append((speakable(self._nav.place(place_id).name), minutes))
         return due
 
-    async def _search(self, what: str, near: str | None = None, within_km: int | None = None,
-                      exclude: list[str] | None = None, destination: str | None = None) -> ToolOutcome:
+    async def _search(self, what: str, in_town: str | None = None, within_km: int | None = None,
+                      exclude: list[str] | None = None, destination: str | None = None,
+                      near: str | None = None) -> ToolOutcome:
         """One search; where it looks follows the journey. Along the route ahead while driving one; around the car
         otherwise, with Swiggy too for food (Maps has the dhaba in the hills, Swiggy knows menus and what is open);
         around another town when they asked about one. What Sam knows about them comes back with the results, for
         Evon to choose with: a memory never changes the search itself ("temple near forts" for "mandir", 2026-10-15)."""
         what = (what or "").strip()
+        near = in_town or near            # near: what the field was called before, still in old conversations
         if not what:
             return ToolOutcome({"error": "invalid_arguments"})
+        if near and EXAMPLE_MARKER.casefold() in near.casefold():   # "near Example Jheel", from the worked examples
+            near = None
         need = road_need(what)
         text = CATEGORY_QUERIES[need] if need else what
         within = max(2, min(int(within_km or 15), 200))
@@ -519,14 +546,17 @@ class ToolBox:
             found, topic = await asyncio.gather(self._nav.find_near(text, min(within, 30), limit=8, center=center),
                                                 self._topic(what, need))
             result["near"] = near
+            result["where"] = f"around {near}"
             places = [self._place(p, area=p.address) for p, _ in found]
         elif self._on_the_way():
             ahead, topic = await asyncio.gather(self._nav.find_ahead(need or "", None if need else what, limit=5),
                                                 self._topic(what, need))
             places = [self._place(a.place, km_ahead=a.km_ahead, minutes=a.minutes) for a in ahead]
+            result["where"] = f"along the road ahead to {self._nav.route.label}"
         else:
             found, topic = await asyncio.gather(self._nav.find_near(text, within, limit=8), self._topic(what, need))
             places = [self._place(p, km_away=km) for p, km in found]
+            result["where"] = "around the car"
             if topic == "food" and (restaurants := await self._swiggy(what)):
                 result["restaurants"] = restaurants
             result["note"] = "km_away is straight from the car."
@@ -592,6 +622,27 @@ class ToolBox:
         if not question:
             return ToolOutcome({"error": "invalid_arguments"})
         return ToolOutcome({"asked": question}, say=question)
+
+    async def _call(self, who: str) -> ToolOutcome:
+        """The phone's dialer calls; the name is looked up in its contacts there, never sent anywhere else."""
+        who = " ".join((who or "").split())[:80]
+        if not who:
+            return ToolOutcome({"error": "invalid_arguments", "note": "who to call"})
+        return ToolOutcome({"sent_to_phone": {"action": "call", "who": who}}, phone=PhoneAction(action="call", who=who),
+                           say=f"{who} को call लगा रही हूँ।", say_en=f"Calling {who}.")
+
+    async def _music(self, action: str, what: str | None = None) -> ToolOutcome:
+        """Spotify plays it; pause and skip go to whichever app is playing. Confirmed in fixed words, at once."""
+        what = " ".join((what or "").split())[:120]
+        if action == "play" and what:
+            return ToolOutcome({"sent_to_phone": {"action": "play", "what": what}},
+                               phone=PhoneAction(action="play", query=what),
+                               say=f"Spotify पर {what} चला रही हूँ।", say_en=f"Playing {what} on Spotify.")
+        if action not in ("play", "pause", "resume", "next", "previous"):
+            return ToolOutcome({"error": "invalid_arguments"})
+        action = "resume" if action == "play" else action      # "gaana chalao": carry on with what was playing
+        hi, en = _MEDIA_SAID[action]
+        return ToolOutcome({"sent_to_phone": {"action": action}}, phone=PhoneAction(action=action), say=hi, say_en=en)
 
     async def _phone(self, action: str, time: str | None = None, minutes: int | None = None,
                      text: str | None = None) -> ToolOutcome:

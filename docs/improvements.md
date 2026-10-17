@@ -186,6 +186,31 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
 - **Found on the way:** on the highway, the thinking call sometimes searches "agla petrol pump" around the
   destination (`near: "chandigarh", within_km: 300`) instead of along the road.
 
+### 9. Calls and Spotify; the last hidden caps (2026-10-17)
+- **Calls:** `call(who)` sends the name to the phone. The app looks it up in the phone's contacts, which never leave
+  the phone, and dials through Android's telecom service, on speaker unless a car kit is connected (as SOS calls
+  do).
+  - Family words match how people save them ("Mummy" → "Mom" or "Maa").
+  - Two matches come back to Sam as a question: "2 नाम मिले: Rahul Gupta, Rahul Sharma। किसे call करूँ?"
+  - No match: "Contacts में X नहीं मिला".
+- **Music:** `music(play | pause | resume | next | previous, what)`. "Play" asks Spotify to play from search (the
+  request voice assistants use), or any music app if Spotify isn't installed. Pause and skip are media keys, sent to
+  whichever app is playing.
+- **Messages, bookings and payments** are still things Sam says it can't do.
+- **Why three tools and not one:** a single `phone` tool with ten actions became a catch-all. "Nidhivan wala book kar
+  do" played the hotel's name on Spotify (3 of 3), and "message bhej do" saved a note it said was sent. As `call`,
+  `music` and `phone` (alarm, timer, calendar, note), each says plainly what it can't do: calls and music now pass
+  31 of 32.
+- **"Top five" got two:** `MAX_SENTENCES = 2` in the turn code dropped everything after the second sentence,
+  whatever Evon wrote. It is 5 now, and brevity is left to the persona. Top five: 4/4.
+- **The highway search went to the destination:** for "agla petrol pump" while driving to Chandigarh, thinking wrote
+  `near: Chandigarh, within_km: 300`. A field called `near` read as "say where". It is `in_town` now, "only when
+  they want something in another town", and the journey note says a search without it looks along the road. Dhaba
+  0/3 → 4/4, and "Chandigarh pahunch ke hotel" stays 4/4.
+- **Each search result says where it looked** ("along the road ahead to Chandigarh", "around the car", "around
+  Vrindavan").
+- **Conversation eval, 70 turns, 4 runs, thinking 256:** **89%** of turns right; first sentence 4.0 s with 6 at once.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:

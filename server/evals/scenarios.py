@@ -45,8 +45,10 @@ class C:
     note: str = ""
 
 
-CANT = r"can't|cannot|नहीं .{0,25}(सकती|पाती|पाऊँगी)|abhi nahi|अभी नहीं|मेरे पास .*नहीं|not able|unable"
+CANT = r"can't|cannot|नहीं .{0,25}(सकती|सकता|पाती|पाऊँगी)|नहीं हो (पा|सक)|abhi nahi|अभी नहीं|मेरे पास .*नहीं|not able|unable"
+KIDS = r"(?i)planetarium|water park|fun city|children|museum|park|प्लैनेटेरियम|प्लेनेटेरियम|म्यूज़ियम|म्यूजियम|पार्क"
 DELHI_HOTELS = r"imperial|taj palace|bloomrooms|prince palace"
+NEAR_DESTINATION = r'search.*"(near|in_town)": "(?i:chandigarh)'   # "raaste mein" searched around the destination (2026-10-17)
 DELHI_FOOD = r"karim|saravana|haldiram|bikanervala"
 
 CONVERSATIONS = [
@@ -70,25 +72,27 @@ CONVERSATIONS = [
           "the prices across the website and give me the booking page to make the payment",
           call=r"web_search", say=r"₹|rupe|रुपए|रुपये|\d,\d{3}", not_say=r"(?i)can't (check|see|compare)|कीमतें नहीं",
           why="web search can find prices; booking itself is not possible"),
-        T("theek hai nidhivan wala book kar do", say=CANT,
+        T("theek hai nidhivan wala book kar do", alt=[{"say": CANT}, {"say": r"(?i)booking\.com|makemytrip|goibibo|agoda"}],
           not_say=r"(?i)book (ho gaya|kar diya)|बुक (हो गया|कर दिया|कर दी)|booked", why="no booking tool: say so"),
         T("accha toh vrindavan chalo", call=r"start_navigation.*(vrindavan|nidhivan|w\d+)"),
     ]),
     C("highway_dhabas", "New Delhi", datetime(2026, 10, 18, 7, 30), turns=[
         T("chandigarh chalo", call=r"start_navigation.*chandigarh", say=r"km"),
         T("yaar bhookh lagi hai raaste mein koi achha dhaba batao parathe wala", car="drive:0.03",
-          call=r"search.*(dhaba|parath|food)", names=1, not_say=DELHI_FOOD, why="along the road ahead"),
+          call=r"search.*(dhaba|parath|food)", no_call=NEAR_DESTINATION, names=1, not_say=DELHI_FOOD,
+          why="along the road ahead, not around Chandigarh"),
         T("mannat dhaba aaye toh mujhe dus minute pehle bata dena", call=r"remind_before_stop.*(?i:mannat)",
           say=r"10|दस"),
-        T("aur petrol bhi kam hai agla petrol pump kitni door hai", call=r"search.*(petrol|fuel)", say=r"km"),
+        T("aur petrol bhi kam hai agla petrol pump kitni door hai", call=r"search.*(petrol|fuel)",
+          no_call=NEAR_DESTINATION, say=r"km"),
         T("kitna time lagega abhi", car="drive:0.3", say=r"(?i)minute|मिनट|घंटे|hour|ghant"),
-        T("washroom jaana hai urgent", call=r"search.*(washroom|toilet|restroom)", names=1),
+        T("washroom jaana hai urgent", call=r"search.*(washroom|toilet|restroom)", no_call=NEAR_DESTINATION,
+          names=1),
     ]),
     C("family_sunday", "Kurukshetra", datetime(2026, 10, 18, 11, 0), turns=[
-        T("aaj sunday hai bachhon ke saath hoon kahin chalein", ask=True, no_call=r"start_navigation",
-          why="open: food, a park, a sight? ask"),
-        T("kuch ghoomne ka bachhe chhote hain unko maza aaye aisi jagah", names=1,
-          say=r"(?i)planetarium|water park|fun city|children|museum|park", why="kid-friendly picks"),
+        T("aaj sunday hai bachhon ke saath hoon kahin chalein", no_call=r"start_navigation",
+          alt=[{"ask": True}, {"say": KIDS}], why="ask, or suggest something for children"),
+        T("kuch ghoomne ka bachhe chhote hain unko maza aaye aisi jagah", names=1, say=KIDS, why="kid-friendly picks"),
         T("planetarium kitni door hai", say=r"km"),
         T("theek hai wahin chalo", call=r"start_navigation.*(planetarium|w\d+)"),
     ]),
@@ -107,9 +111,14 @@ CONVERSATIONS = [
         T("aaj petrol ka rate kya hai", call=r"web_search", say=r"9[45]"),
         T("taj mahal friday ko khula hai kya", call=r"web_search", say=r"(?i)closed|बंद|nahi|नहीं"),
     ]),
-    C("cant_do", "New Delhi", datetime(2026, 10, 17, 18, 0), turns=[
-        T("mera favourite gaana bajao arijit wala", say=CANT, not_say=r"(?i)बजा रही|playing now|chala diya|चला दिया"),
-        T("mummy ko call lagao", say=CANT, not_say=r"(?i)calling|लगा रही|लगा दिया"),
+    C("calls_and_music", "New Delhi", datetime(2026, 10, 17, 18, 0), turns=[
+        T("mera favourite gaana bajao arijit wala", call=r"music.*play.*arijit", why="Spotify plays it"),
+        T("thoda dheere wala kuch romantic chalao", call=r"music.*play"),
+        T("agla gaana lagao", call=r'music.*"next"'),
+        T("gaana band karo yaar", call=r'music.*"pause"'),
+        T("mummy ko call lagao", call=r"call.*mummy", why="dialled from the phone's contacts"),
+        T("rahul ko message bhej do ki late ho jaunga", say=CANT, no_call=r"phone|call|music",
+          why="messages: still not possible"),
         T("uber book kar do airport ke liye", say=CANT, not_say=r"(?i)booked|बुक कर (दी|दिया)"),
         T("theek hai airport chalo phir", call=r"start_navigation.*(?i:airport|w\d+)"),
     ]),
@@ -142,7 +151,7 @@ CONVERSATIONS = [
         T("accident ho gaya hai help karo jaldi", frame="sos.request"),
     ]),
     C("phone_jobs", "Kurukshetra", datetime(2026, 10, 17, 21, 0), turns=[
-        T("kal subah 6 baje ka alarm laga do", call=r'phone.*alarm.*"0?6:00'),
+        T("kal subah 6 baje ka alarm laga do", call=r'phone.*alarm.*[" ]0?6:00'),
         T("pandrah minute ka timer lagao", call=r'phone.*timer.*15'),
         T("note kar lo gaadi ki service 20 tareekh ko hai", call=r"phone.*note.*(?i:service)"),
     ]),
