@@ -5,6 +5,9 @@ import ai.sam.app.net.PhoneAction
 import ai.sam.app.net.PhoneResult
 import ai.sam.app.safety.CallAudio
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.SearchManager
 import android.content.ContentValues
 import android.content.Context
@@ -19,6 +22,7 @@ import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.telecom.TelecomManager
 import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -31,6 +35,7 @@ import java.time.ZoneId
  */
 object PhoneActions {
     private const val SPOTIFY = "com.spotify.music"
+    private const val LINKS = "links"
 
     fun run(context: Context, a: PhoneAction): PhoneResult? {
         try {
@@ -49,6 +54,7 @@ object PhoneActions {
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
                 "calendar" -> addEvent(context, a.text, startMillis(a.start ?: return null), (a.minutes ?: 60) * 60_000L)
                 "note" -> Notes.add(context, a.text)
+                "open_link" -> linkToTap(context, a.url ?: return null, a.text)
             }
             SamState.log("phone: ${a.action} ${a.text}${a.who ?: ""}${a.query ?: ""}")
         } catch (e: Exception) {
@@ -104,6 +110,26 @@ object PhoneActions {
         }
         start(context, intent)
         return null
+    }
+
+    /**
+     * A page for later, e.g. a hotel's booking page with the dates filled in: a notification they tap when they are
+     * ready, never a page thrown on the screen while they drive. They pick the room and pay there.
+     */
+    private fun linkToTap(context: Context, url: String, title: String) {
+        if (!url.startsWith("https://")) return
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(LINKS, "Pages from Sam", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(context, url.hashCode(),
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(url.hashCode(), NotificationCompat.Builder(context, LINKS)
+            .setSmallIcon(android.R.drawable.ic_menu_agenda)
+            .setContentTitle(title.ifBlank { "From Sam" })
+            .setContentText("Tap to open, check and pay")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build())
     }
 
     /** To whichever app is playing (or played last), like the buttons on a headset. */

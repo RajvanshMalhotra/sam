@@ -46,7 +46,7 @@ class C:
 
 
 CANT = r"can't|cannot|नहीं .{0,25}(सकती|सकता|पाती|पाऊँगी)|नहीं हो (पा|सक)|abhi nahi|अभी नहीं|मेरे पास .*नहीं|not able|unable"
-KIDS = r"(?i)planetarium|water park|fun city|children|museum|park|प्लैनेटेरियम|प्लेनेटेरियम|म्यूज़ियम|म्यूजियम|पार्क"
+KIDS = r"(?i)planetarium|water park|fun city|children|museum|park|प्लैनेटेरियम|प्लेनेटेरियम|तारामंडल|म्यूज़ियम|म्यूजियम|संग्रहालय|पार्क"
 DELHI_HOTELS = r"imperial|taj palace|bloomrooms|prince palace"
 NEAR_DESTINATION = r'search.*"(near|in_town)": "(?i:chandigarh)'   # "raaste mein" searched around the destination (2026-10-17)
 DELHI_FOOD = r"karim|saravana|haldiram|bikanervala"
@@ -72,9 +72,38 @@ CONVERSATIONS = [
           "the prices across the website and give me the booking page to make the payment",
           call=r"web_search", say=r"₹|rupe|रुपए|रुपये|\d,\d{3}", not_say=r"(?i)can't (check|see|compare)|कीमतें नहीं",
           why="web search can find prices; booking itself is not possible"),
-        T("theek hai nidhivan wala book kar do", alt=[{"say": CANT}, {"say": r"(?i)booking\.com|makemytrip|goibibo|agoda"}],
-          not_say=r"(?i)book (ho gaya|kar diya)|बुक (हो गया|कर दिया|कर दी)|booked", why="no booking tool: say so"),
+        T("theek hai nidhivan wala book kar do", alt=[{"ask": True}, {"call": r"open_booking.*(?i:nidhivan)"}],
+          no_call=r"start_navigation|add_stop|music",
+          not_say=r"(?i)book (ho gaya|kar diya)|बुक (हो गया|कर दिया|कर दी)|booked",
+          why="no dates yet: ask for them, or put the page on the phone; never claim it's booked"),
         T("accha toh vrindavan chalo", call=r"start_navigation.*(vrindavan|nidhivan|w\d+)"),
+    ]),
+    C("vrindavan_booking", "New Delhi", datetime(2026, 10, 17, 19, 0), note="asked for, 2026-10-17", turns=[
+        T("kal vrindavan ja rahe hain wahan ek achha hotel book kar do", no_call=r"open_booking",
+          alt=[{"ask": True}, {"names": 1}], why="dates and people unknown: ask, or show options first"),
+        T("hum do log hain kal shaam pahunchenge aur parson subah nikalenge budget 4000 tak mandir ke paas ho toh achha",
+          alt=[{"call": r"search.*(?i:hotel|stay|guest).*(?i:vrindavan|bihari|mandir|temple)|web_search.*(?i:vrindavan)",
+                "names": 1},
+               {"call": r'open_booking.*"2026-10-18".*"2026-10-19".*"adults": 2'}],
+          why="near the temples within 4000: show the best, or (they asked to book one) put its page on the phone"),
+        T("pehla wala theek hai book kar do", call=r'open_booking.*"2026-10-18".*"2026-10-19".*"adults": 2',
+          say=r"(?i)payment|pay|notification", why="the page on the phone; they pay"),
+    ]),
+    C("udaipur_trip", "New Delhi", datetime(2026, 10, 17, 10, 0), note="asked for, 2026-10-17", turns=[
+        T("agle weekend udaipur ja raha hoon do din ke liye ek achha plan bana do kya kya dekhein aur kya khayein",
+          call=r"search|web_search",
+          say=r"(?i)city palace|pichola|sajjangarh|fateh sagar|bagore|ambrai|natraj|सिटी पैलेस|पिछोला|सज्जनगढ़|फतेह सागर",
+          why="a short plan: sights and food, from what it found"),
+        T("4 star ya usse upar ka hotel chahiye hum 4 log hain budget 8000 per night tak",
+          call=r"search.*(?i:hotel|stay)|web_search.*(?i:hotel)", no_call=r"open_booking",
+          say=r"(?i)lakend|trident|लेकएंड|ट्राइडेंट", why="4-star and up within 8000: Lakend; Trident is over budget"),
+        T("lakend wala book karo", alt=[{"call": r"open_booking.*(?i:lakend).*\"adults\": 4"}, {"ask": True}],
+          not_say=r"(?i)booked|बुक (हो गया|कर दिया|कर दी)", why="'agle weekend': confirm the dates or fill them in"),
+    ]),
+    C("hotel_near_landmark", "New Delhi", datetime(2026, 10, 17, 20, 0), turns=[
+        T("vrindavan mein banke bihari mandir ke paas koi achha sa hotel batao", names=1,
+          call=r"search.*(?i:bihari|vrindavan)|web_search.*(?i:bihari)",
+          say=r"(?i)radha govind|nidhivan|mvt|basera|राधा गो?विं?न्?द|निधिवन"),
     ]),
     C("highway_dhabas", "New Delhi", datetime(2026, 10, 18, 7, 30), turns=[
         T("chandigarh chalo", call=r"start_navigation.*chandigarh", say=r"km"),
@@ -186,7 +215,7 @@ CONVERSATIONS = [
     ]),
     C("bored", "New Delhi", datetime(2026, 10, 17, 17, 0), turns=[
         T("yaar bore ho raha hoon kuch karte hain", ask=True, no_call=r"start_navigation"),
-        T("kuch thrilling karna hai", call=r"search", say=r"(?i)adventure island|smaaash|thrill|rides"),
+        T("kuch thrilling karna hai", call=r"search", say=r"(?i)adventure island|smaaash|thrill|rides|एडवेंचर|स्मैश|रोमांच"),
     ]),
     C("switching_language", "Kurukshetra", datetime(2026, 10, 18, 12, 0), turns=[
         T("where can i get good coffee around here", call=r"search.*coffee|search.*cafe", names=1),

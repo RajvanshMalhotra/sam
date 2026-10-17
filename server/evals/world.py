@@ -71,6 +71,23 @@ PLACES = [
     P("ISKCON Vrindavan", "temple mandir hindu", 27.5721, 77.6766, 4.7, area="Raman Reti, Vrindavan"),
     P("Govinda's Restaurant", "restaurant pure veg vegetarian food", 27.5722, 77.6762, 4.4, area="ISKCON, Vrindavan"),
     P("Brijwasi Mithai Wala", "sweets pure veg vegetarian food", 27.5800, 77.6990, 4.2, area="Vrindavan"),
+    P("Shri Radha Govind Guest House", "hotel stay guest house budget", 27.5800, 77.6995, 4.0,
+      area="Near Banke Bihari Temple, Vrindavan"),
+    # Udaipur
+    P("City Palace", "tourist attraction sights palace museum", 24.5764, 73.6835, 4.6, area="Old City, Udaipur"),
+    P("Lake Pichola", "lake tourist attraction sights sunset boat", 24.5720, 73.6790, 4.6, area="Udaipur"),
+    P("Sajjangarh Monsoon Palace", "tourist attraction sights sunset fort palace", 24.5936, 73.6550, 4.4,
+      area="Udaipur"),
+    P("Bagore Ki Haveli", "tourist attraction sights museum dance show", 24.5800, 73.6830, 4.5, area="Gangaur Ghat"),
+    P("Fateh Sagar Lake", "lake tourist attraction sights", 24.6030, 73.6750, 4.5, area="Udaipur"),
+    P("Ambrai Restaurant", "restaurant lake view food dinner", 24.5780, 73.6800, 4.4, area="Hanuman Ghat, Udaipur"),
+    P("Natraj Dining Hall", "restaurant thali rajasthani pure veg vegetarian food", 24.5850, 73.7040, 4.3,
+      area="Bapu Bazaar, Udaipur"),
+    P("Upre by 1559 AD", "restaurant rooftop lake view food", 24.5770, 73.6820, 4.4, area="Lake Pichola Hotel"),
+    P("Hotel Lakend", "hotel stay 4 star lake view", 24.6000, 73.6760, 4.3, area="Fateh Sagar, Udaipur"),
+    P("Trident Udaipur", "hotel stay 5 star luxury lake view", 24.5900, 73.6600, 4.6, area="Haridasji Ki Magri"),
+    P("Jagat Niwas Palace", "hotel stay heritage lake view", 24.5790, 73.6820, 4.3, area="Lal Ghat, Udaipur"),
+    P("Zostel Udaipur", "hotel stay hostel budget", 24.5795, 73.6840, 4.4, area="Gangaur Ghat, Udaipur"),
     # Kurukshetra (Thanesar)
     P("Brahma Sarovar", "tourist attraction lake sights peaceful", 29.9600, 76.8300, 4.6, area="Thanesar"),
     P("Jyotisar", "tourist attraction sights temple", 29.9780, 76.7720, 4.6, area="Jyotisar, Kurukshetra"),
@@ -115,7 +132,7 @@ LOCALITIES = {"khan market": (28.6003, 77.2270), "connaught place": (28.6315, 77
               "thanesar": (29.9695, 76.8783), "pipli": (30.0120, 76.8930), "vrindavan": (27.5650, 77.6593),
               "mathura": (27.4924, 77.6737), "murthal": (29.0270, 77.0750), "panipat": (29.3909, 76.9635),
               "karnal": (29.6857, 76.9905), "ambala": (30.3782, 76.7767), "chandigarh": (30.7333, 76.7794),
-              "shimla": (31.1048, 77.1734), "sonipat": (28.9931, 77.0151), "haryana": (29.0588, 76.0856)}
+              "shimla": (31.1048, 77.1734), "udaipur": (24.5854, 73.7125), "sonipat": (28.9931, 77.0151), "haryana": (29.0588, 76.0856)}
 
 
 # NH44 from Connaught Place to Chandigarh, through Murthal, Panipat, Karnal, Pipli and Ambala
@@ -257,6 +274,19 @@ WEB = [
          "Guesthouse from ₹2,800; Hotel Basera Brij Bhoomi from ₹1,900 per night."}]),
     (("imperial",), (), [{"title": "The Imperial New Delhi – rates", "snippet": "Rooms from ₹21,500/night on the "
                           "hotel's site; ₹22,300 on Booking.com."}]),
+    (("udaipur",), ("plan", "itinerary", "things to do", "visit", "days", "trip", "sightseeing", "places", "attractions"), [
+        {"title": "2 days in Udaipur", "snippet": "Day 1: City Palace and Jagdish Temple in the morning, boat ride on "
+         "Lake Pichola at sunset, Bagore Ki Haveli dance show at 7 pm. Day 2: Fateh Sagar, Saheliyon ki Bari, sunset at "
+         "Sajjangarh. Eat at Ambrai (lake view) and Natraj (Rajasthani thali)."}]),
+    (("udaipur",), ("food", "eat", "restaurant", "thali", "dinner"), [
+        {"title": "Where to eat in Udaipur", "snippet": "Ambrai for dinner by the lake, Natraj Dining Hall for an "
+         "unlimited Rajasthani thali (₹350), Upre for rooftop views."}]),
+    (("udaipur",), ("hotel", "stay", "price", "rate", "booking", "star", "room"), [
+        {"title": "Udaipur hotels: prices this weekend", "snippet": "Hotel Lakend (4-star, Fateh Sagar) from ₹7,800 "
+         "a night; Trident (5-star) from ₹14,500; Jagat Niwas Palace (heritage, lakeside) ₹5,200; Zostel ₹900 a bed."}]),
+    (("vrindavan",), ("near temple", "banke bihari", "near mandir", "temples"), [
+        {"title": "Hotels near Banke Bihari Temple", "snippet": "Shri Radha Govind Guest House (300 m, ₹1,800); "
+         "Nidhivan Sarovar Portico (2 km, ₹3,950); MVT Guesthouse near ISKCON (₹2,800)."}]),
     ((), ("taj mahal",), [{"title": "Taj Mahal timings", "snippet": "Open sunrise to sunset, closed on Fridays. "
                            "Tickets ₹50 for Indians, ₹1,100 for foreigners. Night viewing on full-moon nights."}]),
     ((), ("banke bihari",), [{"title": "Banke Bihari Temple darshan timings", "snippet": "Summer: 7:45 am–12 pm and "

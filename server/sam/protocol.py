@@ -155,8 +155,11 @@ class PhoneAction(BaseModel):
     minute, text as its label), timer (seconds, text), calendar (start as local 'YYYY-MM-DDTHH:MM', minutes, text as
     the title) or note (text)."""
     type: Literal["phone.action"] = "phone.action"
-    action: Literal["call", "play", "pause", "resume", "next", "previous", "alarm", "timer", "calendar", "note"]
+    action: Literal["call", "play", "pause", "resume", "next", "previous", "alarm", "timer", "calendar", "note",
+                    "open_link"]
     who: str | None = Field(default=None, max_length=80)
+    url: str | None = Field(default=None, max_length=600)   # open_link: shown as a notification to tap, never opened
+                                                             # over the road while they drive
     query: str | None = Field(default=None, max_length=120)
     text: str = ""
     hour: int | None = Field(default=None, ge=0, le=23)

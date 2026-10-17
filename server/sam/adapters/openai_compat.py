@@ -30,17 +30,21 @@ class OpenAICompatLlm:
 
     async def _stream(self, messages, tools, tool_choice, think: bool) -> AsyncIterator[LlmEvent]:
         stream = await self._open(messages, tools, tool_choice, think)
-        reasoned = 0
+        reasoned = reasoned_chars = 0
         partial: dict[int, dict[str, str]] = {}
         async for chunk in stream:
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
             extra = delta.model_extra or {}
-            if extra.get("reasoning") or extra.get("reasoning_content"):
+            if thought := extra.get("reasoning") or extra.get("reasoning_content"):
                 reasoned += 1
+                reasoned_chars += len(thought)
                 continue
-            if think and self._thinking_budget and reasoned >= self._thinking_budget - 1 and not partial:
+            # a chunk is a token on a quiet server, several under load: count both ways (~4 characters a token)
+            cut = reasoned >= self._thinking_budget - 1 or reasoned_chars >= self._thinking_budget * 4 \
+                if self._thinking_budget else False
+            if think and cut and not partial:
                 # cut off at the budget, Evon carries on reasoning in the reply, and that would be spoken
                 # ("Starbucks, Indian Coffee House... Hmm. Maybe another search?"): this round again, no thinking
                 await stream.close()

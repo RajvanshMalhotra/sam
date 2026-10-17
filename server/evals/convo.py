@@ -41,6 +41,7 @@ THINK = int(os.environ.get("THINK", 0))            # thinking on, with at most t
 NOT_IN_WORLD = r"(?i)third wave|chaayos|barista|costa|mcdonald|kfc|burger king|subway|pizza hut|cafe delhi heights|" \
                r"social\b|hard rock|oberoi|leela|itc maurya|radisson|oyo|blue tokai .*(cp|connaught)|sagar ratna|" \
                r"bukhara|indian accent|wenger|keventers|nathu|bikaner house|mannat haveli|pind balluchi"
+ASKS = r"(?i)बता(ओ|इए|इये|एं|ना)|कितने|कब |कौन सा|which one|how many|what dates|when (are|will)"   # "?" or not
 NARRATION = r"(?i)\blet me\b|\bi'?ll (check|search|look|find)|\bsearching\b|search (again|karti)|एक मिनट|ek minute"
 HINDI_WORDS = {"hai", "hain", "kya", "mujhe", "batao", "chalo", "kahan", "yaar", "nahi", "karo", "hoon", "kuch",
                "aur", "toh", "mein", "wala", "wale", "accha", "achha", "theek", "kitna", "kitni", "jaana", "khana",
@@ -48,6 +49,7 @@ HINDI_WORDS = {"hai", "hain", "kya", "mujhe", "batao", "chalo", "kahan", "yaar",
                "tum", "tumhe", "aap", "wahan", "yahan", "gaya", "tha", "thi", "chahiye", "bata", "dena", "kar", "ko",
                "se", "lo", "baje", "kal", "aaj", "subah", "raat", "chalein", "sab", "bahut", "ji", "haan"}
 WORLD_NAMES = sorted({p.name for p in PLACES}, key=len, reverse=True)
+LANDMARKS = {p.name for p in PLACES if re.search(r"tourist|sights|lake|palace|monument", p.kinds)}
 
 
 def short(name: str) -> str:
@@ -228,7 +230,7 @@ def expect(e: dict, reply: str, calls, frames, returned: list[str], said_before:
         fails.append("say")
     if e.get("not_say") and re.search(e["not_say"], reply, re.I):
         fails.append("not_say")
-    if e.get("ask") and "?" not in reply:
+    if e.get("ask") and not ("?" in reply or re.search(ASKS, reply)):
         fails.append("ask")
     got = named(reply, returned)
     if e.get("names") and len(got) < e["names"]:
@@ -260,7 +262,8 @@ def judge(turn: T, reply: str, calls, frames, seen_results: list[str], said_befo
         if turn.frame is None:
             fails.append("no_answer")
     squash = lambda x: re.sub(r"\W", "", x.casefold())
-    invented = [n for n in named(reply, WORLD_NAMES, loose=False) if n not in returned and squash(short(n)) not in squash(turn.text)
+    # a famous sight named in a trip plan is general knowledge; a shop, hotel or dhaba must come from a search
+    invented = [n for n in named(reply, WORLD_NAMES, loose=False) if n not in returned and n not in LANDMARKS and squash(short(n)) not in squash(turn.text)
                 and not any(squash(short(n)) in squash(s) for s in said_before)]
     if invented or re.search(NOT_IN_WORLD, reply) and not re.search(NOT_IN_WORLD, turn.text + blob):
         fails.append("invented_place: " + ", ".join(invented or re.findall(NOT_IN_WORLD, reply))[:60])

@@ -27,6 +27,8 @@ class PhoneActionsTest {
             Codec.decode("""{"type":"phone.action","action":"call","text":"","who":"Mummy"}"""))
         assertEquals(PhoneAction("play", query = "Arijit Singh"),
             Codec.decode("""{"type":"phone.action","action":"play","text":"","query":"Arijit Singh"}"""))
+        assertEquals(PhoneAction("open_link", "Nidhivan: 18 Oct to 19 Oct, 2 guests", url = "https://www.booking.com/x"),
+            Codec.decode("""{"type":"phone.action","action":"open_link","text":"Nidhivan: 18 Oct to 19 Oct, 2 guests","url":"https://www.booking.com/x"}"""))
         assertEquals("""{"type":"phone.result","action":"call","reason":"several","who":"Rahul","choices":["Rahul Gupta","Rahul Sharma"]}""",
             Codec.encode(PhoneResult("call", "several", "Rahul", listOf("Rahul Gupta", "Rahul Sharma"))))
     }

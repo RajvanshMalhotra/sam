@@ -112,3 +112,26 @@ async def test_calls_and_music_go_to_the_phone_and_are_confirmed_at_once():
     assert skip.phone.action == "next" and skip.say == "अगला गाना।"
     bare = await box.run(ToolCall("b", "music", {"action": "play"}))     # "gaana chalao": carry on playing
     assert bare.phone.action == "resume"
+
+
+async def test_a_booking_page_goes_to_the_phone_filled_in_and_nothing_is_paid():
+    from datetime import datetime
+    box, _ = parked_box()
+    box._now = lambda: datetime(2026, 10, 17, 19, 0)
+    out = await box.run(ToolCall("b", "open_booking", {"hotel": "Nidhivan Sarovar Portico", "town": "Vrindavan",
+                                                     "check_in": "2026-10-18", "check_out": "2026-10-19", "adults": 2}))
+    url = out.phone.url
+    assert out.phone.action == "open_link" and url.startswith("https://www.booking.com/searchresults.html?")
+    assert "checkin=2026-10-18" in url and "checkout=2026-10-19" in url and "group_adults=2" in url
+    assert "payment आप ही करेंगे" in out.say and "nothing is booked" in out.result["note"]
+
+
+async def test_a_booking_without_sensible_dates_goes_back_to_evon():
+    from datetime import datetime
+    box, _ = parked_box()
+    box._now = lambda: datetime(2026, 10, 17, 19, 0)
+    past = await box.run(ToolCall("b", "open_booking", {"hotel": "X", "town": "Y", "check_in": "2026-10-10",
+                                                        "check_out": "2026-10-11", "adults": 2}))
+    vague = await box.run(ToolCall("b", "open_booking", {"hotel": "X", "town": "Y", "check_in": "kal",
+                                                         "check_out": "parson", "adults": 2}))
+    assert past.result["error"] == vague.result["error"] == "invalid_arguments" and past.phone is None

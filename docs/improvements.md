@@ -211,6 +211,38 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
   Vrindavan").
 - **Conversation eval, 70 turns, 4 runs, thinking 256:** **89%** of turns right; first sentence 4.0 s with 6 at once.
 
+### 10. Hotels and trips: everything up to paying (2026-10-17)
+- **What you asked for:** a flat "I can't book" was wrong. Sam should be the friend who knows the place: work out what's
+  needed, look it up, and get you to the point of paying.
+- **Persona:**
+  - Think about what fits: near the temples in Vrindavan, the lakes and old city in Udaipur, ratings, food.
+  - Show the best one or two first.
+  - Ask only when it can't go on without the answer (dates and people before a booking), and use what you already
+    said.
+  - For a trip, say a short plan and save the full one as a phone note.
+  - Never say "booked" or "confirmed".
+- **`open_booking(hotel, town, check_in, check_out, adults, rooms)`:** Booking.com's page for that hotel, filled in,
+  arrives on the phone as a notification to tap. It is never opened over the road while you drive. You pick the
+  room and pay there. Dates in the past, check-out before check-in, or dates given as "kal" are sent back to Evon,
+  which then asks.
+- **`in_town` also takes a landmark:** "Banke Bihari ke paas hotel".
+- **Food results now say** that Maps knows names, not menus. Sam had told a vegetarian that Punjabi Tadka Dhaba was
+  "pure vegetarian".
+- **Thinking cut off at the cap** is now detected by characters as well as chunks: under load, a chunk carries
+  several tokens, and reasoning leaked into speech.
+- **Measured** (77 turns, 4 runs):
+
+  | | Result |
+  |---|---|
+  | Udaipur plan, 4-star hotel for four, booking | 11/12 |
+  | Hotel near Banke Bihari | 3/4 |
+  | Vrindavan booking step by step | 6/12 |
+  | All 77 turns | 84% |
+
+  In the Vrindavan booking, it sometimes sends the page before asking the checkout date.
+- **On noise:** the previous version, rerun the same day, scored 86% on the old turns, not the 90% measured once
+  before. Runs differ by about ±4 points, so compare versions in back-to-back runs, never against an old number.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:

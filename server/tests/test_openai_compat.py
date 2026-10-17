@@ -89,11 +89,11 @@ TOOLS = [{"type": "function", "function": {"name": "search", "parameters": {"typ
 
 
 async def test_thinking_is_capped_and_never_spoken():
-    llm, seen = thinking_llm(sse({"reasoning": "They want a pump."}, {"content": "Pump 2 km आगे है।"}))
+    llm, seen = thinking_llm(sse({"reasoning": "They want a pump."}, {"content": "Pump 2 km आगे है।"}), budget=10)
     events = [e async for e in llm.stream([{"role": "user", "content": "petrol?"}], tools=TOOLS)]
     assert [e.text for e in events] == ["Pump 2 km आगे है।"]
     body = json.loads(seen[-1].content)
-    assert body["chat_template_kwargs"] == {"enable_thinking": True} and body["thinking_token_budget"] == 3
+    assert body["chat_template_kwargs"] == {"enable_thinking": True} and body["thinking_token_budget"] == 10
 
 
 async def test_the_last_round_without_tools_does_not_think():

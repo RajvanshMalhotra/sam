@@ -5,7 +5,8 @@ import re
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from urllib.parse import urlencode
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -60,9 +61,10 @@ TOOLS: list[dict] = [
                                                    "name they said ('Starbucks', 'IndianOil')."},
          # "raaste mein dhaba" while driving to Chandigarh became near=Chandigarh, widened three times: thinking read
          # a field called "near" as "say where", and the destination was the place in mind (2026-10-17)
-         "in_town": {"type": "string", "description": "Only when they want something in another town ('Chandigarh "
-                                                     "mein hotel', 'Vrindavan mein rukna hai'): that town. Leave it "
-                                                     "out otherwise; the search then follows the journey."},
+         "in_town": {"type": "string", "description": "Only when they want something in another town or near a "
+                                                     "landmark ('Chandigarh mein hotel', 'Banke Bihari ke paas "
+                                                     "hotel'): that town or landmark. Leave it out otherwise; the "
+                                                     "search then follows the journey."},
          "within_km": {"type": "integer", "description": "How far they would go, if it matters: default 15; a day "
                                                         "trip about 150"},
          # no destination field: Evon filled it for "Chandigarh mein hotel" and started a route there (2026-10-16);
@@ -136,9 +138,20 @@ TOOLS: list[dict] = [
          "what": {"type": "string", "description": "For play: a song, artist, film, playlist or mood as they said "
                                                   "it ('Arijit Singh', 'Kun Faya Kun', 'road trip songs')"}},
         ["action"]),
+    # "book kar do" got a flat "can't": Sam does everything up to paying, and the user pays (2026-10-17)
+    _fn("open_booking",
+        "Put a hotel's booking page on their phone, filled in with the dates and guests, for them to check and pay "
+        "themselves; you can't pay or confirm. Needs the dates and how many people: ask for what they haven't said.",
+        {"hotel": {"type": "string", "description": "The hotel's name, as found"},
+         "town": {"type": "string", "description": "The town it is in"},
+         "check_in": {"type": "string", "description": "YYYY-MM-DD"},
+         "check_out": {"type": "string", "description": "YYYY-MM-DD"},
+         "adults": {"type": "integer", "description": "How many people"},
+         "rooms": {"type": "integer", "description": "How many rooms, if they said"}},
+        ["hotel", "town", "check_in", "check_out", "adults"]),
     _fn("phone",
         "The phone's clock, calendar and notes: set an alarm or a timer, add an event to the calendar, or save a note "
-        "for the driver on this phone (a note is never sent to anyone). A reminder at a time ('6 baje yaad dilana') "
+        "or a trip plan for the driver on this phone (a note is never sent to anyone). A reminder at a time ('6 baje yaad dilana') "
         "is an alarm with the reminder as its label.",
         {"action": {"type": "string", "enum": ["alarm", "timer", "calendar", "note"]},
          "time": {"type": "string", "description": "For an alarm or event: 'HH:MM' (24-hour) today or the next time "
@@ -322,6 +335,7 @@ class ToolBox:
             "search": self._search,
             "phone": self._phone,
             "call": self._call,
+            "open_booking": self._open_booking,
             "music": self._music,
             "ask_back": self._ask_back,
             "add_stop": self._add_stop,
@@ -571,6 +585,9 @@ class ToolBox:
         if not need:   # Evon said "Bell-N-Dine, biryani achchi मिलेगी" from a Maps name match (2026-10-14)
             result["note"] = (result.get("note", "") + f" Maps knows names and kinds of place, not menus: don't "
                               f"say a place from Maps serves {what}.").strip()
+        elif topic == "food":   # "Punjabi Tadka Dhaba, pure vegetarian" to a vegetarian, from nothing (2026-10-17)
+            result["note"] = (result.get("note", "") + " Maps knows names and kinds of place, not menus: say a "
+                              "place is veg or serves a dish only if its name or kind says so.").strip()
         facts = [f for f in await known_facts if _MEMORY_TOPICS.get(topic, set()) & set(getattr(f, "topics", ()))][:5]
         # Read out as a list, the results ignored a vegetarian's diet 4 times in 6; with what Sam knows said in the
         # instruction, ahead of the list, 1 in 6 (2026-10-16, answer_eval)
@@ -630,6 +647,34 @@ class ToolBox:
             return ToolOutcome({"error": "invalid_arguments", "note": "who to call"})
         return ToolOutcome({"sent_to_phone": {"action": "call", "who": who}}, phone=PhoneAction(action="call", who=who),
                            say=f"{who} को call लगा रही हूँ।", say_en=f"Calling {who}.")
+
+    async def _open_booking(self, hotel: str, town: str, check_in: str, check_out: str, adults: int,
+                            rooms: int | None = None) -> ToolOutcome:
+        """Booking.com's page for that hotel and those dates, as a notification on the phone: they look, choose the
+        room and pay. Nothing is booked or paid here."""
+        hotel, town = " ".join((hotel or "").split())[:80], " ".join((town or "").split())[:60]
+        try:
+            day_in, day_out = date.fromisoformat(check_in.strip()), date.fromisoformat(check_out.strip())
+            adults, rooms = int(adults), int(rooms or max(1, -(-int(adults) // 3)))
+        except (ValueError, TypeError, AttributeError):
+            return ToolOutcome({"error": "invalid_arguments", "note": "dates as YYYY-MM-DD and how many people"})
+        today = self._now().date()
+        if not hotel or day_in < today or not 0 < (day_out - day_in).days <= 30 or not 0 < adults <= 30:
+            return ToolOutcome({"error": "invalid_arguments", "today": today.isoformat(),
+                                "note": "check-in today or later, check-out after it, and how many people"})
+        url = "https://www.booking.com/searchresults.html?" + urlencode(
+            {"ss": f"{hotel}, {town}", "checkin": day_in.isoformat(), "checkout": day_out.isoformat(),
+             "group_adults": adults, "no_rooms": rooms, "group_children": 0})
+        nights = (day_out - day_in).days
+        label = f"{hotel}: {day_in:%d %b} to {day_out:%d %b}, {adults} guests"
+        return ToolOutcome(
+            {"sent_to_phone": {"booking_page": hotel, "check_in": day_in.isoformat(), "check_out": day_out.isoformat(),
+                               "adults": adults, "rooms": rooms}, "note": "nothing is booked or paid yet"},
+            phone=PhoneAction(action="open_link", url=url, text=label),
+            say=f"{hotel} का booking page phone पर भेज दिया: {day_in.day} से {day_out.day} {day_out:%B}, {nights} रात, "
+                f"{adults} लोग। Notification खोलकर room देख लीजिए, payment आप ही करेंगे।",
+            say_en=f"{hotel}'s booking page is on your phone: {day_in:%d %B} to {day_out:%d %B}, {nights} night"
+                   f"{'s' if nights > 1 else ''}, {adults} guests. Open the notification to pick the room and pay.")
 
     async def _music(self, action: str, what: str | None = None) -> ToolOutcome:
         """Spotify plays it; pause and skip go to whichever app is playing. Confirmed in fixed words, at once."""

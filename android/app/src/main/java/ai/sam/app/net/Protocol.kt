@@ -59,7 +59,8 @@ data class UtteranceStart(
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
 
 /** Do it with the phone itself: call (who), play (query), pause / resume / next / previous, alarm (hour, minute),
- *  timer (seconds), calendar (start, minutes), note. */
+ *  timer (seconds), calendar (start, minutes), note, open_link (url, text: a notification to tap, e.g. a hotel's
+ *  booking page). */
 @Serializable @SerialName("phone.action")
 data class PhoneAction(
     val action: String,
@@ -71,6 +72,7 @@ data class PhoneAction(
     val minutes: Int? = null,
     val who: String? = null,
     val query: String? = null,
+    val url: String? = null,
 ) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg
