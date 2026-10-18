@@ -5,7 +5,7 @@ import ai.sam.app.audio.EndpointDetector
 sealed interface Command {
     data object StopPlayback : Command
     data object Earcon : Command
-    data object SendWake : Command
+    data class SendWake(val followUp: Boolean = false) : Command
     class SendAudio(val pcm: ByteArray) : Command
     data object SendAudioEnd : Command
 }
@@ -34,10 +34,10 @@ class ListenController(private val endpoint: EndpointDetector) {
         return when (state) {
             State.IDLE, State.FOLLOW_UP -> {
                 when {
-                    wakeScore != null && !playerBusy -> listen(listOf(Command.Earcon, Command.SendWake))
+                    wakeScore != null && !playerBusy -> listen(listOf(Command.Earcon, Command.SendWake()))
                     // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
                     wakeScore != null && wakeScore >= BARGE_IN_SCORE ->
-                        listen(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake))
+                        listen(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake()))
                     playerBusy -> { state = State.IDLE; emptyList() }
                     samJustStopped -> { state = State.FOLLOW_UP; followUpMs = 0; preRoll.clear(); emptyList() }
                     state == State.FOLLOW_UP -> followUp(frame, speechProb)
@@ -73,7 +73,7 @@ class ListenController(private val endpoint: EndpointDetector) {
         followUpMs += FRAME_MS
         if (speechProb >= EndpointDetector.SPEECH) preRoll.addLast(frame) else preRoll.clear()
         if (preRoll.size >= SPEECH_FRAMES) {
-            val commands = listen(listOf(Command.SendWake))
+            val commands = listen(listOf(Command.SendWake(followUp = true)))
             for (f in preRoll) {
                 endpoint.feed(EndpointDetector.SPEECH)
                 commands += Command.SendAudio(toBytes(f))

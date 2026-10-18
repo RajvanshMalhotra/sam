@@ -17,6 +17,8 @@ object SamState {
     val log: StateFlow<List<String>> = _log
     val mode = MutableStateFlow("simple")
     val running = MutableStateFlow(false)
+    /** The mic is off for Sam: no "Hey Sam", no follow-up, nothing overheard. Sam can still speak (reminders, SOS). */
+    val muted = MutableStateFlow(false)
     val debugText = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val modeRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** TelephonyManager's EXTRA_STATE ("IDLE" / "RINGING" / "OFFHOOK"), kept by CallReceiver. */

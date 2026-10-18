@@ -54,3 +54,39 @@ async def judge(llm: LlmAdapter, text: str, timeout_s: float = 5.0) -> str:
         return "ignore"
     m = _VERDICT.search("".join(parts).lower())
     return _ACTION[m.group(1)] if m else "ignore"
+
+
+# The few seconds after Sam speaks, the mic takes whatever is said without "Hey Sam". "theek hai", "ok thanks", a
+# passenger's phone call or a song sung along got an answer (2026-10-18, the user's ask). Measured on 47 written and
+# 24 held-out moments (evals/followup.py): no real request dropped (30/30); closings caught 17 of 23; talk to
+# others mostly not (1 of 18) - from the words alone it reads as said to Sam, with thinking too. Without thinking:
+# ~0.3 s, run beside the hint, so a follow-up waits no longer.
+_FOLLOW_UP = """In a car in India, the phone's mic stays open for a few seconds after Sam (the voice assistant) speaks. People
+in the car also talk to each other, take phone calls, sing along and make small sounds, and the mic hears all of it.
+Sam just said: "{sam}"
+The mic then heard: "{heard}"
+Should Sam reply? Decide who it was said to and whether it asks for anything.
+request - said TO SAM and it wants something: a request, a question, a choice, a correction, or a reply to Sam's
+  question. Words like "aur koi", "kitni door", "wahan chalo", "agla gaana", or a short answer to Sam's question.
+closing - said to Sam but wants nothing more: "theek hai", "ok", "thanks", "cool", "accha", "bas", "nahi bas",
+  "that's all", "hmm".
+other - not said to Sam: talking to someone else ("mummy", "papa", "beta", "bhai", "yaar"), a phone call, driving
+  talk ("left lo"), singing, a sound like "uh".
+Reply with one word: request, closing or other."""
+# "answer / done / ignore" read as "Answer: done", and the first word won: everything was answered (2026-10-18)
+_FOLLOW_VERDICT = re.compile(r"\b(request|closing|other)\b")
+_FOLLOW_ACTION = {"request": "answer", "closing": "done", "other": "ignore"}
+
+
+async def follow_up_verdict(llm: LlmAdapter, sam_said: str, heard: str, timeout_s: float = 1.5) -> str:
+    """"answer", "done" or "ignore". Unsure or slow is "answer": a dropped request is worse than an extra reply."""
+    try:
+        async with asyncio.timeout(timeout_s):
+            parts = [e.text async for e in llm.stream(
+                [{"role": "user", "content": _FOLLOW_UP.format(sam=sam_said[-300:], heard=heard)}], [],
+                temperature=0)]     # at 0.6 it dropped 8 real requests in 60 (2026-10-18)
+    except Exception as e:
+        log.warning("follow-up not judged: %s", e.__class__.__name__)
+        return "answer"
+    found = _FOLLOW_VERDICT.findall(re.sub(r"(?s)<think>.*?</think>", "", "".join(parts)).lower())
+    return _FOLLOW_ACTION[found[-1]] if found else "answer"

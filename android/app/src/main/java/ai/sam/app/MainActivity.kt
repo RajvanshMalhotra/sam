@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.start).setOnClickListener { requestAndStart() }
         findViewById<Button>(R.id.stop).setOnClickListener { stopService(Intent(this, SamService::class.java)) }
+        val mute = findViewById<Button>(R.id.mute)
+        mute.setOnClickListener { SamState.muted.value = !SamState.muted.value }
+        lifecycleScope.launch { SamState.muted.collect { mute.text = if (it) "Unmute" else "Mute" } }
         safety.bind()
         findViewById<Button>(R.id.phoneApps).setOnClickListener {
             calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,

@@ -16,6 +16,8 @@
             android:layout_height="wrap_content" android:text="Start trip" />
         <Button android:id="@+id/stop" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="Stop" />
+        <Button android:id="@+id/mute" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="Mute" />
     </LinearLayout>
 
     <Button android:id="@+id/sos" android:layout_width="match_parent" android:layout_height="72dp"

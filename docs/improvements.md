@@ -243,6 +243,33 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
 - **On noise:** the previous version, rerun the same day, scored 86% on the old turns, not the 90% measured once
   before. Runs differ by about ±4 points, so compare versions in back-to-back runs, never against an old number.
 
+### 11. After Sam speaks: a judge for follow-ups, and a mute button (2026-10-18)
+- **The problem:** for 5 s after Sam speaks, anything said becomes a request without "Hey Sam". "theek hai", "ok
+  thanks", a passenger's call or someone singing got an answer.
+- **The judge:** the app now marks these as follow-ups. Evon, without thinking and at temperature 0, gets one short
+  question that includes Sam's last line: a request, a closing, or not for Sam. It runs beside the Laya hint and
+  the ask-back classifier, so a follow-up waits no longer. A closing or talk to someone else gets no reply. When
+  unsure or slow, Sam answers.
+- **Measured** (`evals/followup.py`; 47 written moments and 24 held-out ones):
+
+  | | Written | Held-out |
+  |---|---|---|
+  | Real requests dropped | 1/40 | 0/20 |
+  | Closings caught | 20/30 | 6/16 |
+  | Talk to others caught | 5/24 | 2/12 |
+
+  From the words alone, "beta seat belt lagao" reads as said to Sam: thinking didn't fix it either. The **mute
+  button** covers that.
+- **Two traps on the way:**
+  - Labels "answer / done / ignore" came back as "Answer: done", and the first word won, so everything was
+    answered.
+  - At temperature 0.6, 8 real requests in 60 were dropped.
+- **Mute:** a button in the app (next to Start/Stop), Mute/Unmute on Sam's notification (usable from the lock
+  screen), and one on the test page. Muted, the mic is off for Sam: no wake word, no follow-up, nothing overheard; a
+  request half-said is closed. Sam can still speak (reminders, SOS).
+- **The APK install failure:** the new builds were debug-signed, and the installed app is signed with Sam's own
+  key, so Android refused the update. Tester APKs are now `assembleRelease`, checked to carry the same certificate.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:

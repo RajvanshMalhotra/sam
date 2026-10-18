@@ -16,7 +16,9 @@ data class TripStart(
 ) : PhoneMsg
 
 @Serializable @SerialName("trip.end") data object TripEnd : PhoneMsg
-@Serializable @SerialName("event.wake") data object Wake : PhoneMsg
+/** "Hey Sam", or speech in the seconds after Sam spoke (followUp): that may not be for Sam, the server judges. */
+@Serializable @SerialName("event.wake")
+data class Wake(@SerialName("follow_up") val followUp: Boolean = false) : PhoneMsg
 @Serializable @SerialName("audio.end") data object AudioEnd : PhoneMsg
 
 @Serializable @SerialName("context")

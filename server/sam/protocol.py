@@ -21,6 +21,7 @@ class TripEnd(BaseModel):
 
 class Wake(BaseModel):
     type: Literal["event.wake"] = "event.wake"
+    follow_up: bool = False   # heard in the seconds after Sam spoke, without "Hey Sam": may not be for Sam
 
 
 class Stop(BaseModel):

@@ -780,3 +780,24 @@ def test_a_call_the_phone_couldnt_place_is_explained_in_their_language():
     assert phone_problem(several) == "2 नाम मिले: Rahul Sharma, Rahul Gupta। किसे call करूँ?"
     assert phone_problem(PhoneResult(action="call", reason="no_contact", who="Mummy"), english=True) == \
         "Mummy isn't in your contacts."
+
+
+async def test_a_closing_heard_after_sam_spoke_gets_no_reply():
+    # "theek hai" in the seconds after Sam spoke was answered (2026-10-18): the follow-up is judged first
+    llm = FakeLlm([[LlmEvent(text="closing")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session._run_turn("theek hai", follow_up=True)
+    await session.idle()
+    assert spoken(wire) == [] and len(llm.received) == 1 and "theek hai" in llm.received[0][0]["content"]
+    await session.close()
+
+
+async def test_a_request_heard_after_sam_spoke_is_answered():
+    llm = FakeLlm([[LlmEvent(text="request")], [LlmEvent(text="हाँ, Mannat Dhaba अच्छा है।")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session._run_turn("aur koi dhaba", follow_up=True)
+    await session.idle()
+    assert "हाँ, Mannat Dhaba अच्छा है।" in spoken(wire)
+    await session.close()

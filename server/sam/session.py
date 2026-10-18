@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.gnani import GnaniBudgetExceeded
-from sam.hearing import judge
+from sam.hearing import follow_up_verdict, judge
 from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
@@ -135,7 +135,7 @@ class Session:
             log.info("wake: listening")
             self._audio_bytes = 0
             self._audio = asyncio.Queue()
-            self._start_turn(self._listen(self._audio))
+            self._start_turn(self._listen(self._audio, follow_up=msg.follow_up))
         elif isinstance(msg, Stop):
             log.info("stopped by the user")
             self._hush()
@@ -255,7 +255,7 @@ class Session:
         finally:
             self._stt_deadline = None                    # a finished timer must never be moved by the next audio.end
 
-    async def _listen(self, queue: asyncio.Queue) -> None:
+    async def _listen(self, queue: asyncio.Queue, follow_up: bool = False) -> None:
         try:
             text = await self._transcribe(queue)
         except GnaniBudgetExceeded:
@@ -281,7 +281,7 @@ class Session:
             self._held = (text, self._clock())
             await self._send(ListenMore())
             return
-        await self._run_turn(text)
+        await self._run_turn(text, follow_up=follow_up)
 
     def _on_barge(self) -> None:
         """Talking over Sam: the phone has paused him; hear it out, then resume or stop. Nothing is cut yet."""
@@ -342,7 +342,7 @@ class Session:
             self.timer.start()
             self._start_turn(self._run_turn(text))
 
-    async def _run_turn(self, text: str) -> None:
+    async def _run_turn(self, text: str, follow_up: bool = False) -> None:
         # Talking on before Sam has answered (a pause ended the request, or they talked over "हम्म…") continues
         # the same request: the second half alone ("aur sunset achha dikhe") loses the question.
         if self._unanswered and self._clock() - self._unanswered[1] <= CONTINUE_WINDOW_S:
@@ -370,8 +370,14 @@ class Session:
             # search is folded in afterwards (ToolBox._tailored), and one their words point to ("pichli baar wala
             # dhaba") is asked for with what_i_remember. With memories in view, searches were tailored less (67% vs
             # 75%) and the tool was picked no better (94% both; 2026-10-15, three sets of 248 requests, mem_eval6).
-            hint, is_open = await asyncio.gather(self._hint.guess(text), self._open_request.is_open(text))
+            hint, is_open, verdict = await asyncio.gather(
+                self._hint.guess(text), self._open_request.is_open(text), self._follow_up(text, follow_up))
             self.timer.mark("hint")
+            if verdict != "answer":          # "theek hai", "thanks", talk to someone else: Sam stays quiet
+                log.info("follow-up %s: no reply", verdict)
+                self._unanswered = None
+                await self._speech.put(_LATENCY_REPORT)
+                return
             if hint:                                     # Laya's quick read: a suggestion, Evon decides
                 context += "\n" + hint_note(hint)
             self._english = all_english(text)
@@ -402,6 +408,13 @@ class Session:
             log.exception("turn failed")
             await self.speak(TOO_SLOW, Priority.ANSWER)
         await self._speech.put(_LATENCY_REPORT)
+
+    async def _follow_up(self, text: str, follow_up: bool) -> str:
+        if not follow_up:
+            return "answer"
+        last = next((m.get("content") or "" for m in reversed(self.history)
+                     if m["role"] == "assistant" and m.get("content")), "")
+        return await follow_up_verdict(self._llm, last, text)
 
     async def _sos(self) -> None:
         """A spoken SOS: the phone starts its countdown at once, then Sam says what happens next. No LLM turn."""

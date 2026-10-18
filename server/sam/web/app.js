@@ -242,7 +242,7 @@ async function loadPersonal(announce = false) {          // → "ready" | "train
 // ---- page state ------------------------------------------------------------------
 let connectedThisTrip = false;
 let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
-let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [], bargeRoll = [];
+let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [], bargeRoll = [], muted = false;
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
@@ -260,7 +260,7 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 const escAll = (m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === "string" ? esc(v) : v]));
 const send = (obj) => ws?.readyState === 1 && ws.send(JSON.stringify(obj));
 function showState() {
-  $("state").textContent = !wanted ? "Not started"
+  $("state").textContent = !wanted ? "Not started" : muted ? "Muted: tap Unmute to talk to Sam"
     : state === "streaming" ? "Listening…" : player?.busy() ? "Sam is speaking"
     : state === "follow_up" ? "Go ahead — or say “Hey Sam” later" : "Waiting for “Hey Sam”";
 }
@@ -406,8 +406,8 @@ $("speed").oninput = () => { $("speedVal").textContent = $("speed").value; };
 setInterval(() => wanted && sendContext(), 2000);
 
 // ---- microphone → wake word → streaming (ListenController) ---------------------------
-function listen() {
-  state = "streaming"; endpoint.reset(); send({ type: "event.wake" });
+function listen(followUp = false) {   // followUp: heard after Sam spoke, without "Hey Sam"; the server judges it
+  state = "streaming"; endpoint.reset(); send({ type: "event.wake", follow_up: followUp });
 }
 
 async function pump() {
@@ -415,6 +415,11 @@ async function pump() {
   pumping = true;
   while (frames.length) {
     const frame = frames.shift();
+    if (muted) {                                 // nothing heard; a request half-said when muted is closed
+      if (state === "streaming") send({ type: "audio.end" });
+      state = "idle"; preRoll = []; bargeRoll = []; overhear?.reset();
+      continue;
+    }
     const heard = await wake.offer(frame);       // fed every frame, like the phone
     const speech = await vad.prob(frame);
     if (enroller) { enroller.feed(frame, speech); continue; }   // teaching Sam your voice: nothing else listens
@@ -450,7 +455,7 @@ async function pump() {
         followUpMs += FRAME_MS;
         if (speech >= SPEECH) preRoll.push(frame); else preRoll = [];
         if (preRoll.length >= SPEECH_FRAMES) {           // nothing is sent until the user speaks
-          listen(); say("you", "<em>(follow-up)</em>");
+          listen(true); say("you", "<em>(follow-up)</em>");
           for (const f of preRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
           preRoll = [];
         } else if (followUpMs >= followUpLimit) state = "idle";
@@ -564,6 +569,14 @@ $("say").onsubmit = (e) => {
   if (!text || !wanted) return;
   send({ type: "debug.text", text }); say("you", esc(text)); $("typed").value = "";
 };
+// the mic is off for Sam: no "Hey Sam", no follow-up, nothing overheard; Sam can still speak
+$("mute").onclick = () => {
+  muted = !muted;
+  $("mute").textContent = muted ? "Unmute" : "Mute";
+  say("sys", muted ? "Muted: Sam isn't listening" : "Mic on");
+  showState();
+};
+
 $("start").onclick = async () => {
   if (wanted) { stop(); return; }
   // an empty token would be an empty WebSocket subprotocol, which the browser refuses outright

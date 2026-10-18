@@ -13,7 +13,8 @@ class ProtocolTest {
     }
 
     @Test fun encodesObjectsAndContext() {
-        assertEquals("{\"type\":\"event.wake\"}", Codec.encode(Wake))
+        assertEquals("{\"type\":\"event.wake\",\"follow_up\":false}", Codec.encode(Wake()))
+        assertEquals("{\"type\":\"event.wake\",\"follow_up\":true}", Codec.encode(Wake(followUp = true)))
         val ctx = Codec.encode(Context(lat = 12.9, lng = 77.5, speedKmh = 40.0))
         assertTrue(ctx, ctx.contains("\"speed_kmh\":40.0") && ctx.contains("\"is_parked\":false"))
     }

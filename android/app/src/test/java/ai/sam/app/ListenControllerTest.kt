@@ -21,7 +21,7 @@ class ListenControllerTest {
     }
 
     @Test fun wakeStartsStreamingAndSilenceEndsIt() {
-        assertEquals(listOf(Command.Earcon, Command.SendWake), frame(SPEECH, wake = 0.6f))
+        assertEquals(listOf(Command.Earcon, Command.SendWake()), frame(SPEECH, wake = 0.6f))
         assertEquals(State.STREAMING, c.state)
         assertTrue(frame(SPEECH).single() is Command.SendAudio)
         var last = emptyList<Command>()
@@ -31,7 +31,7 @@ class ListenControllerTest {
     }
 
     @Test fun clearHeySamWhileSamIsSpeakingInterruptsHim() {
-        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake),
+        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake()),
             frame(SPEECH, wake = ListenController.BARGE_IN_SCORE, busy = true))
         assertEquals(State.STREAMING, c.state)
     }
@@ -53,7 +53,7 @@ class ListenControllerTest {
         assertEquals(emptyList<Command>(), frame(SPEECH))
         assertEquals(emptyList<Command>(), frame(SPEECH))
         val start = frame(SPEECH)                                  // ~100 ms of speech: it's the user
-        assertEquals(Command.SendWake, start.first())
+        assertEquals(Command.SendWake(followUp = true), start.first())   // the server judges it
         assertEquals(3, start.count { it is Command.SendAudio })   // nothing of the question is lost
         assertEquals(State.STREAMING, c.state)
     }

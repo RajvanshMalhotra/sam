@@ -22,14 +22,16 @@ class OpenAICompatLlm:
         self._thinking_budget = thinking_budget   # vLLM ends the thinking after this many tokens
 
     async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-                     tool_choice: str | None = None) -> AsyncIterator[LlmEvent]:
+                     tool_choice: str | None = None, think: bool | None = None,
+                     temperature: float = 0.6) -> AsyncIterator[LlmEvent]:
         # The last, tool-less round only words what was found: thinking there planned another search it couldn't
-        # make, and said nothing at all (2026-10-17, convo eval).
-        async for event in self._stream(messages, tools, tool_choice, self._enable_thinking and bool(tools)):
+        # make, and said nothing at all (2026-10-17, convo eval). A judge without tools asks to think (think=True).
+        thinking = (self._enable_thinking and bool(tools)) if think is None else (think and self._enable_thinking)
+        async for event in self._stream(messages, tools, tool_choice, thinking, temperature):
             yield event
 
-    async def _stream(self, messages, tools, tool_choice, think: bool) -> AsyncIterator[LlmEvent]:
-        stream = await self._open(messages, tools, tool_choice, think)
+    async def _stream(self, messages, tools, tool_choice, think: bool, temperature: float = 0.6) -> AsyncIterator[LlmEvent]:
+        stream = await self._open(messages, tools, tool_choice, think, temperature)
         reasoned = reasoned_chars = 0
         partial: dict[int, dict[str, str]] = {}
         async for chunk in stream:
@@ -49,7 +51,7 @@ class OpenAICompatLlm:
                 # cut off at the budget, Evon carries on reasoning in the reply, and that would be spoken
                 # ("Starbucks, Indian Coffee House... Hmm. Maybe another search?"): this round again, no thinking
                 await stream.close()
-                async for event in self._stream(messages, tools, tool_choice, think=False):
+                async for event in self._stream(messages, tools, tool_choice, False, temperature):
                     yield event
                 return
             if delta.content:
@@ -65,7 +67,7 @@ class OpenAICompatLlm:
         if partial:
             yield LlmEvent(tool_calls=_calls(partial))
 
-    async def _open(self, messages, tools, tool_choice, think: bool):
+    async def _open(self, messages, tools, tool_choice, think: bool, temperature: float = 0.6):
         kwargs: dict[str, Any] = {}
         if tools:
             kwargs["tools"] = tools
@@ -75,7 +77,7 @@ class OpenAICompatLlm:
             model=self._model,
             messages=messages,
             stream=True,
-            temperature=0.6,
+            temperature=temperature,
             top_p=0.95,
             max_tokens=self._max_tokens,
             extra_body={"chat_template_kwargs": {"enable_thinking": think},

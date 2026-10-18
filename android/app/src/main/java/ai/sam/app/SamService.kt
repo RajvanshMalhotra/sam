@@ -18,6 +18,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -39,6 +40,7 @@ class SamService : Service(), SamSocket.Listener {
         const val EXTRA_TOKEN = "token"
         const val EXTRA_USER = "user"
         const val EXTRA_MODE = "mode"
+        const val ACTION_MUTE = "ai.sam.app.MUTE"     // from the notification: mute or unmute
         private const val CHANNEL = "sam"
     }
 
@@ -63,6 +65,10 @@ class SamService : Service(), SamSocket.Listener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_MUTE) {
+            SamState.muted.value = !SamState.muted.value
+            return START_NOT_STICKY
+        }
         startForeground(1, notification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         val url = intent?.getStringExtra(EXTRA_URL)
@@ -90,6 +96,12 @@ class SamService : Service(), SamSocket.Listener {
         scope.launch { SamState.modeRequests.collect { socket.send(SetMode(it)) } }
         scope.launch { SamState.nowPlaying.collect { sendSong() } }
         scope.launch {
+            SamState.muted.collect { muted ->
+                getSystemService(NotificationManager::class.java).notify(1, notification())
+                SamState.log(if (muted) "mic muted: Sam isn't listening" else "mic on")
+            }
+        }
+        scope.launch {
             while (isActive) {
                 delay(2000)
                 sendContext()
@@ -109,12 +121,19 @@ class SamService : Service(), SamSocket.Listener {
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
+        if (SamState.muted.value) {                  // nothing heard; a request half-said when muted is closed
+            if (controller.reset()) socket.send(AudioEnd)
+            return
+        }
         val wakeScore = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
         val speech = vad?.prob(frame) ?: 0f
         for (cmd in controller.onFrame(frame, speech, wakeScore, player.isBusy)) when (cmd) {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-            Command.SendWake -> { socket.send(Wake); SamState.log("Hey Sam heard") }
+            is Command.SendWake -> {
+                socket.send(Wake(cmd.followUp))
+                SamState.log(if (cmd.followUp) "follow-up heard" else "Hey Sam heard")
+            }
             is Command.SendAudio -> socket.sendAudio(cmd.pcm)
             Command.SendAudioEnd -> socket.send(AudioEnd)
         }
@@ -207,10 +226,14 @@ class SamService : Service(), SamSocket.Listener {
     private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sam", NotificationManager.IMPORTANCE_LOW))
+        val muted = SamState.muted.value
+        val toggle = PendingIntent.getService(this, 1, Intent(this, SamService::class.java).setAction(ACTION_MUTE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Sam is riding with you")
-            .setContentText("Say \"Hey Sam\"")
+            .setSmallIcon(if (muted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(if (muted) "Sam is muted" else "Sam is riding with you")
+            .setContentText(if (muted) "Not listening. Tap Unmute to talk again." else "Say \"Hey Sam\"")
+            .addAction(0, if (muted) "Unmute" else "Mute", toggle)
             .setOngoing(true)
             .build()
     }

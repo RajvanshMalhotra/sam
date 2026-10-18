@@ -51,9 +51,9 @@ class SamSocketTest {
         assertEquals("Bearer t0k", server.takeRequest().getHeader("Authorization"))
         assertEquals(ModeChanged("trip"), next(events))
         assertEquals(listOf<Byte>(1, 2), next(events))
-        assertTrue(socket.send(Wake))
+        assertTrue(socket.send(Wake()))
         assertTrue(socket.sendAudio(byteArrayOf(3, 4)))
-        assertEquals("""{"type":"event.wake"}""", next(fromPhone))
+        assertEquals("""{"type":"event.wake","follow_up":false}""", next(fromPhone))
         assertEquals(listOf<Byte>(3, 4), next(fromPhone))
         socket.close()
     }
@@ -71,6 +71,6 @@ class SamSocketTest {
 
     @Test fun sendWhileDisconnectedReturnsFalse() {
         val socket = SamSocket(OkHttpClient(), listener)
-        assertFalse(socket.send(Wake))
+        assertFalse(socket.send(Wake()))
     }
 }
