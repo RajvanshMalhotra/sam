@@ -41,8 +41,9 @@ class OpenAICompatLlm:
                 reasoned += 1
                 reasoned_chars += len(thought)
                 continue
-            # a chunk is a token on a quiet server, several under load: count both ways (~4 characters a token)
-            cut = reasoned >= self._thinking_budget - 1 or reasoned_chars >= self._thinking_budget * 4 \
+            # a chunk is a token on a quiet server, several under load: count both ways (3+ characters a token; at 4,
+            # a cut-off one slipped through and was spoken, 2026-10-17)
+            cut = reasoned >= self._thinking_budget - 1 or reasoned_chars >= self._thinking_budget * 3 \
                 if self._thinking_budget else False
             if think and cut and not partial:
                 # cut off at the budget, Evon carries on reasoning in the reply, and that would be spoken

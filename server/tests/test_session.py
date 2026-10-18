@@ -752,9 +752,11 @@ async def test_a_phone_action_is_sent_to_the_phone():
     await session.close()
 
 
-async def test_an_open_request_makes_sam_ask_back_and_a_clear_one_does_not():
-    # "shaam ko kahin chalte hain" went to a dhaba search; a sure "open" from the classifier makes Evon ask instead
+async def test_an_open_request_is_advice_to_ask_back_and_evon_decides():
+    # "shaam ko kahin chalte hain" went to a dhaba search, so a sure "open" suggests asking. Forced, it asked about a
+    # Vrindavan homestay when "chalo yahi chalte hain" meant the restaurant just suggested (2026-10-17).
     from sam.openreq import OpenRequest
+    from sam.session import OPEN_NOTE
     question = "कुछ खाने का मन है या कहीं घूमने का?"
     llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "ask_back", {"question": question})])],
                    [LlmEvent(text="Chalo!")]])
@@ -763,10 +765,11 @@ async def test_an_open_request_makes_sam_ask_back_and_a_clear_one_does_not():
     await session.handle_text('{"type": "debug.text", "text": "shaam ko kahin chalte hain"}')
     await session.idle()
     assert question in spoken(wire)
-    assert llm.tool_choices[0] == "ask_back"
+    notes = lambda i: " ".join(m["content"] for m in llm.received[i] if m["role"] == "system")
+    assert llm.tool_choices[0] is None and OPEN_NOTE in notes(0)
     await session.handle_text('{"type": "debug.text", "text": "biryani khani hai"}')
     await session.idle()
-    assert llm.tool_choices[1] is None
+    assert OPEN_NOTE not in notes(1)
     await session.close()
 
 

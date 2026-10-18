@@ -256,6 +256,8 @@ function say(kind, html) {
   $("chat").append(div); $("chat").scrollTop = $("chat").scrollHeight;
 }
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// every text field escaped, so a message's own words can be put in HTML (links to open on the test page)
+const escAll = (m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === "string" ? esc(v) : v]));
 const send = (obj) => ws?.readyState === 1 && ws.send(JSON.stringify(obj));
 function showState() {
   $("state").textContent = !wanted ? "Not started"
@@ -317,7 +319,7 @@ function onMessage(m) {
     case "debug.transcript": say("you", esc(m.text)); break;
     case "debug.overheard": say("you", `<em>overheard:</em> ${esc(m.text)} <span class="small">→ ${m.verdict}</span>`); break;
     case "debug.latency": $("latency").textContent = Object.entries(m.stages).map(([k, v]) => `${k} ${v}`).join(" · "); break;
-    case "phone.action": say("sys", `Phone: ${esc(phoneAction(m))}`); break;   // the phone's own apps do it
+    case "phone.action": say("sys", `Phone: ${phoneAction(escAll(m))}`); break;   // the phone's own apps do it
     case "error": say("sys", `Server: ${esc(m.message)}`); break;
   }
   showState();
@@ -542,6 +544,11 @@ function phoneAction(m) {
   if (m.action === "alarm") return `alarm at ${two(m.hour)}:${two(m.minute)} ${m.text ? `“${m.text}”` : ""}`;
   if (m.action === "timer") return `timer for ${Math.round(m.seconds / 60)} min ${m.text ? `“${m.text}”` : ""}`;
   if (m.action === "calendar") return `calendar: “${m.text}” at ${m.start.replace("T", " ")} for ${m.minutes} min`;
+  const q = encodeURIComponent(m.query || "");
+  if (m.action === "call") return `call ${m.who} (the phone dials it from its contacts)`;
+  if (m.action === "play") return `Spotify: play “${m.query}” <a href="https://open.spotify.com/search/${q}" target="_blank">open</a>`;
+  if (["pause", "resume", "next", "previous"].includes(m.action)) return `music: ${m.action}`;
+  if (m.action === "open_link") return `<a href="${m.url}" target="_blank">${m.text}</a> (a notification on the phone)`;
   return `note: “${m.text}”`;
 }
 $("song").onsubmit = (e) => {

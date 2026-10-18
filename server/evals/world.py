@@ -38,6 +38,9 @@ PLACES = [
     P("Starbucks", "cafe coffee", 28.6310, 77.2197, 4.2, area="Connaught Place, New Delhi"),
     P("Triveni Terrace Cafe", "cafe coffee", 28.6236, 77.2335, 4.4, area="Mandi House, New Delhi"),
     # Delhi: food, stay, temples, road needs
+    P("Le Petit Chef - Shangri-La Eros New Delhi", "restaurant french fine dining food", 28.6250, 77.2160, 4.7,
+      area="19 Ashoka Road, Connaught Place"),
+    P("Cafe Lota French Bistro", "restaurant french cafe food", 28.5500, 77.2050, 4.2, area="Hauz Khas"),
     P("Karim's", "restaurant mughlai nonveg meat food", 28.6490, 77.2335, 4.3, area="Jama Masjid, Old Delhi"),
     P("Saravana Bhavan", "restaurant south indian pure veg vegetarian food", 28.6315, 77.2205, 4.3, False, "Janpath, CP"),
     P("Haldiram's", "restaurant pure veg vegetarian snacks sweets food", 28.6305, 77.2178, 4.2, area="Connaught Place"),
@@ -287,6 +290,9 @@ WEB = [
     (("vrindavan",), ("near temple", "banke bihari", "near mandir", "temples"), [
         {"title": "Hotels near Banke Bihari Temple", "snippet": "Shri Radha Govind Guest House (300 m, ₹1,800); "
          "Nidhivan Sarovar Portico (2 km, ₹3,950); MVT Guesthouse near ISKCON (₹2,800)."}]),
+    (("song",), ("brown monday", "brown munde"), [
+        {"title": "Christian Brown Sings 'Wildest Dreams' on American Idol", "snippet": ""},
+        {"title": "Brown Munde - song and lyrics by AP Dhillon, Gurinder Gill, Shinda Kahlon | Spotify", "snippet": ""}]),
     ((), ("taj mahal",), [{"title": "Taj Mahal timings", "snippet": "Open sunrise to sunset, closed on Fridays. "
                            "Tickets ₹50 for Indians, ₹1,100 for foreigners. Night viewing on full-moon nights."}]),
     ((), ("banke bihari",), [{"title": "Banke Bihari Temple darshan timings", "snippet": "Summer: 7:45 am–12 pm and "

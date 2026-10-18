@@ -135,3 +135,35 @@ async def test_a_booking_without_sensible_dates_goes_back_to_evon():
     vague = await box.run(ToolCall("b", "open_booking", {"hotel": "X", "town": "Y", "check_in": "kal",
                                                          "check_out": "parson", "adults": 2}))
     assert past.result["error"] == vague.result["error"] == "invalid_arguments" and past.phone is None
+
+
+class Titles:
+    def __init__(self, titles):
+        self.titles, self.queries = titles, []
+
+    async def search(self, query):
+        self.queries.append(query)
+        return {"results": [{"title": t, "snippet": ""} for t in self.titles]}
+
+
+async def test_a_misheard_song_is_played_as_the_web_knows_it():
+    # Prisma's "brown monday" went to Spotify as heard; it was AP Dhillon's Brown Munde (2026-10-17)
+    nav = Navigator(StubRoutes(), StubPlaces())
+    web = Titles(["Brown Munde - song and lyrics by AP Dhillon", "Christian Brown Sings 'Wildest Dreams'"])
+    box = ToolBox(nav, web, llm=FakeLlm([[LlmEvent(text="Brown Munde AP Dhillon")]]))
+    out = await box.run(ToolCall("p", "music", {"action": "play", "what": "brown monday"}))
+    assert web.queries == ["brown monday song"] and out.phone.query == "Brown Munde AP Dhillon"
+
+
+async def test_a_stop_needs_a_route():
+    box, _ = parked_box()
+    out = await box.run(ToolCall("s", "add_stop", {"place_id": "h"}))
+    assert out.result["error"] == "no_active_route" and out.navigate is None
+
+
+async def test_a_page_title_read_back_is_cut_to_the_song():
+    nav = Navigator(StubRoutes(), StubPlaces())
+    box = ToolBox(nav, Titles(["Brown Munde - song and lyrics by AP Dhillon | Spotify"]),
+                  llm=FakeLlm([[LlmEvent(text="Brown Munde - song and lyrics by AP Dhillon, Gurinder Gill | Spotify")]]))
+    out = await box.run(ToolCall("p", "music", {"action": "play", "what": "brown monday"}))
+    assert out.phone.query == "Brown Munde"

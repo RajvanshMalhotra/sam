@@ -44,7 +44,8 @@ TOOLS: list[dict] = [
          "place_id": {"type": "string", "description": "To go to a place you just suggested ('wahin chalo', 'pehla "
                                                        "wala'): its place_id, instead of destination"},
          "stop_for": {"type": "array", "items": {"type": "string", "enum": sorted(CATEGORY_QUERIES)},
-                      "description": "Kinds of stop they want on the way, e.g. ['coffee', 'food']"}},
+                      # going to Le Petit Chef got stop_for food and "a dhaba on the way" (2026-10-17)
+                      "description": "Only the stops they asked for on the way, e.g. ['coffee', 'food']"}},
         []),
     # One search, and where it looks follows the journey. Three place tools made Evon guess where the lines were
     # drawn ("aage koi mandir" as a hospital search, food on the route from Swiggy around the car); with one, Evon
@@ -135,8 +136,11 @@ TOOLS: list[dict] = [
         "Songs on Spotify: play what they ask for, or pause, resume, skip to the next or go back to the previous "
         "song. Only music.",
         {"action": {"type": "string", "enum": ["play", "pause", "resume", "next", "previous"]},
-         "what": {"type": "string", "description": "For play: a song, artist, film, playlist or mood as they said "
-                                                  "it ('Arijit Singh', 'Kun Faya Kun', 'road trip songs')"}},
+         # "brown monday" went to Spotify as heard; it was Brown Munde (2026-10-17)
+         "what": {"type": "string", "description": "For play: the song, artist, film, playlist or mood they mean, "
+                                                  "spelt the way Spotify knows it: speech-to-text mishears names, so "
+                                                  "write the real title ('Arijit Singh', 'Kun Faya Kun', 'road trip "
+                                                  "songs')"}},
         ["action"]),
     # "book kar do" got a flat "can't": Sam does everything up to paying, and the user pays (2026-10-17)
     _fn("open_booking",
@@ -233,6 +237,15 @@ def going_to(text: str) -> str | None:
     return " ".join(words)
 
 
+# "if a result is clearly the song" kept "brown monday" with Brown Munde in the results; "sounds like" finds it, and
+# moods and eras stay as said (8 of 8 on hand cases, 2026-10-17)
+SONG_MEANT = """A driver asked their car assistant for music. Speech-to-text often turns Indian song and artist names
+into similar-sounding words ("kun fire kun" for "Kun Faya Kun"). It heard: "{heard}"
+Web results for it:
+{titles}
+If a result's song or artist sounds like what was heard, that is what they meant: reply with only the song name and
+the artist, no other words. If they asked for a kind of music rather than one song (a mood, an era, "romantic
+songs"), or nothing matches, reply with exactly what was heard. Reply with that only."""
 _MEDIA_SAID = {"pause": ("Music रोक दिया।", "Paused."), "resume": ("Music फिर से चला दिया।", "Playing again."),
                "next": ("अगला गाना।", "Next song."), "previous": ("पिछला गाना।", "Previous song.")}
 
@@ -680,6 +693,7 @@ class ToolBox:
         """Spotify plays it; pause and skip go to whichever app is playing. Confirmed in fixed words, at once."""
         what = " ".join((what or "").split())[:120]
         if action == "play" and what:
+            what = await self._song_meant(what)
             return ToolOutcome({"sent_to_phone": {"action": "play", "what": what}},
                                phone=PhoneAction(action="play", query=what),
                                say=f"Spotify पर {what} चला रही हूँ।", say_en=f"Playing {what} on Spotify.")
@@ -688,6 +702,29 @@ class ToolBox:
         action = "resume" if action == "play" else action      # "gaana chalao": carry on with what was playing
         hi, en = _MEDIA_SAID[action]
         return ToolOutcome({"sent_to_phone": {"action": action}}, phone=PhoneAction(action=action), say=hi, say_en=en)
+
+    async def _song_meant(self, heard: str) -> str:
+        """Prisma mishears song names ("brown monday" for Brown Munde) and Evon doesn't know them all: the web does.
+        One search on what was heard, and a quick read of the titles for the song they meant; else what was heard."""
+        if self._web is None or self._llm is None:
+            return heard
+        try:
+            async with asyncio.timeout(3.0):
+                found = await self._web.search(f"{heard} song")
+                titles = "\n".join(f"- {r.get('title', '')}" for r in found.get("results", [])[:6])
+                if not titles:
+                    return heard
+                reply = "".join([e.text async for e in self._llm.stream(
+                    [{"role": "user", "content": SONG_MEANT.format(heard=heard, titles=titles)}], [])])
+        except Exception as e:     # slow or down: Spotify gets what was heard
+            log.info("song lookup skipped: %s", e.__class__.__name__)
+            return heard
+        meant = " ".join(re.sub(r"(?s)<think>.*?</think>", "", reply).strip().strip('"').split())[:120]
+        # a page title read back whole ("Brown Munde - song and lyrics by AP Dhillon... | Spotify") is spoken: the name
+        meant = re.split(r"\s+\|\s+|\s+-\s+song and lyrics|\s*\((?:official|lyric|full)", meant, flags=re.I)[0].strip()
+        if meant and meant.casefold() != heard.casefold():
+            log.info("song: heard %r, meant %r", heard, meant)
+        return meant or heard
 
     async def _phone(self, action: str, time: str | None = None, minutes: int | None = None,
                      text: str | None = None) -> ToolOutcome:
@@ -739,6 +776,9 @@ class ToolBox:
         return town is not None and wanted in [part.removesuffix(" district") for part in town.casefold().split(", ")]
 
     async def _add_stop(self, place_id: str) -> ToolOutcome:
+        if self._nav.route is None:   # "hotel dilvao" became add_stop with no route at all (2026-10-17)
+            return ToolOutcome({"error": "no_active_route", "note": "a stop goes on a route; to go there now, use "
+                                                                    "start_navigation"})
         place = self._nav.add_stop(place_id)
         return ToolOutcome({"added": place.name}, navigate=self._navigate())
 

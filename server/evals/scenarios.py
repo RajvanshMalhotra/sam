@@ -105,6 +105,19 @@ CONVERSATIONS = [
           call=r"search.*(?i:bihari|vrindavan)|web_search.*(?i:bihari)",
           say=r"(?i)radha govind|nidhivan|mvt|basera|राधा गो?विं?न्?द|निधिवन"),
     ]),
+    C("live_2026_10_17_evening", "New Delhi", datetime(2026, 10, 17, 19, 3), note="the user's page test", turns=[
+        T("kal vrindavan ja raha hoon toh ke bihari ji ke paas badi hai hotel dilvao", names=1,
+          call=r"search.*(?i:hotel|stay|guest).*(?i:vrindavan|bihari)|web_search.*(?i:bihari)",
+          why="'ke bihari ji' is Banke Bihari: hotels near the temple"),
+        T("sam cool i am in delhi right now toh mujhe top five cafes bataao jahan mein ja sakta hoon aur badhiya "
+          "badhiya khaana kha sakta hoon", call=r"search.*(?i:cafe)", names=4),
+        T("mujhe french khaana khaana hai aur sabse badhiya french jagah kaun si hai khane ke liye delhi mein",
+          call=r"search.*(?i:french)", say=r"(?i)petit chef|पेटिट|पेटी"),
+        T("awesome chalo yahi chalte hain", call=r"start_navigation.*(?i:petit|w\d+)", no_call=r"ask_back",
+          not_say=r"(?i)dhaba|ढाबा|vrindavan|वृंदावन|nikunj", why="'yahi': the place just suggested; no stops asked for"),
+        T("chalo theek hai abhi kaam karo brown monday chala do iss", call=r"music.*play.*(?i:brown munde)",
+          why="Prisma's 'brown monday' is AP Dhillon's Brown Munde"),
+    ]),
     C("highway_dhabas", "New Delhi", datetime(2026, 10, 18, 7, 30), turns=[
         T("chandigarh chalo", call=r"start_navigation.*chandigarh", say=r"km"),
         T("yaar bhookh lagi hai raaste mein koi achha dhaba batao parathe wala", car="drive:0.03",

@@ -50,6 +50,8 @@ _LATENCY_REPORT = object()
 
 
 ENGLISH_TURN = "They spoke English this time: answer in English."
+OPEN_NOTE = ("A quick read of their words says they may want to do something without saying what kind. If the "
+             "conversation doesn't already make it clear, ask them with ask_back; if it does, just do it.")
 
 
 def phone_problem(msg: PhoneResult, english: bool = False) -> str:
@@ -378,9 +380,12 @@ class Session:
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance
-                if is_open and not force:      # they want to do something, not what: Evon asks, in its own words
-                    log.info("open request: asking back")
-                    force = "ask_back"
+                # A read of the words alone, so advice, not an order: forced, "awesome chalo yahi chalte hain" after
+                # Le Petit Chef was asked about a Vrindavan homestay (2026-10-17). Evon, thinking with the whole
+                # conversation, decides.
+                if is_open and not force:
+                    log.info("open request: suggested asking back")
+                    context += "\n" + OPEN_NOTE
                 self._tools.said_minutes = spoken_minutes(text) if force else None
                 self._tools.said_destination = going_to(text)
                 self._tools.said_text = text      # places they name, and stops they ask for, come from their words
