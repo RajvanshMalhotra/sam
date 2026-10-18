@@ -270,6 +270,29 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
 - **The APK install failure:** the new builds were debug-signed, and the installed app is signed with Sam's own
   key, so Android refused the update. Tester APKs are now `assembleRelease`, checked to carry the same certificate.
 
+### 12. The wake word: what was really wrong (2026-10-18)
+- **"Teach Sam your voice" recorded the wrong audio.** All 10 of the user's "Hey Sam" clips, transcribed by Prisma,
+  were bits of a conversation ("toh sam is like you know", "matlab beech mein", two silent), and so were the near
+  misses. The personal check, trained on them, added about 12 false wakes an hour. It could never block a wake: it
+  takes the higher of its score and the shared model's. It has been set aside. Enrolling now sends each clip to
+  Prisma (`/wake/check`), and only one that says "Hey Sam" counts; otherwise Sam says what it heard and asks again.
+- **The shared model on Indian voices is fine when the audio is clean.** 192 clips from 16 Gnani Timbre voices,
+  which neither model trained on (`infra/hpc/wake/gen_indian_test.py`, `compare.py`), at threshold 0.5:
+
+  | | Old (openWakeWord, Piper voices) | LiveKit, India voices (6k samples, 50k steps) |
+  |---|---|---|
+  | "Hey Sam", clean | 94% | 80% |
+  | In road noise, 10 dB | 74% | 42% |
+  | In road noise, 5 dB | 65% | 29% |
+  | Near misses woke | 21% | 1–3% |
+  | False wakes per hour (10.7 h) | 0.00 | 0.75 |
+
+  The quick LiveKit run rejects near misses far better but misses more "Hey Sam"s. A full-scale run (25k samples,
+  100k steps, as LiveKit trains) is next.
+- **Still unknown:** why the user's live attempts score 0.01–0.45. The likeliest cause is the audio path (the test
+  page's echo cancellation and gain control), not the accent. Clean recordings from the fixed enrollment will show
+  it.
+
 ## Where the time goes
 
 A search turn, live replay on a quiet GPU, timed from when they stop talking:

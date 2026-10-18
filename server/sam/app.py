@@ -28,7 +28,7 @@ from sam.swiggy import SwiggyAuth, SwiggyFood
 from sam.endpointing import TurnEnd
 from sam.openreq import OpenRequest
 from sam.hint import ToolHint
-from sam.wake import PersonalWake
+from sam.wake import PersonalWake, sounds_like_hey_sam
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
 
@@ -167,6 +167,24 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         if d.wake is None:
             raise HTTPException(503, "personal wake word is not set up on this server")
         return d.wake
+
+    @app.post("/wake/check")
+    async def wake_check(request: Request) -> dict:
+        """One clip recorded as "Hey Sam" (16 kHz mono PCM16, base64): what Prisma heard, and whether it was that."""
+        personal_wake(request)
+        body = await request.json()
+        try:
+            pcm = base64.b64decode(body.get("pcm", ""))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        if not 0 < len(pcm) <= 5 * 32000:
+            raise HTTPException(400, "one short clip")
+
+        async def chunks():
+            for i in range(0, len(pcm), 3200):
+                yield pcm[i:i + 3200]
+        heard = await request.app.state.deps.stt.transcribe(chunks())
+        return {"heard": heard, "hey_sam": sounds_like_hey_sam(heard)}
 
     @app.post("/wake/enroll", status_code=202)
     async def wake_enroll(request: Request) -> dict:

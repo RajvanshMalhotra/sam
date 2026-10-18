@@ -85,3 +85,13 @@ class PersonalWake:
 
     def forget(self, user_id: str) -> None:
         shutil.rmtree(self._dir(user_id), ignore_errors=True)
+
+
+# "Teach Sam your voice" kept whatever was said between pauses: all 10 of one user's "Hey Sam"s were bits of a
+# conversation ("toh sam is like you know", "matlab beech mein"), and the voice check learned that (2026-10-18).
+_HEY_SAM = re.compile(r"^\W*(?:(?:hey|he|hay|hi|hai|ay|a|e|हे|है|ऐ)\W*)?(?:sam|saam|sem|सैम|साम|सेम)\W*$", re.I)
+
+
+def sounds_like_hey_sam(heard: str) -> bool:
+    """What speech-to-text made of a clip meant to be "Hey Sam": "hey sam", "he sam", "हे सैम", "sam"."""
+    return bool(_HEY_SAM.match(" ".join(heard.split())))

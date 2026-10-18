@@ -167,6 +167,7 @@ class Enroller {
       : m < NEAR_MISSES.length ? `Now say “${NEAR_MISSES[m]}” (not Hey Sam)` : `Now just talk normally for ${TALK_S} s`;
   }
   feed(frame, speech) {
+    if (this.checking) return;                          // a "Hey Sam" is being checked: wait for it
     if (this.near.length >= NEAR_MISSES.length) {      // ordinary talk: what Sam must not wake on
       this.talk.push(frame);
       const left = Math.ceil(TALK_S - this.talk.length * FRAME_MS / 1000);
@@ -177,8 +178,20 @@ class Enroller {
     const clip = this.phrase(frame, speech);
     if (!clip) return;
     if (this.clips.length < ENROLL_CLIPS) {
-      this.clips.push(clip); say("sys", `Got it (${this.clips.length} of ${ENROLL_CLIPS}).`);
-      if (this.clips.length === ENROLL_CLIPS) say("sys", "Now a few that sound close but should NOT wake Sam, once each.");
+      // only a clip that says "Hey Sam" counts: one user's 10 were all bits of a conversation (2026-10-18)
+      this.checking = true; $("state").textContent = "Checking that one…";
+      checkHeySam(clip).then(({ heard, hey_sam }) => {
+        this.checking = false;
+        if (enroller !== this) return;
+        if (!hey_sam) {
+          say("sys", heard ? `I heard “${esc(heard)}”, not “Hey Sam”. Say just “Hey Sam”, once.` : "I didn't catch that. Say “Hey Sam”, once.");
+        } else {
+          this.clips.push(clip); say("sys", `Got it (${this.clips.length} of ${ENROLL_CLIPS}).`);
+          if (this.clips.length === ENROLL_CLIPS) say("sys", "Now a few that sound close but should NOT wake Sam, once each.");
+        }
+        this.prompt();
+      });
+      return;
     } else {
       this.near.push(clip); say("sys", `Got “${NEAR_MISSES[this.near.length - 1]}”.`);
     }
@@ -210,6 +223,14 @@ function b64(frames) {
   const bytes = new Uint8Array(all.buffer); let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+async function checkHeySam(clip) {                       // → {heard, hey_sam}; unchecked clips never count
+  try {
+    const r = await fetch(`${location.origin}/wake/check`, authed({ method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pcm: b64(clip) }) }));
+    return r.ok ? await r.json() : { heard: "", hey_sam: false };
+  } catch { return { heard: "", hey_sam: false }; }
 }
 
 async function upload(clips, near, talk) {

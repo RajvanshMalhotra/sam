@@ -122,3 +122,12 @@ console.log(JSON.stringify([p.score(0.2, feats[0]), p.score(0.9, feats[0]), p.sc
     expected = max(0.2, 0.5 * p0 / 0.7 if p0 < 0.7 else 0.5 + 0.5 * (p0 - 0.7) / 0.3)
     assert scores[0] == pytest.approx(expected, abs=1e-5) and scores[1] == pytest.approx(max(0.9, expected), abs=1e-5)
     assert scores[2] == 0.2
+
+
+def test_only_a_clip_that_says_hey_sam_counts():
+    # all 10 of one user's enrolled "Hey Sam"s were bits of a conversation (2026-10-18)
+    from sam.wake import sounds_like_hey_sam
+    for heard in ["hey sam", "Hey, Sam!", "he sam", "हे सैम", "sam", "hey saam"]:
+        assert sounds_like_hey_sam(heard), heard
+    for heard in ["toh sam is like you know", "matlab beech mein", "march", "", "hey shyam", "sameer", "hey same day"]:
+        assert not sounds_like_hey_sam(heard), heard
