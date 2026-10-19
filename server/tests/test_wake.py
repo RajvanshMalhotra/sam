@@ -119,7 +119,8 @@ console.log(JSON.stringify([p.score(0.2, feats[0]), p.score(0.9, feats[0]), p.sc
     got, scores = (json.loads(line) for line in out.stdout.split())
     assert np.allclose(got, want, atol=1e-5)
     p0 = want[0]
-    expected = max(0.2, 0.5 * p0 / 0.7 if p0 < 0.7 else 0.5 + 0.5 * (p0 - 0.7) / 0.3)
+    w = 0.4                                          # the page's wake threshold: the personal one lands on it
+    expected = max(0.2, w * p0 / 0.7 if p0 < 0.7 else w + (1 - w) * (p0 - 0.7) / 0.3)
     assert scores[0] == pytest.approx(expected, abs=1e-5) and scores[1] == pytest.approx(max(0.9, expected), abs=1e-5)
     assert scores[2] == 0.2
 

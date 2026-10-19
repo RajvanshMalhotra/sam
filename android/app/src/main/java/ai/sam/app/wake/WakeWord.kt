@@ -24,7 +24,8 @@ class WakeWord(context: Context) {
     private fun Context.asset(name: String) = assets.open(name).use { it.readBytes() }
 
     companion object {
-        const val THRESHOLD = 0.5f
+        // 0.4 (was 0.5) on 2026-10-19: more "Hey Sam"s caught in road noise, at the cost of a few more near misses
+        const val THRESHOLD = 0.4f
         const val PATIENCE = 1
     }
 }

@@ -64,8 +64,11 @@ export class OwwPipeline {
   }
 }
 
+// 0.4 (was 0.5) on 2026-10-19, like the phone's WakeWord.THRESHOLD: more "Hey Sam"s caught in road noise
+export const WAKE_THRESHOLD = 0.4;
+
 export class WakeDetector {
-  constructor(score, { threshold = 0.5, patience = 1, refractoryChunks = 25 } = {}) {
+  constructor(score, { threshold = WAKE_THRESHOLD, patience = 1, refractoryChunks = 25 } = {}) {
     Object.assign(this, { score, threshold, patience, refractoryChunks });
     this.buf = new Int16Array(CHUNK); this.fill = 0; this.run = 0; this.cooldown = 0; this.lastScore = 0;
   }
@@ -92,7 +95,7 @@ export class WakeDetector {
 }
 
 // The user's own "Hey Sam" (infra/hpc/oww/personal.py): a logistic regression on the same 16 x 96 window the
-// shared model scores. Its probability is mapped so that its threshold lands on the shared model's 0.5, and
+// shared model scores. Its probability is mapped so that its threshold lands on the shared model's, and
 // Sam wakes on whichever is higher: the shared model for anyone, this one for the user.
 export class PersonalWake {
   constructor(m) {
@@ -111,6 +114,7 @@ export class PersonalWake {
   score(base, features) {
     if (features.length < 16) return base;
     const p = this.prob(features), t = this.threshold;
-    return Math.max(base, p < t ? 0.5 * p / t : 0.5 + 0.5 * (p - t) / (1 - t));
+    const w = WAKE_THRESHOLD;
+    return Math.max(base, p < t ? w * p / t : w + (1 - w) * (p - t) / (1 - t));
   }
 }

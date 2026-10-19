@@ -361,3 +361,13 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
   run again.
 - **Eval scripts:** `intent_eval.py`, `answer_eval.py`, `ask_eval.py`, `tool_eval.py` and the `open_*.py` training
   scripts, in `~/research_1/evals` on the HPC.
+
+## 13. No open mic after Sam speaks; wake threshold 0.4 (2026-10-19)
+
+- **Sam stops listening when he stops talking.** The 5-second window after each answer (8 s after "bas") in which
+  speech started a turn without "Hey Sam" is gone, on the phone (`ListenController`) and the test page. It made Sam
+  answer "theek hai" and talk not meant for him; the follow-up judge only caught 6 of 16 closings. Every turn now
+  starts with "Hey Sam" (or, on the test page, talking over Sam while he speaks). The server's judge stays for
+  older installed APKs that still send `follow_up`.
+- **Wake threshold 0.5 → 0.4** on both, the personal check mapped onto the same value. Trades a few more near-miss
+  wakes for more "Hey Sam"s caught in road noise.

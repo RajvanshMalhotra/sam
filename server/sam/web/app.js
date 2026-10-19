@@ -8,12 +8,11 @@ const $ = (id) => document.getElementById(id);
 const FRAME = 512;                       // 32 ms at 16 kHz, like MicLoop
 const FRAME_MS = 32;
 const BARGE_IN_SCORE = 0.8;              // a clear "Hey Sam" interrupts Sam; a borderline one is likely his own voice
-const FOLLOW_UP_MS = 5000;               // after Sam answers, just speaking starts the next turn
-const AFTER_STOP_MS = 8000;              // after "bas" / "chhodo" they're usually about to say what they want instead
-let followUpLimit = FOLLOW_UP_MS, stoppedByUser = false;
-const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a follow-up turn
+// When Sam stops talking nothing is heard until the next "Hey Sam" (2026-10-19): the few seconds of open mic after
+// each answer made him reply to "theek hai" and to talk not meant for him.
+const SPEECH_FRAMES = 3;                 // ~100 ms of speech starts a line
 // Talking over Sam stops him (not in Date mode) and is the next request; "bas karo" alone gets no answer.
-// Stricter than a follow-up: his own voice leaking past echo cancellation must not cut him off.
+// Strict: his own voice leaking past echo cancellation must not cut him off.
 // A short "stop" never gave 8 confident frames in a row (2026-10-14): 6 of the last 10 (~0.2 s in 0.3 s) now do.
 const BARGE_SPEECH = 0.6, BARGE_FRAMES = 6, BARGE_WINDOW = 10;
 const BARGE_SILENCE_MS = 700, BARGE_VERDICT_MS = 6000;   // a backchannel ends fast; no verdict in 6 s → Sam carries on
@@ -263,7 +262,7 @@ async function loadPersonal(announce = false) {          // → "ready" | "train
 // ---- page state ------------------------------------------------------------------
 let connectedThisTrip = false;
 let ws = null, wanted = false, player = null, wake = null, vad = null, mode = "simple";
-let state = "idle", wasBusy = false, followUpMs = 0, preRoll = [], bargeRoll = [], muted = false;
+let state = "idle", bargeRoll = [], muted = false;
 const endpoint = new Endpoint();
 const frames = [];
 let pumping = false;
@@ -283,7 +282,7 @@ const send = (obj) => ws?.readyState === 1 && ws.send(JSON.stringify(obj));
 function showState() {
   $("state").textContent = !wanted ? "Not started" : muted ? "Muted: tap Unmute to talk to Sam"
     : state === "streaming" ? "Listening…" : player?.busy() ? "Sam is speaking"
-    : state === "follow_up" ? "Go ahead — or say “Hey Sam” later" : "Waiting for “Hey Sam”";
+    : "Waiting for “Hey Sam”";
 }
 function setMode(m) {
   mode = m; $("modePill").textContent = `mode: ${m}`;
@@ -427,8 +426,8 @@ $("speed").oninput = () => { $("speedVal").textContent = $("speed").value; };
 setInterval(() => wanted && sendContext(), 2000);
 
 // ---- microphone → wake word → streaming (ListenController) ---------------------------
-function listen(followUp = false) {   // followUp: heard after Sam spoke, without "Hey Sam"; the server judges it
-  state = "streaming"; endpoint.reset(); send({ type: "event.wake", follow_up: followUp });
+function listen() {
+  state = "streaming"; endpoint.reset(); send({ type: "event.wake" });
 }
 
 async function pump() {
@@ -438,17 +437,16 @@ async function pump() {
     const frame = frames.shift();
     if (muted) {                                 // nothing heard; a request half-said when muted is closed
       if (state === "streaming") send({ type: "audio.end" });
-      state = "idle"; preRoll = []; bargeRoll = []; overhear?.reset();
+      state = "idle"; bargeRoll = []; overhear?.reset();
       continue;
     }
     const heard = await wake.offer(frame);       // fed every frame, like the phone
     const speech = await vad.prob(frame);
     if (enroller) { enroller.feed(frame, speech); continue; }   // teaching Sam your voice: nothing else listens
     $("score").style.transform = `scaleX(${Math.min(1, wake.lastScore)})`;
-    const busy = player.busy(), samJustStopped = wasBusy && !busy;
+    const busy = player.busy();
     showWakeInfo(busy);
     noteNearMiss(heard, busy);
-    wasBusy = busy;
     if (!busy) bargeRoll = [];                     // only speech over Sam counts
     if (state !== "streaming") {
       if (heard && (!busy || wake.lastScore >= BARGE_IN_SCORE)) {
@@ -469,17 +467,6 @@ async function pump() {
             bargeRoll = [];
           }
         }
-      } else if (samJustStopped) {
-        state = "follow_up"; followUpMs = 0; preRoll = [];
-        followUpLimit = stoppedByUser ? AFTER_STOP_MS : FOLLOW_UP_MS; stoppedByUser = false;
-      } else if (state === "follow_up") {
-        followUpMs += FRAME_MS;
-        if (speech >= SPEECH) preRoll.push(frame); else preRoll = [];
-        if (preRoll.length >= SPEECH_FRAMES) {           // nothing is sent until the user speaks
-          listen(true); say("you", "<em>(follow-up)</em>");
-          for (const f of preRoll) { endpoint.feed(SPEECH); ws?.readyState === 1 && ws.send(f.buffer.slice(0)); }
-          preRoll = [];
-        } else if (followUpMs >= followUpLimit) state = "idle";
       } else if (overhear && mode !== "simple") {
         const line = overhear.feed(frame, speech);
         if (line) judgeLine(line);
@@ -519,7 +506,7 @@ function settleBarge(verdict) {
   if (!bargePending) return;
   bargePending = false; clearTimeout(bargeTimer);
   if (verdict === "resume") { if (bargePaused) { player.resume(); say("sys", "(just a “haan”: Sam carries on)"); } }
-  else if (verdict === "stop") { stoppedByUser = true; player.stop(); say("sys", "Stopped: go on, no “Hey Sam” needed"); }
+  else if (verdict === "stop") { player.stop(); say("sys", "Stopped"); }
   else { player.stop(); say("sys", "Interrupted Sam"); }   // "replace": the new request is answered next
 }
 
@@ -590,7 +577,7 @@ $("say").onsubmit = (e) => {
   if (!text || !wanted) return;
   send({ type: "debug.text", text }); say("you", esc(text)); $("typed").value = "";
 };
-// the mic is off for Sam: no "Hey Sam", no follow-up, nothing overheard; Sam can still speak
+// the mic is off for Sam: no "Hey Sam", nothing overheard; Sam can still speak
 $("mute").onclick = () => {
   muted = !muted;
   $("mute").textContent = muted ? "Unmute" : "Mute";

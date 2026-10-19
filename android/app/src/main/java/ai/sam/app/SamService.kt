@@ -131,8 +131,8 @@ class SamService : Service(), SamSocket.Listener {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             is Command.SendWake -> {
-                socket.send(Wake(cmd.followUp))
-                SamState.log(if (cmd.followUp) "follow-up heard" else "Hey Sam heard")
+                socket.send(Wake())
+                SamState.log("Hey Sam heard")
             }
             is Command.SendAudio -> socket.sendAudio(cmd.pcm)
             Command.SendAudioEnd -> socket.send(AudioEnd)

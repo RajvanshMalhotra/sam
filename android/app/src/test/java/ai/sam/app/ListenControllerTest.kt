@@ -21,7 +21,7 @@ class ListenControllerTest {
     }
 
     @Test fun wakeStartsStreamingAndSilenceEndsIt() {
-        assertEquals(listOf(Command.Earcon, Command.SendWake()), frame(SPEECH, wake = 0.6f))
+        assertEquals(listOf(Command.Earcon, Command.SendWake), frame(SPEECH, wake = 0.6f))
         assertEquals(State.STREAMING, c.state)
         assertTrue(frame(SPEECH).single() is Command.SendAudio)
         var last = emptyList<Command>()
@@ -31,7 +31,7 @@ class ListenControllerTest {
     }
 
     @Test fun clearHeySamWhileSamIsSpeakingInterruptsHim() {
-        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake()),
+        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake),
             frame(SPEECH, wake = ListenController.BARGE_IN_SCORE, busy = true))
         assertEquals(State.STREAMING, c.state)
     }
@@ -47,27 +47,12 @@ class ListenControllerTest {
         frame(QUIET)
     }
 
-    @Test fun afterSamAnswersAFollowUpNeedsNoWakeWord() {
+    @Test fun afterSamAnswersSpeechIsNotHeardWithoutHeySam() {
+        // "theek hai" or talk between passengers right after an answer must not start a turn
         samSpeaksThenStops()
-        assertEquals(State.FOLLOW_UP, c.state)
-        assertEquals(emptyList<Command>(), frame(SPEECH))
-        assertEquals(emptyList<Command>(), frame(SPEECH))
-        val start = frame(SPEECH)                                  // ~100 ms of speech: it's the user
-        assertEquals(Command.SendWake(followUp = true), start.first())   // the server judges it
-        assertEquals(3, start.count { it is Command.SendAudio })   // nothing of the question is lost
-        assertEquals(State.STREAMING, c.state)
-    }
-
-    @Test fun followUpWindowClosesAfterFiveSeconds() {
-        samSpeaksThenStops()
-        repeat(157) { frame(QUIET) }                               // 5 s of quiet
         assertEquals(State.IDLE, c.state)
-        repeat(5) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
-    }
-
-    @Test fun roadNoiseDuringFollowUpDoesNotStartATurn() {
-        samSpeaksThenStops()
-        repeat(100) { assertEquals(emptyList<Command>(), frame(0.3f)) }   // loud but not speech
+        repeat(50) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
+        assertEquals(listOf(Command.Earcon, Command.SendWake), frame(SPEECH, wake = 0.6f))
     }
 
     @Test fun resetForACallEndsAStreamingTurnAndWaitsForHeySamAgain() {
@@ -76,12 +61,6 @@ class ListenControllerTest {
         assertEquals(State.IDLE, c.state)
         assertEquals(emptyList<Command>(), frame(SPEECH))   // talking on the phone after the call is not a turn
         assertFalse(c.reset())
-    }
-
-    @Test fun resetClosesTheFollowUpWindow() {
-        samSpeaksThenStops()
-        c.reset()
-        repeat(5) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
     }
 
     @Test fun pcmBytesAreLittleEndian() {
