@@ -1,0 +1,136 @@
+# "Hey Sam" for Indian voices, trained with LiveKit's livekit-wakeword (Apache-2.0) and VoxCPM2 voice design.
+# The openWakeWord model (Piper, mostly American voices) scored 0.001 on all 10 of the user's real "Hey Sam"s
+# (2026-10-18, infra/hpc/wake/real_voice.py): the voices it learned from are not the ones in the car.
+# Run from /var/tmp/research_1/lkww (the HPC's /tmp disk is full):
+#   uv run livekit-wakeword setup --config <this>;  uv run livekit-wakeword run <this>
+model_name: hey_sam_india_full
+target_phrases:
+  - "hey sam"
+  - "hey, sam"
+  - "hey saam"
+
+tts_backend: voxcpm
+n_samples: 25000           # as LiveKit trains its production models
+n_samples_val: 5000
+n_background_samples: 2000
+n_background_samples_val: 500
+tts_batch_size: 50
+
+# what people in Indian cars say that sounds like it (the old model's near misses, and Hinglish openers)
+custom_negative_phrases:
+  - "hey shyam"
+  - "hey ram"
+  - "hey same"
+  - "hey sun"
+  - "hey son"
+  - "samay"
+  - "samajh"
+  - "saamne"
+  - "sameer"
+  - "hey sanam"
+  - "hey salman"
+  - "sambhar"
+  - "hey ma'am"
+  - "hey mom"
+  - "hey suno"
+  - "hey sahil"
+  - "haan sahi"
+  - "hey seema"
+  - "hey sab"
+  - "hey sanju"
+  - "e sam"
+  - "pay some"
+  - "they sang"
+
+noise_scales: [0.98]
+noise_scale_ws: [0.98]
+length_scales: [0.75, 1.0, 1.25]
+slerp_weights: [0.2, 0.35, 0.5, 0.65, 0.8]
+piper_tts:
+  checkpoint_relpath: piper/en-us-libritts-high.pt
+
+voxcpm_tts:
+  model_id: openbmb/VoxCPM2
+  model_cache_relpath: voxcpm/VoxCPM2
+  local_model_path: null
+  load_denoiser: false
+  cfg_values: [1.5, 2.0, 2.5, 3.0]
+  inference_timesteps_list: [8, 10, 12]
+  voice_design_prompts:
+    - "An Indian man in his twenties from Delhi, Hindi-accented English, casual and quick"
+    - "An Indian woman in her twenties from Delhi, Hindi-accented English, bright and friendly"
+    - "A Punjabi man in his fifties, loud warm voice, strong Punjabi accent, relaxed pace"
+    - "A Punjabi woman in her forties, cheerful, Punjabi-accented English, medium pace"
+    - "A young man from Bengaluru, Kannada-accented English, soft-spoken, moderate pace"
+    - "A young woman from Bengaluru, South Indian accent, clear and quick"
+    - "A Tamil man in his thirties, South Indian accent, crisp consonants, steady pace"
+    - "A Tamil woman in her fifties, gentle voice, South Indian accent, slow and clear"
+    - "A Telugu man in his forties, deep voice, Telugu-accented English, measured pace"
+    - "A Malayali woman in her thirties, Malayalam accent, fast and lively"
+    - "A Bengali man in his sixties, soft rounded vowels, Bengali accent, slow pace"
+    - "A Bengali woman in her twenties, sweet voice, Bengali-accented English"
+    - "A Marathi man from Mumbai in his thirties, Mumbai street accent, fast and casual"
+    - "A Gujarati woman in her forties, Gujarati-accented English, friendly, medium pace"
+    - "A Haryanvi man in his twenties, rustic accent, loud and direct"
+    - "A Rajasthani man in his fifties, deep rough voice, Hindi-belt accent"
+    - "A Bihari man in his thirties, Bhojpuri-accented Hindi English, relaxed"
+    - "An Odia woman in her thirties, soft voice, eastern Indian accent"
+    - "A Kashmiri man in his twenties, soft accent, calm pace"
+    - "An Assamese woman in her twenties, northeast Indian accent, light voice"
+    - "An Indian college student, Hinglish, fast and excited, slightly breathy"
+    - "An Indian teenage boy, cracking voice, casual Hinglish"
+    - "An Indian teenage girl, high pitch, giggly, quick"
+    - "An elderly Indian man in his seventies, slow, slightly hoarse, Hindi accent"
+    - "An elderly Indian woman in her seventies, soft, slow, gentle Hindi accent"
+    - "An Indian software engineer in his thirties, neutral Indian English, slightly tired"
+    - "An Indian businesswoman in her forties, confident, clear Indian English"
+    - "An Indian taxi driver in his forties, rough voice, Hindi accent, loud over traffic"
+    - "An Indian mother in her thirties calling out, a bit impatient, Hindi accent"
+    - "An Indian father in his forties, deep and calm, Hindi accent, slow"
+    - "A young Indian man saying it quickly while driving, half-distracted, Hindi accent"
+    - "A young Indian woman saying it softly, close to the phone, Hindi accent"
+    - "An Indian man in his thirties shouting from the back seat, Punjabi accent"
+    - "An Indian woman in her twenties, sing-song tone, Hinglish, playful"
+    - "An Indian man in his twenties, mumbling, low energy, Delhi accent"
+    - "A Sikh man in his forties, booming voice, Punjabi accent, confident"
+    - "A Muslim man from Lucknow in his fifties, soft Urdu-accented speech, polite"
+    - "A Goan woman in her thirties, Konkani-accented English, relaxed"
+    - "A Hyderabadi man in his twenties, Deccani accent, fast and casual"
+    - "An Indian man with a heavy South Indian accent, stressing each syllable"
+    - "An Indian woman with a convent-school Indian English accent, crisp"
+    - "A Nepali-origin man in his thirties living in Delhi, soft accent"
+    - "An Indian man with a cold, nasal voice, Hindi accent"
+    - "An Indian woman with a husky voice, Hindi accent, slow"
+    - "An Indian man saying it with a smile, upbeat, Delhi accent"
+    - "An Indian woman saying it impatiently, clipped, Mumbai accent"
+    - "A young Indian man, very fast Hinglish, rolling r"
+    - "An Indian man in his sixties, slow and loud like on a phone call, Hindi accent"
+
+data_dir: ./data
+output_dir: ./output
+
+augmentation:
+  clip_duration: 2.0
+  batch_size: 16
+  rounds: 3
+  # road noise three times over (about 2/3 of mixes) and SNR down to 0 dB (LKWW_SNR_MIN): every LiveKit model so far
+  # lost "Hey Sam" in road noise, where ours, trained this way, keeps 74% at 10 dB (2026-10-19)
+  background_paths: [./data/backgrounds, /tmp/research_1/oww/background/road, /tmp/research_1/oww/background/road, /tmp/research_1/oww/background/road]
+  rir_paths: [./data/rirs]
+
+model:
+  model_type: conv_attention
+  model_size: medium
+
+steps: 100000
+learning_rate: 0.0001
+weight_decay: 0.01
+label_smoothing: 0.05
+max_negative_weight: 3000
+target_fp_per_hour: 0.1
+
+batch_n_per_class:
+  positive: 50
+  adversarial_negative: 50
+  ACAV100M_sample: 1024
+  background_noise: 50

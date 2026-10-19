@@ -303,8 +303,9 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
     are its own TTS voices: it doesn't carry over to Indian voices or road noise.
   - VoxCPM voice design often didn't say "Hey Sam": Whisper kept 66% of the positives. It also found 4% of near
     misses that sounded like it. Filtering them took clean recall from 57% to 95%.
-  - Every LiveKit model is weak in road noise; ours was trained with heavy car-noise mixing. The current model stays.
-    Next: LiveKit's training with our car-noise augmentation, and real recordings from the fixed enrollment.
+  - Every LiveKit model is weak in road noise. Retraining the cleaned one with car noise as ours was trained (road
+    noise in 2/3 of mixes, SNR down to 0 dB) changed nothing: 45% at 10 dB, 0.65 false wakes/h. Noise strength isn't
+    the cause. The current model stays. Next evidence: the user's real recordings from the fixed enrollment.
 - **Still unknown:** why the user's live attempts score 0.01–0.45. The likeliest cause is the audio path (the test
   page's echo cancellation and gain control), not the accent. Clean recordings from the fixed enrollment will show
   it.
