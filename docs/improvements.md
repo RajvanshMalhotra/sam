@@ -289,6 +289,22 @@ speech: Latin letters, lowercase, casual spellings and the odd misheard word.
 
   The quick LiveKit run rejects near misses far better but misses more "Hey Sam"s. A full-scale run (25k samples,
   100k steps, as LiveKit trains) is next.
+- **LiveKit's wake word, four ways** (192 Indian-voice clips; 10.7 h of general audio; threshold 0.5):
+
+  | Model | Clean | Road 10 dB | Road 5 dB | Near misses | False wakes/h |
+  |---|---|---|---|---|---|
+  | **Current (openWakeWord, our car-noise training)** | 94% | **74%** | **65%** | 21% / 15% | **0.00** |
+  | LiveKit docs recipe as is (Piper English, 25k, 100k steps) | 81% | 26% | 19% | 9% / 5% | 0.75 |
+  | LiveKit, India voices (VoxCPM, 6k) | 80% | 42% | 29% | 1% / 3% | 0.75 |
+  | LiveKit, India voices, cleaned by Whisper | **95%** | 46% | 30% | **4% / 3%** | 0.19 |
+  | Current AND cleaned (0.5 / 0.05, within 0.5 s) | 94% | 66% | 49% | 12% / 8% | 0.00 |
+
+  - The docs recipe matches LiveKit's numbers on its own validation (93% recall, 0.15 false wakes/h), but those clips
+    are its own TTS voices: it doesn't carry over to Indian voices or road noise.
+  - VoxCPM voice design often didn't say "Hey Sam": Whisper kept 66% of the positives. It also found 4% of near
+    misses that sounded like it. Filtering them took clean recall from 57% to 95%.
+  - Every LiveKit model is weak in road noise; ours was trained with heavy car-noise mixing. The current model stays.
+    Next: LiveKit's training with our car-noise augmentation, and real recordings from the fixed enrollment.
 - **Still unknown:** why the user's live attempts score 0.01–0.45. The likeliest cause is the audio path (the test
   page's echo cancellation and gain control), not the accent. Clean recordings from the fixed enrollment will show
   it.
