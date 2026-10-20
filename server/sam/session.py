@@ -7,7 +7,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ValidationError
 
-from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
+from sam.adapters.base import ToolCall, LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.gnani import GnaniBudgetExceeded
 from sam.hearing import follow_up_verdict, judge
 from sam.modes import Mode, features
@@ -15,7 +15,7 @@ from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
-    Overheard, PhoneAction, PhoneResult, Priority, SetMode,
+    Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
@@ -168,6 +168,8 @@ class Session:
             self._on_song(msg)
         elif isinstance(msg, PhoneResult):
             await self._on_phone_result(msg)
+        elif isinstance(msg, PlaceChosen):
+            await self._on_place_chosen(msg.place_id)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, TripEnd):
@@ -489,6 +491,21 @@ class Session:
     async def phone(self, action: PhoneAction) -> None:
         self._log("phone_action", action=action.action)
         await self._send(action)
+
+    async def _on_place_chosen(self, place_id: str) -> None:
+        """Tapped on the screen: the route starts here, so Sam knows where they're going, as if they had said it."""
+        out = await self._tools.run(ToolCall(id="screen", name="start_navigation", arguments={"place_id": place_id}))
+        if out.navigate is None:
+            line = "That place isn't on the map any more." if self._english else "ये जगह अब map पर नहीं मिल रही।"
+        else:
+            await self.navigate(out.navigate)
+            line = (out.say_en if self._english else out.say) or out.navigate.destination.label
+        self.history += [{"role": "user", "content": f"(tapped {out.result.get('destination', place_id)} on the "
+                                                     f"car screen)"}, {"role": "assistant", "content": line}]
+        await self.speak(line, Priority.ANSWER)
+
+    async def show(self, places: Places) -> None:
+        await self._send(places)
 
     async def navigate(self, action: Navigate) -> None:
         self._log("destination_set", destination=action.destination.label, stops=len(action.waypoints))

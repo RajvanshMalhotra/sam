@@ -801,3 +801,33 @@ async def test_a_request_heard_after_sam_spoke_is_answered():
     await session.idle()
     assert "हाँ, Mannat Dhaba अच्छा है।" in spoken(wire)
     await session.close()
+
+
+async def test_places_found_go_to_the_screen_and_a_tapped_one_starts_the_route():
+    llm = FakeLlm([
+        [LlmEvent(tool_calls=[ToolCall("c1", "search", {"what": "cafe"})])],
+        *[[LlmEvent(text="Pass mein ek cafe hai.")]] * 4,    # the answer, and the search's own topic question
+    ])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 0.99, "lng": 0.0, "speed_kmh": 0}')
+    await session.handle_text('{"type": "debug.text", "text": "koi cafe batao"}')
+    await session.idle()
+    shown = next(f for f in wire.frames if isinstance(f, dict) and f["type"] == "places")
+    assert shown["places"][0]["place_id"] == "h" and shown["places"][0]["lat"] == 1.0
+    await session.handle_text('{"type": "place.chosen", "place_id": "h"}')
+    await session.idle()
+    nav = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "navigate"]
+    assert nav and nav[-1]["destination"]["lat"] == 1.0
+    assert "Hubli" in spoken(wire)[-1]                       # Sam says it, and knows it for the next question
+    assert session.history[-1]["role"] == "assistant"
+    await session.close()
+
+
+async def test_a_tapped_place_sam_never_found_is_said_not_crashed():
+    session, wire = make()
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "place.chosen", "place_id": "nowhere"}')
+    await session.idle()
+    assert "map" in spoken(wire)[-1] and not any(f.get("type") == "navigate" for f in wire.frames if isinstance(f, dict))
+    await session.close()

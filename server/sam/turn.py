@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from sam.adapters.base import LlmAdapter, ToolCall
 from sam.modes import Mode
-from sam.protocol import Navigate, PhoneAction, Priority
+from sam.protocol import Navigate, PhoneAction, Places, Priority
 from sam.persona import EXAMPLE_MARKER, EXAMPLES
 from sam.references import REFERENCES, Reference
 from sam.speech import SentenceSplitter, TurnTimer
@@ -111,6 +111,7 @@ class TurnSink(Protocol):
     async def mode_changed(self, mode: Mode) -> None: ...
     async def quote(self, ref: Reference) -> None: ...
     async def phone(self, action: PhoneAction) -> None: ...
+    async def show(self, places: Places) -> None: ...
 
 
 def trim_history(history: list[dict[str, Any]], max_messages: int = 20) -> list[dict[str, Any]]:
@@ -269,6 +270,8 @@ class TurnRunner:
                     await sink.navigate(outcome.navigate)
                 if outcome.phone:
                     await sink.phone(outcome.phone)
+                if outcome.show:
+                    await sink.show(outcome.show)
                 if outcome.mode:
                     await sink.mode_changed(outcome.mode)
                 if outcome.quote:

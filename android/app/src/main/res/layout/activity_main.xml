@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
+<!-- Scrolls: on a 600 px car stereo the setup doesn't fit on one screen -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+<LinearLayout
+    android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="vertical" android:padding="16dp">
 
     <EditText android:id="@+id/serverUrl" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -19,6 +22,9 @@
         <Button android:id="@+id/mute" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="Mute" />
     </LinearLayout>
+
+    <Button android:id="@+id/carScreen" android:layout_width="match_parent" android:layout_height="64dp"
+        android:text="Open car screen" android:textSize="20sp" />
 
     <Button android:id="@+id/sos" android:layout_width="match_parent" android:layout_height="72dp"
         android:text="SOS" android:textSize="28sp" android:textStyle="bold"
@@ -52,8 +58,7 @@
 
     <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:paddingTop="8dp" android:textStyle="bold" />
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-        <TextView android:id="@+id/log" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:fontFamily="monospace" android:textSize="12sp" />
-    </ScrollView>
+    <TextView android:id="@+id/log" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:fontFamily="monospace" android:textSize="12sp" android:maxLines="40" />
 </LinearLayout>
+</ScrollView>

@@ -504,3 +504,11 @@ def test_only_lookups_that_change_nothing_may_start_early():
     assert not toolbox.harmless(call("remind_before_stop", place="Starbucks"))
     toolbox.said_destination = "Delhi"          # "Delhi ja raha hoon, dhaba batao": this search starts the route
     assert not toolbox.harmless(call("search", what="dhaba"))
+
+
+async def test_a_search_puts_what_it_found_on_the_car_screen():
+    nav = VisitNavigator({"cafe": [sight("Blue Tokai", 1.2), sight("Big Chill", 2.0, rating=4.4)]})
+    out = await ToolBox(nav).run(call("search", what="cafe"))
+    assert out.show.title == "cafe"
+    assert [(c.name, c.rating, c.area, c.km) for c in out.show.places] == [
+        ("Blue Tokai", 4.5, "Blue Tokai, Haryana", 1.2), ("Big Chill", 4.4, "Big Chill, Haryana", 2.0)]

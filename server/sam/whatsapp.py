@@ -9,7 +9,8 @@ GRAPH_URL = "https://graph.facebook.com/v21.0"
 MAX_CHARS = 4096   # WhatsApp's limit for a text message
 
 # Meta's error codes, as the reason Sam gives
-_REASONS = {190: "token_expired", 131030: "number_not_allowed", 131047: "window_closed", 131026: "undeliverable"}
+_REASONS = {190: "token_expired", 131030: "number_not_allowed", 131047: "window_closed", 131026: "undeliverable",
+            131031: "account_locked"}
 
 
 class WhatsAppFailed(Exception):

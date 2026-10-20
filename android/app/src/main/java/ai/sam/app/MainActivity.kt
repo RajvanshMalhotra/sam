@@ -1,5 +1,6 @@
 package ai.sam.app
 
+import ai.sam.app.car.CarActivity
 import ai.sam.app.core.SamState
 import ai.sam.app.safety.SafetySection
 import android.Manifest
@@ -20,6 +21,11 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        /** Opened from the car screen for the one-time setup: once Sam starts, go back to it. */
+        const val EXTRA_FROM_CAR = "from_car"
+    }
+
     private val modes = listOf("simple", "trip", "date")
     private val prefs by lazy { getSharedPreferences("sam", MODE_PRIVATE) }
     private lateinit var url: EditText
@@ -57,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.start).setOnClickListener { requestAndStart() }
+        findViewById<Button>(R.id.carScreen).setOnClickListener { startActivity(Intent(this, CarActivity::class.java)) }
         findViewById<Button>(R.id.stop).setOnClickListener { stopService(Intent(this, SamService::class.java)) }
         val mute = findViewById<Button>(R.id.mute)
         mute.setOnClickListener { SamState.muted.value = !SamState.muted.value }
@@ -114,5 +121,6 @@ class MainActivity : AppCompatActivity() {
             .putExtra(SamService.EXTRA_USER, user.text.toString().trim().ifBlank { "driver" })
             .putExtra(SamService.EXTRA_MODE, modes[mode.selectedItemPosition])
         ContextCompat.startForegroundService(this, intent)
+        if (getIntent().getBooleanExtra(EXTRA_FROM_CAR, false)) finish()
     }
 }

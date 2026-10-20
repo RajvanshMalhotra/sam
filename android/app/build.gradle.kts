@@ -33,6 +33,8 @@ android {
         }
     }
     buildTypes {
+        // debug also runs on the x86_64 emulator (screen checks); phones and car stereos are ARM, so release isn't
+        debug { ndk { abiFilters += "x86_64" } }
         release {
             signingConfig = signingConfigs.getByName("release")
         }
@@ -53,6 +55,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    implementation("androidx.car.app:app:1.4.0")   // Android Auto: Sam on the car's own screen
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.31.0") // desktop runtime for the golden test

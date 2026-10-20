@@ -1,0 +1,93 @@
+package ai.sam.app.car
+
+import ai.sam.app.core.SamStatus
+import ai.sam.app.net.Navigate
+import ai.sam.app.net.PhoneAction
+import ai.sam.app.net.PhoneResult
+import ai.sam.app.net.PlaceCard
+
+/** What the car screens say, in one place: the stereo/phone dashboard and the Android Auto screen. */
+object CarText {
+    fun status(status: SamStatus, muted: Boolean, connected: Boolean = true): String = when {
+        status == SamStatus.OFF -> "Sam is off"
+        !connected -> "Reconnecting…"
+        muted -> "Muted: Sam isn't listening"
+        else -> when (status) {
+            SamStatus.LISTENING -> "Listening…"
+            SamStatus.THINKING -> "Thinking…"
+            SamStatus.SPEAKING -> "Speaking"
+            else -> "Say “Hey Sam”"
+        }
+    }
+
+    /** The main button says what tapping it does now. */
+    fun talkLabel(status: SamStatus, muted: Boolean, running: Boolean): String = when {
+        !running -> "Start Sam"
+        muted -> "Unmute and talk"
+        status == SamStatus.SPEAKING -> "Interrupt"
+        status == SamStatus.LISTENING -> "Listening…"
+        else -> "Talk to Sam"
+    }
+
+    fun connection(running: Boolean, connected: Boolean): String = when {
+        !running -> "Off"
+        connected -> "Connected"
+        else -> "Reconnecting…"
+    }
+
+    /** "★ 4.5 · 1.2 km · Open now · Khan Market, New Delhi": what helps choose at a glance, nearest facts first. */
+    fun placeLine(p: PlaceCard): String = listOfNotNull(
+        p.rating?.let { "★ %.1f".format(it) },
+        p.km?.let { if (it < 1) "${(it * 1000).toInt() / 50 * 50} m" else "%.1f km".format(it) },
+        when (p.openNow) { true -> "Open now"; false -> "Closed"; null -> null },
+        p.area?.substringBefore(", India")?.replace(PLUS_CODE, "")?.takeIf { it.isNotBlank() },   // last: cut first
+    ).joinToString(" · ")
+
+    /** "Cafe · 3 found" */
+    fun placesTitle(title: String, count: Int): String =
+        (title.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Found" }) + " · $count found"
+
+    /** Done, in words that say only what happened: Maps opened, not "you're on your way". */
+    fun routeLine(nav: Navigate): String {
+        val stops = nav.waypoints.size
+        return "Route to ${nav.destination.label} opened in Maps" + if (stops > 0) " ($stops stop${if (stops > 1) "s" else ""})" else ""
+    }
+
+    fun actionLine(a: PhoneAction, failed: PhoneResult?): String {
+        if (failed != null) {
+            val what = when (a.action) { "call" -> "call ${a.who.orEmpty()}".trim(); "play" -> "play that"; else -> a.action }
+            val why = when (failed.reason) {
+                "no_contact" -> "no contact by that name"
+                "several" -> "more than one match"
+                "no_permission" -> "permission needed"
+                "no_app" -> "no app for it"
+                else -> "it didn't work"
+            }
+            return "Couldn't $what: $why"
+        }
+        return when (a.action) {
+            "call" -> "Calling ${a.who.orEmpty()}"
+            "play" -> "Playing ${a.query.orEmpty()} on Spotify"
+            "pause" -> "Music paused"
+            "resume" -> "Music playing"
+            "next" -> "Next song"
+            "previous" -> "Previous song"
+            "alarm" -> "Alarm set for %02d:%02d".format(a.hour ?: 0, a.minute ?: 0)
+            "timer" -> "Timer set for ${((a.seconds ?: 0) + 59) / 60} min"
+            "calendar" -> "Added to your calendar: ${a.text}"
+            "note" -> "Saved as a note"
+            "open_link" -> "Sent to your notifications: ${a.text}"
+            else -> ""
+        }.trim()
+    }
+
+    /** Google's "JM66+9JP, " at the start of an address: means nothing to a driver */
+    private val PLUS_CODE = Regex("^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3},?\\s*")
+
+    val TRY = listOf(
+        "“Hey Sam, koi achha dhaba batao”",
+        "“Hey Sam, Udaipur ka 2 din ka plan bana do”",
+        "“Hey Sam, Arijit ke gaane chalao”",
+        "“Hey Sam, Mummy ko call karo”",
+    )
+}

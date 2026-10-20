@@ -8,6 +8,9 @@ import ai.sam.app.audio.UtteranceGate
 import ai.sam.app.core.Command
 import ai.sam.app.core.ListenController
 import ai.sam.app.core.SamState
+import ai.sam.app.core.SamStatus
+import ai.sam.app.car.CarText
+import ai.sam.app.car.SaidSoFar
 import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.phone.PhoneActions
 import ai.sam.app.net.*
@@ -114,28 +117,53 @@ class SamService : Service(), SamSocket.Listener {
                 watchCalls()
             }
         }
+        scope.launch { SamState.chosen.collect { socket.send(PlaceChosen(it)) } }
         SamState.running.value = true
+        SamState.status.value = SamStatus.WAITING
         SamState.log("service started")
         return START_REDELIVER_INTENT
     }
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
+        val talked = SamState.talk.getAndSet(false)   // "Talk to Sam" tapped on a screen: same as "Hey Sam"
+        if (talked && SamState.muted.value) SamState.muted.value = false
         if (SamState.muted.value) {                  // nothing heard; a request half-said when muted is closed
             if (controller.reset()) socket.send(AudioEnd)
             return
         }
-        val wakeScore = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
+        val detected = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
+        val wakeScore = if (talked) 1f else detected
         val speech = vad?.prob(frame) ?: 0f
         for (cmd in controller.onFrame(frame, speech, wakeScore, player.isBusy)) when (cmd) {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             is Command.SendWake -> {
                 socket.send(Wake())
-                SamState.log("Hey Sam heard")
+                SamState.log(if (talked) "Talk tapped" else "Hey Sam heard")
+                newAnswer = true
+                SamState.status.value = SamStatus.LISTENING
             }
             is Command.SendAudio -> socket.sendAudio(cmd.pcm)
-            Command.SendAudioEnd -> socket.send(AudioEnd)
+            Command.SendAudioEnd -> {
+                socket.send(AudioEnd)
+                SamState.status.value = SamStatus.THINKING
+                thinkingSince = System.currentTimeMillis()
+            }
+        }
+        showStatus()
+    }
+
+    @Volatile private var thinkingSince = 0L
+    @Volatile private var newAnswer = true       // the next line Sam says starts a new answer on the screens
+    @Volatile private var lastSpokeAt = 0L
+
+    /** Speaking ends when the player goes quiet; a turn Sam doesn't answer stops showing "thinking" after 20 s. */
+    private fun showStatus() {
+        val now = SamState.status.value
+        if (now == SamStatus.SPEAKING && !player.isBusy ||
+            now == SamStatus.THINKING && System.currentTimeMillis() - thinkingSince > 20_000) {
+            SamState.status.value = SamStatus.WAITING
         }
     }
 
@@ -174,6 +202,7 @@ class SamService : Service(), SamSocket.Listener {
     override fun onOpen() {
         socket.send(TripStart(userId = userId, mode = mode))
         sendSong()
+        SamState.connected.value = true
         SamState.log("connected")
     }
 
@@ -185,16 +214,28 @@ class SamService : Service(), SamSocket.Listener {
             } else if (gate.onStart(msg)) {
                 player.begin(msg.sampleRate)
                 SamState.log("Sam: ${msg.text}")
+                SamState.said.value = SaidSoFar.next(SamState.said.value, msg.text, newAnswer, System.currentTimeMillis() - lastSpokeAt)
+                newAnswer = false
+                lastSpokeAt = System.currentTimeMillis()
+                SamState.status.value = SamStatus.SPEAKING
             } else {
                 SamState.log("dropped stale: ${msg.text}")
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
-            is Navigate -> MapsLauncher.launch(this, msg)
-            is PhoneAction -> PhoneActions.run(this, msg)?.let { socket.send(it) }   // "do Rahul hain: kaunsa?"
+            is Navigate -> {
+                MapsLauncher.launch(this, msg)
+                SamState.lastAction.value = CarText.routeLine(msg)
+            }
+            is PhoneAction -> {
+                val failed = PhoneActions.run(this, msg)   // "do Rahul hain: kaunsa?"
+                failed?.let { socket.send(it) }
+                SamState.lastAction.value = CarText.actionLine(msg, failed)
+            }
             SosRequest -> Sos.trigger(this, "voice")
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")
-            is Transcript -> SamState.log("You: ${msg.text}")
+            is Transcript -> { SamState.log("You: ${msg.text}"); SamState.heard.value = msg.text }
+            is Places -> SamState.places.value = msg
             is Latency -> SamState.log("latency ms ${msg.stages}")
         }
     }
@@ -203,7 +244,10 @@ class SamService : Service(), SamSocket.Listener {
         if (gate.shouldPlayAudio()) player.write(pcm)
     }
 
-    override fun onClosed() = SamState.log("disconnected — retrying")
+    override fun onClosed() {
+        SamState.connected.value = false
+        SamState.log("disconnected — retrying")
+    }
 
     @SuppressLint("MissingPermission") // location permission is granted before the service starts
     private fun startLocation() {
@@ -251,6 +295,8 @@ class SamService : Service(), SamSocket.Listener {
         scope.cancel()
         tone.release()
         SamState.running.value = false
+        SamState.status.value = SamStatus.OFF
+        SamState.connected.value = false
         SamState.log("service stopped")
         super.onDestroy()
     }

@@ -17,7 +17,7 @@ from sam.google_places import CATEGORY_QUERIES, Place
 from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
-from sam.protocol import Navigate, NavPoint, PhoneAction
+from sam.protocol import Navigate, NavPoint, PhoneAction, PlaceCard, Places
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
@@ -195,6 +195,7 @@ class ToolOutcome:
     say: str | None = None      # said as is, instead of Evon's wording (a reminder's minutes must be the ones set)
     say_en: str | None = None   # the same for someone speaking English: "okay take me there" got Hindi (2026-10-17)
     phone: PhoneAction | None = None   # for the phone's own apps: alarm, timer, calendar, note
+    show: Places | None = None         # for the car screen: what a search found
 
 
 # "pahle bata dena", also with a word or two between ("pahle mujhe bata dena"); "pehle batao" is "first tell me"
@@ -276,6 +277,8 @@ _WHATSAPP_FAILED = {
                            "Your number isn't on the WhatsApp test list yet; add it in Meta's API Setup."),
     "window_closed": ("WhatsApp पर नहीं गया: पहले Sam के WhatsApp number पर एक hi भेज दीजिए।",
                       "It didn't go through: send a hi to Sam's WhatsApp number first."),
+    "account_locked": ("WhatsApp पर नहीं भेज पाई: Meta ने WhatsApp business account रोक रखा है।",
+                       "I couldn't send it: Meta has locked the WhatsApp business account."),
     "unavailable": ("अभी WhatsApp पर नहीं भेज पाई।", "I couldn't send it to WhatsApp just now."),
 }
 _WHATSAPP_FAILED["undeliverable"] = _WHATSAPP_FAILED["unavailable"]
@@ -646,7 +649,19 @@ class ToolBox:
         result["places"] = places
         if restaurants:
             result["restaurants"] = restaurants
-        return ToolOutcome(result, navigate=navigate)
+        return ToolOutcome(result, navigate=navigate, show=self._cards(what, places))
+
+    def _cards(self, what: str, places: list[dict[str, Any]]) -> Places | None:
+        cards = []
+        for found in places:
+            try:    # only for the screen: a card that can't be made never costs the search its answer
+                p = self._nav.place(found["place_id"])
+            except Exception:
+                continue
+            km = found.get("km_away", found.get("km_ahead"))
+            cards.append(PlaceCard(place_id=p.id, name=p.name, lat=p.location[0], lng=p.location[1], rating=p.rating,
+                                   area=p.address, open_now=p.open_now, km=km))
+        return Places(title=" ".join(what.split())[:80], places=cards) if cards else None
 
     def _on_the_way(self) -> bool:
         """Driving a route: "aage" is the road. Arrived, or parked a while, it is around the car again."""

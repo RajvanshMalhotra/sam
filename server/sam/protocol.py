@@ -85,9 +85,15 @@ class PhoneResult(BaseModel):
     choices: list[str] = Field(default_factory=list, max_length=5)
 
 
+class PlaceChosen(BaseModel):
+    """A place tapped on the car screen, from the last places shown: Sam starts the route there."""
+    type: Literal["place.chosen"] = "place.chosen"
+    place_id: str = Field(max_length=300)
+
+
 PhoneMessage = Annotated[
     Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode, NowPlaying,
-          PhoneResult],
+          PhoneResult, PlaceChosen],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -131,6 +137,24 @@ class Navigate(BaseModel):
     destination: NavPoint
     waypoints: list[NavPoint]
     path: list[tuple[float, float]] = []  # the route's shape, thinned; the test page drives along it
+
+
+class PlaceCard(BaseModel):
+    place_id: str
+    name: str
+    lat: float
+    lng: float
+    rating: float | None = None
+    area: str | None = None
+    open_now: bool | None = None
+    km: float | None = None   # from the car, or along the road ahead
+
+
+class Places(BaseModel):
+    """What a search found, for the car screen: Sam names one or two, the screen shows them all to tap."""
+    type: Literal["places"] = "places"
+    title: str = Field(default="", max_length=80)
+    places: list[PlaceCard]
 
 
 class ModeChanged(BaseModel):

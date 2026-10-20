@@ -50,6 +50,28 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Sam's car screen: the phone on a mount, or the app installed on an aftermarket Android stereo.
+             Its own launcher icon, so a stereo opens straight into it. -->
+        <activity
+            android:name=".car.CarActivity"
+            android:exported="true"
+            android:label="Sam Car"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.AppCompat.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Android Auto (the car's own screen). A point-of-interest app: places on the car's map. -->
+        <service android:name=".car.SamCarAppService" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.POI" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="1" />
         <activity
             android:name=".safety.SosActivity"
             android:exported="false"

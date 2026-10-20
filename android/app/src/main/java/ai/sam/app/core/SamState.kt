@@ -4,14 +4,19 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import ai.sam.app.net.Places
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A song from the phone's media apps. */
 data class Song(val title: String, val artist: String, val app: String, val playing: Boolean)
 
-/** Shared between MainActivity and SamService (same process). */
+/** What Sam is doing, for the screens. */
+enum class SamStatus { OFF, WAITING, LISTENING, THINKING, SPEAKING }
+
+/** Shared between the screens (MainActivity, CarActivity, the Android Auto screen) and SamService (same process). */
 object SamState {
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log
@@ -25,6 +30,20 @@ object SamState {
     val callState = MutableStateFlow("IDLE")
     /** What the phone is playing, kept by NowPlayingListener; Sam reads the mood of the drive from it. */
     val nowPlaying = MutableStateFlow<Song?>(null)
+    val status = MutableStateFlow(SamStatus.OFF)
+    /** What the driver said last, and Sam's last line. */
+    val heard = MutableStateFlow("")
+    val said = MutableStateFlow("")
+    /** The server connection: a screen never shows Sam as ready while it's down. */
+    val connected = MutableStateFlow(false)
+    /** The last thing Sam actually did on the phone ("Calling Mummy"), or why it couldn't. Suggestions aren't here. */
+    val lastAction = MutableStateFlow("")
+    /** What Sam's last search found, to show and tap. */
+    val places = MutableStateFlow<Places?>(null)
+    /** "Talk to Sam" on a screen: the next mic frame starts a turn as if "Hey Sam" was heard. */
+    val talk = AtomicBoolean(false)
+    /** A place tapped on a screen, for the service to send (the server starts the route). */
+    val chosen = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** Latest GPS fix while a trip runs, for the SOS message. */
     @Volatile var lastLocation: android.location.Location? = null
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)

@@ -41,6 +41,10 @@ data class NowPlaying(val title: String, val artist: String = "", val app: Strin
 @Serializable @SerialName("phone.result")
 data class PhoneResult(val action: String, val reason: String, val who: String = "", val choices: List<String> = emptyList()) : PhoneMsg
 
+/** A place tapped on the car screen, from the last places shown: the server starts the route there. */
+@Serializable @SerialName("place.chosen")
+data class PlaceChosen(@SerialName("place_id") val placeId: String) : PhoneMsg
+
 @Serializable sealed interface ServerMsg
 
 @Serializable @SerialName("utterance.start")
@@ -56,6 +60,19 @@ data class UtteranceStart(
 @Serializable data class NavPoint(val lat: Double, val lng: Double, val label: String)
 @Serializable @SerialName("navigate") data class Navigate(val destination: NavPoint, val waypoints: List<NavPoint>) : ServerMsg
 @Serializable @SerialName("mode.changed") data class ModeChanged(val mode: String) : ServerMsg
+@Serializable
+data class PlaceCard(
+    @SerialName("place_id") val placeId: String,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    val rating: Double? = null,
+    val area: String? = null,
+    @SerialName("open_now") val openNow: Boolean? = null,
+    val km: Double? = null,
+)
+/** What a search found, for the car screen: Sam names one or two, the screen shows them all to tap. */
+@Serializable @SerialName("places") data class Places(val title: String = "", val places: List<PlaceCard>) : ServerMsg
 /** The driver asked for help by voice: start the cancellable SOS countdown. */
 @Serializable @SerialName("sos.request") data object SosRequest : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg
