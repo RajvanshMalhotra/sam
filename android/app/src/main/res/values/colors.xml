@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sam's road-signage tokens (CarActivity), shared with settings: asphalt, reflective white, milestone yellow -->
+<resources>
+    <color name="sam_bg">#17191B</color>
+    <color name="sam_panel">#202326</color>
+    <color name="sam_panel_2">#2D3136</color>
+    <color name="sam_ink">#1B1A16</color>
+    <color name="sam_dim">#A2A8AD</color>
+    <color name="sam_accent">#F2C230</color>
+    <color name="sam_sos">#E5484D</color>
+</resources>

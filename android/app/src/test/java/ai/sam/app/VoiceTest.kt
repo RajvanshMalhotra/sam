@@ -21,8 +21,23 @@ class VoiceTest {
         assertEquals("Mummy", CarText.nextVoice("Papa", listOf("Papa", "Mummy")))
         assertEquals("", CarText.nextVoice("Mummy", listOf("Papa", "Mummy")))
         assertEquals("", CarText.nextVoice("Deleted", emptyList()))
-        assertEquals("Speaking as Papa · change", CarText.voiceLabel("Papa"))
-        assertEquals("Sam's own voice · change", CarText.voiceLabel(null))
+        assertEquals("Voice: Papa", CarText.voiceLabel("Papa"))
+        assertEquals("Voice: Sam's own", CarText.voiceLabel(null))
+    }
+
+    @Test fun theStatusSaysWhoseVoiceSamSpeaksIn() {
+        assertEquals("Speaking as Papa", CarText.status(ai.sam.app.core.SamStatus.SPEAKING, false, true, "Papa"))
+        assertEquals("Speaking", CarText.status(ai.sam.app.core.SamStatus.SPEAKING, false))
+        assertEquals("Listening…", CarText.status(ai.sam.app.core.SamStatus.LISTENING, false, true, "Papa"))
+    }
+
+    @Test fun aStoneShowsTheDistanceBigAndTheFactsBelow() {
+        assertEquals("48" to "km", CarText.stoneDistance(48.6))
+        assertEquals("3.4" to "km", CarText.stoneDistance(3.4))
+        assertEquals("350" to "m", CarText.stoneDistance(0.37))
+        assertEquals("50" to "m", CarText.stoneDistance(0.01))
+        assertNull(CarText.stoneDistance(null))
+        assertEquals(listOf("★ 4.4", "Open now"), CarText.stoneFacts(PlaceCard("p", "Kamat", 0.0, 0.0, rating = 4.4, openNow = true)))
     }
 
     @Test fun aBriefingSaysWhereAndHowLong() {

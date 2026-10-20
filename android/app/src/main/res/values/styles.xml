@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Sam" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/sam_bg</item>
+        <item name="android:statusBarColor">@color/sam_bg</item>
+        <item name="android:navigationBarColor">@color/sam_bg</item>
+        <item name="colorAccent">@color/sam_accent</item>
+        <item name="colorControlActivated">@color/sam_accent</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">@color/sam_dim</item>
+    </style>
+    <style name="SamCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">20dp</item>
+        <item name="android:layout_marginBottom">14dp</item>
+    </style>
+    <style name="SamTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="SamNote">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/sam_dim</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:layout_marginBottom">12dp</item>
+    </style>
+    <style name="SamInput">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">56dp</item>
+        <item name="android:background">@drawable/bg_input</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textColorHint">@color/sam_dim</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:singleLine">true</item>
+    </style>
+    <style name="SamButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">56dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:layout_marginTop">6dp</item>
+    </style>
+    <style name="SamButton.Accent">
+        <item name="android:background">@drawable/bg_accent</item>
+        <item name="android:textColor">@color/sam_ink</item>
+    </style>
+    <style name="SamButton.Quiet">
+        <item name="android:background">@drawable/bg_quiet</item>
+        <item name="android:textColor">#FFFFFF</item>
+    </style>
+</resources>

@@ -45,22 +45,18 @@
     <application
         android:label="Sam"
         android:icon="@android:drawable/ic_btn_speak_now"
-        android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar"
+        android:theme="@style/Theme.Sam"
         android:usesCleartextTraffic="true">
-        <activity android:name=".MainActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <!-- Sam's car screen: the phone on a mount, or the app installed on an aftermarket Android stereo.
-             Its own launcher icon, so a stereo opens straight into it. -->
+        <!-- Settings: opened from the gear on Sam's screen -->
+        <activity android:name=".MainActivity" android:exported="false" android:label="Sam settings"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- Sam's screen, the app's one icon: the phone on a mount in a car with no screen, or the app installed on an
+             aftermarket Android stereo. -->
         <activity
             android:name=".car.CarActivity"
             android:exported="true"
-            android:label="Sam Car"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.AppCompat.NoActionBar">
+            android:label="Sam"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

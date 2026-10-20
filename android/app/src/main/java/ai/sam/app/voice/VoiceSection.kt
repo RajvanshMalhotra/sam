@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -66,12 +67,14 @@ class VoiceSection(
         root.addView(TextView(ctx).apply {
             text = "Sam can talk in the voice of someone you love. They record it themselves, here: 12 seconds reading " +
                 "the line below. Only they can give their voice, and you can delete it any time."
-            textSize = 14f
+            textSize = 14f; setTextColor(Color.parseColor("#A2A8AD")); setPadding(0, dp(4), 0, dp(12))
         })
         list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list)
-        name = EditText(ctx).apply { hint = "Whose voice? e.g. Papa"; setSingleLine() }
-        root.addView(name)
+        name = EditText(ctx, null, 0, R.style.SamInput).apply {
+            hint = "Whose voice? e.g. Papa"; setSingleLine(); gravity = Gravity.CENTER_VERTICAL
+        }
+        root.addView(name, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { bottomMargin = dp(10) })
         relation = Spinner(ctx).apply {
             adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, VoiceApi.RELATIONS.map { "Who they are: ${it.second}" })
         }
@@ -94,18 +97,27 @@ class VoiceSection(
             }
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        root.addView(TextView(ctx).apply { text = "They read this aloud, in a quiet place:"; setPadding(0, dp(8), 0, dp(4)) })
+        root.addView(TextView(ctx).apply {
+            text = "They read this aloud, in a quiet place:"; textSize = 15f; setTextColor(Color.WHITE)
+            setPadding(0, dp(10), 0, dp(8))
+        })
         line = TextView(ctx).apply {
-            textSize = 18f
-            setTextColor(Color.BLACK)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#E6F7F5")); cornerRadius = dp(12).toFloat() }
+            textSize = 20f
+            setTextColor(Color.parseColor("#1B1A16"))
+            typeface = ai.sam.app.car.SamType.title(ctx)
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply { setColor(Color.parseColor("#F2C230")); cornerRadius = dp(12).toFloat() }
         }
         root.addView(line)
-        record = Button(ctx).apply { text = "Record their voice (12 s)"; setOnClickListener { onRecordTapped() } }
-        root.addView(record)
-        status = TextView(ctx).apply { textSize = 14f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        record = Button(ctx, null, 0, R.style.SamButton_Accent).apply {
+            text = "Record their voice (12 s)"; gravity = Gravity.CENTER; setOnClickListener { onRecordTapped() }
+        }
+        root.addView(record, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(60)).apply { topMargin = dp(12) })
+        status = TextView(ctx).apply {
+            textSize = 15f; setTextColor(Color.parseColor("#A2A8AD")); setPadding(0, dp(10), 0, 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         root.addView(status)
         showLine()
         refresh()
@@ -129,24 +141,29 @@ class VoiceSection(
     }
 
     private fun row(v: SavedVoice, selected: Boolean) = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
+        orientation = LinearLayout.VERTICAL
         addView(TextView(activity).apply {
-            text = v.name + if (selected) "  (Sam speaks in it)" else ""
-            textSize = 16f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            text = v.name + if (selected) ": Sam speaks in this voice" else ""
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = ai.sam.app.car.SamType.title(activity)
         })
-        addView(Button(activity).apply {
-            text = if (selected) "Use Sam's" else "Use"
+        val buttons = LinearLayout(activity)
+        addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8); bottomMargin = dp(14)
+        })
+        setPadding(0, dp(4), 0, dp(4))
+        buttons.addView(Button(activity, null, 0, R.style.SamButton_Quiet).apply {
+            text = if (selected) "Use Sam's own voice" else "Use this voice"; gravity = Gravity.CENTER
             setOnClickListener {
                 if (!SamState.running.value) { status.text = "Start a trip, then pick the voice here or on the car screen."; return@setOnClickListener }
                 SamState.voiceRequests.tryEmit(if (selected) "" else v.name)
                 status.text = if (selected) "Sam speaks in his own voice again." else "Sam speaks as ${v.name} now."
                 activity.lifecycleScope.launch { delay(800); refresh() }
             }
-        })
-        addView(Button(activity).apply {
-            text = "Delete"
+        }, LinearLayout.LayoutParams(0, dp(52), 1.6f).apply { marginEnd = dp(10) })
+        buttons.addView(Button(activity, null, 0, R.style.SamButton_Quiet).apply {
+            text = "Delete"; gravity = Gravity.CENTER
             setOnClickListener {
                 AlertDialog.Builder(activity).setTitle("Delete ${v.name}'s voice?")
                     .setMessage("Sam won't be able to speak in it any more. They can record it again later.")
@@ -158,7 +175,7 @@ class VoiceSection(
                         }
                     }.setNegativeButton("Keep", null).show()
             }
-        })
+        }, LinearLayout.LayoutParams(0, dp(52), 1f))
     }
 
     private fun onRecordTapped() {

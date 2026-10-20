@@ -9,17 +9,31 @@ import ai.sam.app.net.PlaceCard
 
 /** What the car screens say, in one place: the stereo/phone dashboard and the Android Auto screen. */
 object CarText {
-    fun status(status: SamStatus, muted: Boolean, connected: Boolean = true): String = when {
+    fun status(status: SamStatus, muted: Boolean, connected: Boolean = true, voice: String? = null): String = when {
         status == SamStatus.OFF -> "Sam is off"
         !connected -> "Reconnecting…"
         muted -> "Muted: Sam isn't listening"
         else -> when (status) {
             SamStatus.LISTENING -> "Listening…"
             SamStatus.THINKING -> "Thinking…"
-            SamStatus.SPEAKING -> "Speaking"
+            SamStatus.SPEAKING -> if (voice != null) "Speaking as $voice" else "Speaking"
             else -> "Say “Hey Sam”"
         }
     }
+
+    /** The big figure on a kilometre stone and its unit: ("48", "km"), ("350", "m"); null when the distance is unknown. */
+    fun stoneDistance(km: Double?): Pair<String, String>? = when {
+        km == null -> null
+        km < 1 -> "${maxOf(50, (km * 1000).toInt() / 50 * 50)}" to "m"
+        km < 10 -> "%.1f".format(km) to "km"
+        else -> "${km.toInt()}" to "km"
+    }
+
+    /** Under the distance: what helps choose, one fact a line. */
+    fun stoneFacts(p: PlaceCard): List<String> = listOfNotNull(
+        p.rating?.let { "★ %.1f".format(it) },
+        when (p.openNow) { true -> "Open now"; false -> "Closed"; null -> null },
+    )
 
     /** The main button says what tapping it does now. */
     fun talkLabel(status: SamStatus, muted: Boolean, running: Boolean): String = when {
@@ -44,9 +58,9 @@ object CarText {
         p.area?.substringBefore(", India")?.replace(PLUS_CODE, "")?.takeIf { it.isNotBlank() },   // last: cut first
     ).joinToString(" · ")
 
-    /** "Cafe · 3 found" */
+    /** "Cafe: 3 found" */
     fun placesTitle(title: String, count: Int): String =
-        (title.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Found" }) + " · $count found"
+        (title.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Places" }) + ": $count found"
 
     /** Done, in words that say only what happened: Maps opened, not "you're on your way". */
     fun routeLine(nav: Navigate): String {
@@ -101,7 +115,7 @@ object CarText {
     }
 
     /** Under Sam's status: whose voice he speaks in, and that it can be changed. */
-    fun voiceLabel(voice: String?): String = if (voice == null) "Sam's own voice · change" else "Speaking as $voice · change"
+    fun voiceLabel(voice: String?): String = if (voice == null) "Voice: Sam's own" else "Voice: $voice"
 
     /** The voice after this one, in order: Sam's own ("") first, then the ones they added. */
     fun nextVoice(current: String?, voices: List<String>): String {

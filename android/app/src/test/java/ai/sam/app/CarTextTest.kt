@@ -25,7 +25,7 @@ class CarTextTest {
         assertEquals("★ 4.5 · 1.2 km · Open now · Khan Market, New Delhi", CarText.placeLine(p.copy(km = 1.24)))
         assertEquals("350 m", CarText.placeLine(PlaceCard("p2", "Chai", 0.0, 0.0, km = 0.37)))
         assertEquals("Shilpgram, Udaipur", CarText.placeLine(PlaceCard("p3", "Shilpgram", 0.0, 0.0, area = "JM66+9JP, Shilpgram, Udaipur")))
-        assertEquals("Cafe · 3 found", CarText.placesTitle("cafe", 3))
+        assertEquals("Cafe: 3 found", CarText.placesTitle("cafe", 3))
     }
 
     @Test fun placesFromTheServerAndATapBackAreUnderstood() {

@@ -181,7 +181,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 |---|---|
 | Hands-free calling: "Maa ko call karo", dialled on your phone through the car | Idea (agreed direction) |
 | Announces who's calling; auto-SMS "Driving hoon, call back karta hoon" from your number | Idea (agreed direction) |
-| Car screen (“Sam Car”): the phone on a mount in a car with no screen, or the app on an aftermarket Android stereo; Sam's status, his whole answer, what he did, places found to tap and go, music, mute, SOS | Built (checked on an emulator at 1024×600, phone upright and sideways) |
+| Sam's screen, the app's one icon: the phone on a mount in a car with no screen (the in-house app), or the same app on an aftermarket Android stereo. Indian road-signage design: status in big words ("Speaking as Papa"), his whole answer, places as kilometre stones to tap and go, the suit-up briefing as a green direction board, music, mute, SOS; settings (voices, connection, SOS contacts) behind the gear | Built (checked on an emulator: phone upright and sideways, 1024×600 stereo) |
 | Android Auto: Sam's status and line on the car's own screen, places as pins on its map | Built, not yet tried in a car (needs Android Auto's “unknown sources”) |
 | A trip plan or hotel shortlist as a WhatsApp message, with Google Maps links, for you or a contact: written in your WhatsApp, one tap on Send | Built (the hands-free Cloud API waits on Meta business verification) |
 | Voice notes in Sam's voice shared to WhatsApp (one tap to send) | Idea |
