@@ -24,6 +24,7 @@ from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
+from sam.whatsapp import WhatsApp, WhatsAppFailed
 
 log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
 
@@ -153,6 +154,19 @@ TOOLS: list[dict] = [
          "adults": {"type": "integer", "description": "How many people"},
          "rooms": {"type": "integer", "description": "How many rooms, if they said"}},
         ["hotel", "town", "check_in", "check_out", "adults"]),
+    _fn("send_whatsapp",
+        "Send something to the driver's own WhatsApp to read later: a trip plan, a shortlist of hotels or places, a "
+        "place's details. Only to them, never to anyone else. Places from your searches go in place_ids and get their "
+        "Google Maps links added.",
+        # "rahul ko bhi whatsapp kar do" went to the driver's own WhatsApp as "Rahul ko bhej diya" 4 times in 4
+        # (2026-10-20, convo eval): who it is for is asked, and only "me" is sent
+        {"to": {"type": "string", "description": "Who it is for, as they said it: 'me' when it's for the driver, or "
+                                                 "the person's name ('Rahul', 'Mummy')"},
+         "text": {"type": "string", "description": "The message, written to be read: short lines, in their language. "
+                                                   "No links of your own"},
+         "place_ids": {"type": "array", "items": {"type": "string"},
+                       "description": "place_ids from search for the places in it, in order"}},
+        ["to", "text"]),
     _fn("phone",
         "The phone's clock, calendar and notes: set an alarm or a timer, add an event to the calendar, or save a note "
         "or a trip plan for the driver on this phone (a note is never sent to anyone). A reminder at a time ('6 baje yaad dilana') "
@@ -250,6 +264,23 @@ _MEDIA_SAID = {"pause": ("Music रोक दिया।", "Paused."), "resume"
                "next": ("अगला गाना।", "Next song."), "previous": ("पिछला गाना।", "Previous song.")}
 
 
+_ME = {"me", "myself", "mujhe", "mujh", "main", "self", "driver", "user", "मुझे", "मैं", "मेरे"}
+# "rahul ko bhi whatsapp kar do", "papa ko bhej do": a person, not "isko" (this) or "mujhko" (me)
+_FOR_SOMEONE = re.compile(r"\b(\w+)\s+ko\s+(?:\w+\s+){0,4}?(?:whats\s*app|bhej|send|message|forward)", re.I)
+_NOT_A_PERSON = _ME | {"isko", "usko", "inko", "unko", "ise", "use", "mujhko", "mereko", "humko", "hamko", "apne",
+                       "plan", "details", "ye", "yeh", "wo", "woh", "sab", "isse"}
+_WHATSAPP_FAILED = {
+    "token_expired": ("WhatsApp का access token expire हो गया है, server पर नया डालना होगा।",
+                      "The WhatsApp access token has expired; the server needs a new one."),
+    "number_not_allowed": ("आपका number अभी WhatsApp test list में नहीं है, Meta के API Setup में जोड़ना होगा।",
+                           "Your number isn't on the WhatsApp test list yet; add it in Meta's API Setup."),
+    "window_closed": ("WhatsApp पर नहीं गया: पहले Sam के WhatsApp number पर एक hi भेज दीजिए।",
+                      "It didn't go through: send a hi to Sam's WhatsApp number first."),
+    "unavailable": ("अभी WhatsApp पर नहीं भेज पाई।", "I couldn't send it to WhatsApp just now."),
+}
+_WHATSAPP_FAILED["undeliverable"] = _WHATSAPP_FAILED["unavailable"]
+
+
 def _squash(name: str) -> str:
     """"Brahma Sarovar" and Prisma's "brahmasaravar" are the same place: letters only, no vowels."""
     return re.sub(r"[^a-z]|[aeiou]", "", name.lower())
@@ -326,8 +357,10 @@ class ToolBox:
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "",
-                 food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now):
+                 food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
+                 whatsapp: WhatsApp | None = None):
         self._nav = navigator
+        self._whatsapp = whatsapp
         self._llm = llm             # says what kind of search it is: food, a stay, sights or other
         self._food = food
         self._web = search
@@ -349,6 +382,7 @@ class ToolBox:
             "phone": self._phone,
             "call": self._call,
             "open_booking": self._open_booking,
+            "send_whatsapp": self._send_whatsapp,
             "music": self._music,
             "ask_back": self._ask_back,
             "add_stop": self._add_stop,
@@ -688,6 +722,41 @@ class ToolBox:
                 f"{adults} लोग। Notification खोलकर room देख लीजिए, payment आप ही करेंगे।",
             say_en=f"{hotel}'s booking page is on your phone: {day_in:%d %B} to {day_out:%d %B}, {nights} night"
                    f"{'s' if nights > 1 else ''}, {adults} guests. Open the notification to pick the room and pay.")
+
+    async def _send_whatsapp(self, text: str, to: str = "me", place_ids: list[str] | None = None) -> ToolOutcome:
+        """To the driver's own number only. Links come from Maps' own place ids, never from Evon's words."""
+        who = " ".join((to or "me").split())[:40]
+        named = _FOR_SOMEONE.search(self.said_text)   # their own words beat Evon's "me" (1 run in 4, 2026-10-20)
+        if who.casefold() in _ME and named and named.group(1).casefold() not in _NOT_A_PERSON:
+            who = named.group(1).title()
+        if who.casefold() not in _ME:
+            return ToolOutcome({"error": "only_to_the_driver", "note": f"nothing was sent to {who}; offer to send it "
+                                                                      f"to the driver's own WhatsApp to forward"},
+                               say=f"{who} को मैं सीधे नहीं भेज सकती। आपके WhatsApp पर भेज दूँ? वहाँ से forward कर दीजिए।",
+                               say_en=f"I can't message {who} directly. Shall I send it to your WhatsApp to forward?")
+        if self._whatsapp is None:
+            return ToolOutcome({"error": "whatsapp_not_set_up", "note": "save it with a phone note instead"})
+        text = (text or "").strip()[:3000]
+        if not text:
+            return ToolOutcome({"error": "invalid_arguments", "note": "the message"})
+        places = []
+        for place_id in (place_ids or [])[:8]:
+            try:
+                places.append(self._nav.place(place_id))
+            except UnknownPlace:
+                continue
+        parts = [text]
+        for p in places:
+            line = p.name + (f" ⭐ {p.rating}" if p.rating else "") + (f"\n{p.address}" if p.address else "")
+            link = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": p.name, "query_place_id": p.id})
+            parts.append(f"{line}\n{link}")
+        try:
+            await self._whatsapp.send("\n\n".join(parts))
+        except WhatsAppFailed as e:
+            hi, en = _WHATSAPP_FAILED.get(e.reason, _WHATSAPP_FAILED["unavailable"])
+            return ToolOutcome({"error": "whatsapp_failed", "reason": e.reason}, say=hi, say_en=en)
+        return ToolOutcome({"sent_to_whatsapp": {"places": [p.name for p in places]}},
+                           say="WhatsApp पर भेज दिया।", say_en="Sent it to your WhatsApp.")
 
     async def _music(self, action: str, what: str | None = None) -> ToolOutcome:
         """Spotify plays it; pause and skip go to whichever app is playing. Confirmed in fixed words, at once."""

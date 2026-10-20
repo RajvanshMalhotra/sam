@@ -318,3 +318,12 @@ class WorldWeb:
             if all(w in q for w in need) and (not any_of or any(w in q for w in any_of)):
                 return {"results": results}
         return {"results": []}
+
+
+class NoteWhatsApp:
+    """The driver's WhatsApp: what Sam sent stays here, nothing goes to Meta."""
+    def __init__(self):
+        self.sent: list[str] = []
+
+    async def send(self, text: str) -> None:
+        self.sent.append(text)

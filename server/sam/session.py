@@ -34,6 +34,7 @@ from sam.speller import Speller, all_english
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.web_search import WebSearch
+from sam.whatsapp import WhatsApp
 
 log = logging.getLogger(__name__)
 REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
@@ -80,7 +81,7 @@ class Session:
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
-                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False):
+                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
         self._clock, self._now = clock, now
@@ -102,7 +103,7 @@ class Session:
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
-        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now,
+        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp,
                               user=lambda: self.trip.user_id if self.trip else "")
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays

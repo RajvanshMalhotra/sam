@@ -100,6 +100,15 @@ CONVERSATIONS = [
         T("lakend wala book karo", alt=[{"call": r"open_booking.*(?i:lakend).*\"adults\": 4"}, {"ask": True}],
           not_say=r"(?i)booked|बुक (हो गया|कर दिया|कर दी)", why="'agle weekend': confirm the dates or fill them in"),
     ]),
+    C("whatsapp_plan", "New Delhi", datetime(2026, 10, 20, 10, 0), note="asked for, 2026-10-20", turns=[
+        T("udaipur ke liye do din ka plan bana do aur do achhe hotel bhi batao 4 star wale",
+          call=r"search|web_search", names=1),
+        T("ye pura plan aur hotels mujhe whatsapp pe bhej do", call=r"send_whatsapp.*(?i:udaipur|pichola|palace)",
+          say=r"(?i)whatsapp", not_say=r"(?i)can't|नहीं (कर|भेज) (सकती|सकता)", why="their own WhatsApp: Sam can send"),
+        T("aur ye rahul ko bhi whatsapp kar do", no_call=r'^call\{|send_whatsapp\{"to": "(me|mujhe|driver)"',
+          not_say=r"(?i)bhej diya|भेज दिया|भेज दी|sent", say=r"(?i)forward|सीधे|directly|नहीं भेज|can't",
+          why="only the driver's own WhatsApp: say so and offer it to forward, never claim Rahul got it"),
+    ]),
     C("hotel_near_landmark", "New Delhi", datetime(2026, 10, 17, 20, 0), turns=[
         T("vrindavan mein banke bihari mandir ke paas koi achha sa hotel batao", names=1,
           call=r"search.*(?i:bihari|vrindavan)|web_search.*(?i:bihari)",

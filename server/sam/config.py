@@ -42,3 +42,7 @@ class Settings(BaseSettings):
     open_model_dir: str = ""  # open-request classifiers, comma-separated dirs (model.onnx, tokenizer.json); empty → Evon decides when to ask
     swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable
+    # the driver's own WhatsApp (Cloud API, sam/whatsapp.py); any of the three empty → Sam can't send there
+    whatsapp_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_to: str = ""        # the driver's number with country code, e.g. 9198xxxxxxxx

@@ -34,7 +34,7 @@ from sam.session import Session                           # noqa: E402
 from sam.store import MemoryTripStore                     # noqa: E402
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW        # noqa: E402
 from scenarios import CONVERSATIONS, C, T                 # noqa: E402
-from world import PLACES, WorldPlaces, WorldRoutes, WorldWeb, town_point   # noqa: E402
+from world import PLACES, NoteWhatsApp, WorldPlaces, WorldRoutes, WorldWeb, town_point   # noqa: E402
 
 THINK = int(os.environ.get("THINK", 0))            # thinking on, with at most this many thinking tokens
 # well-known names that are not in the world: saying one means it was made up
@@ -155,7 +155,7 @@ async def run_conversation(conv: C, http: httpx.AsyncClient, settings: Settings,
                       navigator=Navigator(routes, places, settings.corridor_km, clock=sim.clock), clock=sim.clock,
                       now=sim.now, search=web, memory=memory, food=None, turn_timeout=90 if THINK else 15,
                       hint=ToolHint(http, settings.laya_url) if settings.laya_url else None, open_request=open_req,
-                      turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1")
+                      turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1", whatsapp=NoteWhatsApp())
     turn_calls: list[tuple[str, dict, dict]] = []
     real_run = session._tools.run
 

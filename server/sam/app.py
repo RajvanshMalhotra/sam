@@ -31,6 +31,7 @@ from sam.hint import ToolHint
 from sam.wake import PersonalWake, sounds_like_hey_sam
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
+from sam.whatsapp import WhatsApp
 
 WEB_DIR = Path(__file__).parent / "web"
 ASSETS = Path(__file__).parents[2] / "android/app/src/main/assets"  # same models as the phone
@@ -68,6 +69,7 @@ class Deps:
     access_token: str = "dev-token"
     turn_llm: LlmAdapter | None = None   # the thinking one, for turns; None = llm
     early_lookups: bool = False
+    whatsapp: WhatsApp | None = None
 
 
 def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter]:
@@ -146,6 +148,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 access_token=settings.access_token,
                 turn_llm=turn_llm,
                 early_lookups=settings.early_lookups,
+                whatsapp=WhatsApp(http, settings.whatsapp_token, settings.whatsapp_phone_number_id, settings.whatsapp_to)
+                if settings.whatsapp_token and settings.whatsapp_phone_number_id and settings.whatsapp_to else None,
             )
             try:
                 yield
@@ -235,7 +239,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
             food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
             turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
-            early_lookups=d.early_lookups,
+            early_lookups=d.early_lookups, whatsapp=d.whatsapp,
         )
         try:
             while True:

@@ -371,3 +371,15 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
   older installed APKs that still send `follow_up`.
 - **Wake threshold 0.5 → 0.4** on both, the personal check mapped onto the same value. Trades a few more near-miss
   wakes for more "Hey Sam"s caught in road noise.
+
+## 14. Trip plans to your own WhatsApp (2026-10-20)
+
+- **send_whatsapp** sends a plan or shortlist to the driver's own number through Meta's WhatsApp Cloud API
+  (`server/sam/whatsapp.py`). Google Maps links come from the place ids Sam found, never from Evon's own words.
+- **Only to the driver.** "Rahul ko bhi whatsapp kar do" went to the driver as "bhej diya" in 4 of 4 runs. The tool
+  now asks who it's for, and the driver's own words ("X ko … bhej") override Evon's "me". Sam says he can't message
+  Rahul and offers to send it to the driver to forward: 4/4 after the fix.
+- **On the conversation eval:** sent to the driver when asked, 3/4 (in the other run it searched again first).
+- **Limits of the test number:** WhatsApp delivers free text only within 24 h of the driver's last message to Sam's
+  number, so send it a "hi" before a drive. A send outside that window is accepted by the API and fails later,
+  so Sam can't tell. The API Setup page's temporary token lasts 24 h.
