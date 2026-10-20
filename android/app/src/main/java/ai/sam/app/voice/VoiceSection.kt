@@ -103,11 +103,11 @@ class VoiceSection(
         })
         line = TextView(ctx).apply {
             textSize = 20f
-            setTextColor(Color.parseColor("#1B1A16"))
+            setTextColor(Color.parseColor("#1A1206"))
             typeface = ai.sam.app.car.SamType.title(ctx)
             setLineSpacing(0f, 1.15f)
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#F2C230")); cornerRadius = dp(12).toFloat() }
+            background = GradientDrawable().apply { setColor(Color.parseColor("#F58A3A")); cornerRadius = dp(12).toFloat() }
         }
         root.addView(line)
         record = Button(ctx, null, 0, R.style.SamButton_Accent).apply {

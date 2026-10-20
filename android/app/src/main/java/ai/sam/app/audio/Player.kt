@@ -40,12 +40,15 @@ class Player(context: Context) {
         }
 
         override fun flush() {
+            ai.sam.app.core.SamState.level.value = 0f
             track?.run { pause(); flush(); play() }
             framesWritten = 0
         }
 
         override fun write(pcm: ByteArray) {
             val t = track ?: return
+            // the pump thread writes at playback pace (write blocks while the buffer is full): close enough to what's heard
+            ai.sam.app.core.SamState.level.value = ai.sam.app.car.scene.Loudness.ofBytes(pcm)
             t.write(pcm, 0, pcm.size)
             framesWritten += pcm.size / 2
         }

@@ -48,6 +48,7 @@ class SamService : Service(), SamSocket.Listener {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val edgeDock by lazy { ai.sam.app.car.EdgeDock(this) }
     private lateinit var socket: SamSocket
     private lateinit var player: Player
     private lateinit var mic: MicLoop
@@ -58,7 +59,10 @@ class SamService : Service(), SamSocket.Listener {
     private val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
     private var locationManager: LocationManager? = null
     @Volatile private var lastLocation: Location? = null
-    private val locationListener = LocationListener { lastLocation = it; SamState.lastLocation = it }
+    private val locationListener = LocationListener {
+        lastLocation = it; SamState.lastLocation = it
+        SamState.speedKmh.value = if (it.hasSpeed()) it.speed * 3.6f else 0f
+    }
     private val callGuard = CallGuard()
     @Volatile private var onCall = false
     private lateinit var audioManager: AudioManager
@@ -119,6 +123,12 @@ class SamService : Service(), SamSocket.Listener {
         }
         scope.launch { SamState.chosen.collect { socket.send(PlaceChosen(it)) } }
         scope.launch { SamState.voiceRequests.collect { socket.send(VoiceSet(it.ifBlank { null })) } }
+        // over Maps and other apps: the edge dock, and Sam's face on it while he listens or talks
+        scope.launch {
+            kotlinx.coroutines.flow.combine(SamState.homeVisible, SamState.running, SamState.status, SamState.voice) { home, on, s, v ->
+                Triple(on && !home, s, v)
+            }.collect { (show, s, v) -> edgeDock.update(show, s, v) }
+        }
         SamState.running.value = true
         SamState.status.value = SamStatus.WAITING
         SamState.log("service started")
@@ -153,6 +163,11 @@ class SamService : Service(), SamSocket.Listener {
             }
         }
         showStatus()
+        when (SamState.status.value) {           // the driver's voice while Sam listens; quiet otherwise unless he speaks
+            SamStatus.LISTENING -> SamState.level.value = ai.sam.app.car.scene.Loudness.of(frame)
+            SamStatus.SPEAKING -> if (!player.isBusy) SamState.level.value = 0f
+            else -> if (SamState.level.value != 0f) SamState.level.value = 0f
+        }
     }
 
     @Volatile private var thinkingSince = 0L
@@ -286,6 +301,7 @@ class SamService : Service(), SamSocket.Listener {
     }
 
     override fun onDestroy() {
+        edgeDock.remove()
         if (SamState.running.value) {
             socket.send(TripEnd)
             socket.close()

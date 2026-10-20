@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sam's road-signage tokens (CarActivity), shared with settings: asphalt, reflective white, milestone yellow -->
+<!-- Sam's desktop tokens (CarActivity), shared with settings: plum glass, near-white text, Sam's orange -->
 <resources>
-    <color name="sam_bg">#17191B</color>
-    <color name="sam_panel">#202326</color>
-    <color name="sam_panel_2">#2D3136</color>
-    <color name="sam_ink">#1B1A16</color>
-    <color name="sam_dim">#A2A8AD</color>
-    <color name="sam_accent">#F2C230</color>
+    <color name="sam_bg">#140F17</color>
+    <color name="sam_panel">#E6191420</color>
+    <color name="sam_panel_2">#2A2232</color>
+    <color name="sam_ink">#1A0E08</color>
+    <color name="sam_dim">#C9BFC8</color>
+    <color name="sam_accent">#F58A3A</color>
     <color name="sam_sos">#E5484D</color>
 </resources>

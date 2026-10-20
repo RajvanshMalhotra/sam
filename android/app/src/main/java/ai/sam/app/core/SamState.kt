@@ -52,6 +52,12 @@ object SamState {
     val voiceRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** The last "suit up" briefing, shown on the car screen. */
     val briefing = MutableStateFlow<Briefing?>(null)
+    /** How loud whoever is talking is, 0..1 (Sam while he speaks, the driver while Sam listens): the screens show it. */
+    val level = MutableStateFlow(0f)
+    /** Sam's home screen is in front: the edge dock over other apps steps aside. */
+    val homeVisible = MutableStateFlow(false)
+    /** The car's speed from GPS, km/h; the windscreen's road moves at it. */
+    val speedKmh = MutableStateFlow(0f)
     /** Latest GPS fix while a trip runs, for the SOS message. */
     @Volatile var lastLocation: android.location.Location? = null
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)

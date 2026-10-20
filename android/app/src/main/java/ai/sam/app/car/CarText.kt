@@ -21,6 +21,58 @@ object CarText {
         }
     }
 
+    /** The line above Sam's subtitles: who is talking, or what Sam is doing, in words. */
+    fun speakerTag(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?): String = when {
+        !running -> ""
+        !connected -> "Reconnecting…"
+        muted -> "Muted: Sam isn't listening"
+        status == SamStatus.LISTENING -> "Listening…"
+        status == SamStatus.THINKING -> "Thinking…"
+        status == SamStatus.SPEAKING -> if (voice != null) "Sam, as $voice" else "Sam"
+        else -> "Say “Hey Sam”"
+    }
+
+    /** The top bar's state chip: Sam's state in a few words. */
+    fun topBarState(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?): String = when {
+        !running -> "Sam is off"
+        !connected -> "Reconnecting…"
+        muted -> "Muted"
+        status == SamStatus.LISTENING -> "Listening…"
+        status == SamStatus.THINKING -> "Thinking…"
+        status == SamStatus.SPEAKING -> if (voice != null) "Speaking as $voice" else "Speaking"
+        else -> "Sam is ready"
+    }
+
+    /** The title of Sam's notification: who is talking. */
+    fun bannerTitle(status: SamStatus, voice: String?): String = when (status) {
+        SamStatus.LISTENING -> "Listening…"
+        SamStatus.THINKING -> "Thinking…"
+        else -> if (voice != null) "Sam, as $voice" else "Sam"
+    }
+
+    /** "350 m", "3.4 km", "11 km": a decimal only where it still helps */
+    fun distance(km: Double): String = when {
+        km < 1 -> "${maxOf(50, (km * 1000).toInt() / 50 * 50)} m"
+        km < 10 -> "%.1f km".format(km)
+        else -> "${kotlin.math.round(km).toInt()} km"
+    }
+
+    /** Under the subtitles: what tapping Sam does right now. */
+    fun podHint(status: SamStatus, muted: Boolean, running: Boolean): String = when {
+        !running -> ""
+        muted -> "Tap Sam to unmute and talk"
+        status == SamStatus.SPEAKING -> "Tap Sam to interrupt"
+        status == SamStatus.WAITING -> "Tap Sam, or say “Hey Sam”"
+        else -> ""
+    }
+
+    /** "km · ★ 4.5 · Open now" on one line of a found place. */
+    fun placeFacts(p: PlaceCard): String = listOfNotNull(
+        p.km?.let { if (it < 1) "${maxOf(50, (it * 1000).toInt() / 50 * 50)} m" else "%.1f km".format(it).replace(".0 km", " km") },
+        p.rating?.let { "★ %.1f".format(it) },
+        when (p.openNow) { true -> "Open now"; false -> "Closed"; null -> null },
+    ).joinToString("   ")
+
     /** The big figure on a kilometre stone and its unit: ("48", "km"), ("350", "m"); null when the distance is unknown. */
     fun stoneDistance(km: Double?): Pair<String, String>? = when {
         km == null -> null

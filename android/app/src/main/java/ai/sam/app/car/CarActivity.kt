@@ -1,20 +1,32 @@
 package ai.sam.app.car
 
+/*
+ * THESIS: Sam's screen is a calm desktop, like Ubuntu's or a Mac's: a wallpaper, a slim top bar, a dock that hides
+ *   until you tap, and Sam talking through notifications that drop in and leave. The driver lives in Maps; this is
+ *   home, and the same dock follows them over Maps behind a handle on the screen's edge.
+ * OWN-WORLD: folded-silk wallpaper, ember to aubergine by day and plum to ink by night (by the real sun); dark plum
+ *   glass surfaces (top bar, dock, notifications) opaque enough to read on any wallpaper; the Ubuntu face; Sam's warm
+ *   orange for his voice, cool blue for the driver's.
+ * FIRST VIEWPORT: the wallpaper, almost alone. Top bar: Sam's state on the left, the date and time centred, mute, SOS
+ *   and settings on the right. Dock hidden at the left edge; a tap anywhere brings it. Sam's notification drops below
+ *   the top bar while he listens, thinks or speaks.
+ * Signature: inside Sam's notification a level line follows the voice: blue while you talk, orange while he does.
+ */
+
 import ai.sam.app.MainActivity
 import ai.sam.app.R
 import ai.sam.app.TripStarter
+import ai.sam.app.car.scene.SunClock
 import ai.sam.app.core.SamState
 import ai.sam.app.core.SamStatus
 import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.net.Briefing
 import ai.sam.app.net.NavPoint
 import ai.sam.app.net.Navigate
-import ai.sam.app.net.PhoneAction
 import ai.sam.app.net.PlaceCard
-import ai.sam.app.phone.PhoneActions
+import ai.sam.app.net.Places
 import ai.sam.app.safety.Sos
 import android.Manifest
-import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -26,15 +38,15 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.widget.HorizontalScrollView
-import android.widget.ImageButton
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -45,6 +57,7 @@ import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -52,39 +65,41 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Sam's app. In a car with no screen, the phone on its mount is the whole interface; on an aftermarket Android stereo
- * it's the same screen, wider. Read at arm's length in glare and at night, so: one status line in big type, what Sam
- * said, what he found as kilometre stones to tap, and one big Talk button where the thumb reaches. The visual
- * language is Indian road signage: places are milestones (yellow cap, white stone, the km big), the trip briefing is
- * a green direction board. Upright, it stacks; sideways or on a stereo, Sam on the left and what he found on the right.
- */
+/** Sam's home: on a phone on its mount in a car with no screen, and on an aftermarket Android stereo. */
 class CarActivity : AppCompatActivity() {
-    private lateinit var lamp: View
-    private lateinit var statusText: TextView
-    private lateinit var voiceChip: TextView
-    private lateinit var heardText: TextView
-    private lateinit var saidText: TextView
+    private lateinit var wallpaper: ImageView
+    private lateinit var dock: Dock
+    private lateinit var stateDot: View
+    private lateinit var stateText: TextView
+    private lateinit var clock: TextView
+    private lateinit var mute: ImageView
+    private lateinit var banner: LinearLayout
+    private lateinit var bannerFace: SamPod
+    private lateinit var bannerTitle: TextView
+    private lateinit var level: View
+    private lateinit var levelTrack: FrameLayout
+    private lateinit var bannerBody: TextView
+    private lateinit var bannerExtra: LinearLayout
     private lateinit var actionRow: LinearLayout
     private lateinit var actionText: TextView
-    private lateinit var talk: LinearLayout
-    private lateinit var talkIcon: ImageView
-    private lateinit var talkText: TextView
-    private lateinit var connection: TextView
-    private lateinit var clock: TextView
-    private lateinit var foundTitle: TextView
-    private lateinit var foundBox: LinearLayout
-    private lateinit var song: TextView
-    private lateinit var playPause: ImageButton
-    private lateinit var mute: TextView
-    private lateinit var trip: TextView
-    private val modeButtons = mutableMapOf<String, TextView>()
-    private var pulse: ValueAnimator? = null
-    private var choosing: String? = null          // the stone tapped, until Maps opens
-    private var wide = true
-    private var compact = false
-
+    private lateinit var closeRow: TextView
+    private lateinit var welcome: LinearLayout
+    private lateinit var startButton: TextView
+    private lateinit var hint: TextView
+    private var dockShown = false
+    private var bigClock: View? = null
+    private var dockTimer: Job? = null
+    private var bannerTimer: Job? = null
+    private var bannerUp = false
+    private var night: Boolean? = null
+    private var cardKey: Any? = null
+    private var dismissedKey: Any? = null
+    private var choosing: String? = null           // the place tapped, until Maps opens
+    private var debugSun: Double? = null
+    private var wide = false
+    private val motion get() = ValueAnimator.areAnimatorsEnabled()
     private val prefs by lazy { getSharedPreferences("sam", MODE_PRIVATE) }
+
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (TripStarter.ready(this)) TripStarter.start(this) else openSettings()
     }
@@ -93,17 +108,17 @@ class CarActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.attributes = window.attributes.apply {     // the asphalt runs under a camera notch too
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        window.attributes = window.attributes.apply {      // the wallpaper runs under a camera cutout on any edge
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        val c = resources.configuration
-        wide = c.screenWidthDp > c.screenHeightDp
-        compact = c.screenHeightDp < 480          // a phone on its side: everything must fit in ~360 dp
+        wide = resources.configuration.let { it.screenWidthDp > it.screenHeightDp }
         setContentView(build())
+        readDebugSun(intent)
         if (savedInstanceState == null && prefs.getString("token", "").isNullOrBlank()) openSettings()   // first run
 
         lifecycleScope.launch {
@@ -113,222 +128,235 @@ class CarActivity : AppCompatActivity() {
                         s, m, r, k, v -> listOf(s, m, r, k, v)
                     }.collect { (s, m, r, k, v) -> showStatus(s as SamStatus, m as Boolean, r as Boolean, k as Boolean, v as String?) }
                 }
-                launch { SamState.heard.collect { heardText.text = if (it.isBlank()) "" else "You said: $it" } }
-                launch { SamState.said.collect { if (SamState.running.value) saidText.text = it } }
+                launch { SamState.said.collect { showWords() } }
+                launch { SamState.heard.collect { showWords() } }
                 launch {
                     SamState.lastAction.collect {
                         actionText.text = it
                         actionRow.visibility = if (it.isBlank()) View.GONE else View.VISIBLE
-                        if (it.startsWith("Route to")) { choosing = null; showFound() }
+                        if (it.startsWith("Route to")) choosing = null
                     }
                 }
-                launch { SamState.places.collect { showFound() } }
-                launch { SamState.briefing.collect { showFound() } }
+                launch { combine(SamState.places, SamState.briefing) { p, b -> p to b }.collect { (p, b) -> showCard(p, b) } }
+                launch { SamState.level.collect(::showLevel) }
                 launch {
-                    combine(SamState.voice, SamState.voices, SamState.running) { v, all, r -> Triple(v, all, r) }
-                        .collect { (v, all, r) ->
-                            voiceChip.text = CarText.voiceLabel(v)
-                            voiceChip.contentDescription = "${CarText.voiceLabel(v)}. Double tap to change voice."
-                            voiceChip.visibility = if (r && all.isNotEmpty()) View.VISIBLE else View.GONE
-                        }
-                }
-                launch { SamState.nowPlaying.collect(::showSong) }
-                launch { SamState.mode.collect(::showMode) }
-                launch {
-                    val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-                    while (true) { clock.text = fmt.format(Date()); delay(15_000) }
+                    val fmt = SimpleDateFormat("EEE d MMM   HH:mm", Locale.getDefault())
+                    while (true) { clock.text = fmt.format(Date()); updateWallpaper(); delay(20_000) }
                 }
             }
         }
     }
+
+    override fun onStart() { super.onStart(); SamState.homeVisible.value = true }
+
+    /** Back from Maps the system bars come back with us: hide them again so the top bar is the only one. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+    }
+    override fun onStop() { SamState.homeVisible.value = false; super.onStop() }
 
     override fun onResume() {
         super.onResume()
-        showStatus(SamState.status.value, SamState.muted.value, SamState.running.value, SamState.connected.value,
-            SamState.voice.value)   // back from settings: "Set up Sam" may now be "Start Sam"
+        dock.render()                                  // apps may have been added or removed meanwhile
+        updateWallpaper()
+        showStatus(SamState.status.value, SamState.muted.value, SamState.running.value, SamState.connected.value, SamState.voice.value)
     }
 
-    // ---- what it shows -------------------------------------------------------------------------------------
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readDebugSun(intent); updateWallpaper()
+    }
+
+    /** Debug builds only: `--ef debug_sun <degrees>` fixes the sun's height, to see day and night on an emulator. */
+    private fun readDebugSun(intent: Intent?) {
+        if (ai.sam.app.BuildConfig.DEBUG && intent?.hasExtra("debug_sun") == true) debugSun = intent.getFloatExtra("debug_sun", 20f).toDouble()
+    }
+
+    /** Day or night wallpaper by the real sun where the car is; a slow crossfade when it changes. */
+    private fun updateWallpaper() {
+        val loc = SamState.lastLocation
+        val elevation = debugSun ?: SunClock.at(loc?.latitude ?: 12.97, loc?.longitude ?: 77.59, System.currentTimeMillis()).elevation
+        val isNight = elevation < -4
+        if (isNight == night) return
+        val first = night == null
+        night = isNight
+        val res = if (isNight) R.drawable.wallpaper_night else R.drawable.wallpaper_day
+        if (first || !motion) { wallpaper.setImageResource(res); return }
+        wallpaper.animate().alpha(0f).setDuration(400).withEndAction {
+            wallpaper.setImageResource(res); wallpaper.animate().alpha(1f).setDuration(900).start()
+        }.start()
+    }
+
+    // ---- the top bar and Sam's notification ----------------------------------------------------------------
 
     private fun showStatus(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?) {
-        val shown = if (running) status else SamStatus.OFF
-        statusText.text = CarText.status(shown, muted, connected, voice)
-        connection.text = CarText.connection(running, connected)
-        connection.visibility = if (running) View.VISIBLE else View.GONE    // off, the status line already says so
-        val lit = when {
-            !running || !connected || muted -> KERB
-            status == SamStatus.LISTENING -> CAP
-            status == SamStatus.SPEAKING -> GO
-            status == SamStatus.THINKING -> REFLECT
-            else -> DIM
-        }
-        (lamp.background as GradientDrawable).setColor(lit)
-
-        val setUp = !prefs.getString("token", "").isNullOrBlank()
-        talkText.text = if (!running && !setUp) "Set up Sam" else CarText.talkLabel(status, muted, running)
-        talkIcon.setImageResource(when {
-            !running -> R.drawable.ic_play
-            status == SamStatus.SPEAKING -> R.drawable.ic_stop
-            muted -> R.drawable.ic_mic_off
-            else -> R.drawable.ic_mic
+        stateText.text = CarText.topBarState(status, muted, running, connected, voice)
+        (stateDot.background as GradientDrawable).setColor(when {
+            !running || !connected -> OFF
+            muted -> MUTED
+            status == SamStatus.LISTENING -> COOL
+            status == SamStatus.SPEAKING -> WARM
+            status == SamStatus.THINKING -> Color.WHITE
+            else -> READY
         })
-        val listening = running && status == SamStatus.LISTENING && !muted
-        talk.isEnabled = !listening && (connected || !running)
-        talk.alpha = if (talk.isEnabled) 1f else 0.6f
-        talk.contentDescription = talkText.text
-
-        // off, starting Sam is the one thing to do: no mute for a mic that isn't on, no trip to end
-        trip.visibility = if (running) View.VISIBLE else View.GONE
         mute.visibility = if (running) View.VISIBLE else View.GONE
-        if (!running) saidText.text = OFF_NOTE else if (saidText.text == OFF_NOTE) saidText.text = SamState.said.value
-        mute.text = if (muted) "Unmute" else "Mute"
-        mute.background = pill(if (muted) CAP else KERB)
-        mute.setTextColor(if (muted) INK else REFLECT)
-        modeButtons.values.forEach { it.isEnabled = running; it.alpha = if (running) 1f else 0.45f }
+        mute.setImageResource(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic)
+        mute.contentDescription = if (muted) "Unmute Sam" else "Mute Sam"
+        (mute.background as GradientDrawable).setColor(if (muted) WARM else CHIP)
+        mute.imageTintList = ColorStateList.valueOf(if (muted) INK else TEXT)
+        bannerFace.status = if (running) status else SamStatus.OFF
+        bannerFace.voiceName = voice
+        dock.sam.status = if (running) status else SamStatus.OFF
+        dock.sam.voiceName = voice
+        dock.sam.contentDescription = if (running) "Talk to Sam" else "Start Sam"
+        val setUp = !prefs.getString("token", "").isNullOrBlank()
+        startButton.text = if (setUp) "Start Sam" else "Set up Sam"
+        welcome.visibility = if (running) View.GONE else View.VISIBLE
+        bannerTitle.text = CarText.bannerTitle(status, voice)
+        if (running && status != SamStatus.WAITING && status != SamStatus.OFF) showBanner() else scheduleBannerHide()
+        showWords()
+        showHint()
+    }
 
-        // the lamp breathes only while Sam listens: the one moment the driver needs to know he's being heard
-        pulse?.cancel()
-        lamp.alpha = 1f
-        if (listening && connected && ValueAnimator.areAnimatorsEnabled()) {
-            pulse = ObjectAnimator.ofFloat(lamp, View.ALPHA, 1f, 0.35f).apply {
-                duration = 560; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
-            }
+    private fun showWords() {
+        val status = SamState.status.value
+        bannerBody.text = when (status) {
+            SamStatus.LISTENING -> ""
+            SamStatus.THINKING -> SamState.heard.value.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: ""
+            else -> SamState.said.value
+        }
+        bannerBody.setTextColor(if (status == SamStatus.THINKING) TEXT_DIM else TEXT)
+        bannerBody.visibility = if (bannerBody.text.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    private fun showLevel(v: Float) {
+        val listening = SamState.status.value == SamStatus.LISTENING
+        val speaking = SamState.status.value == SamStatus.SPEAKING
+        levelTrack.visibility = if (listening || speaking) View.VISIBLE else View.GONE
+        (level.background as GradientDrawable).setColor(if (listening) COOL else WARM)
+        val full = levelTrack.width
+        if (full > 0) {
+            val w = (full * (0.06f + 0.94f * v)).toInt()
+            level.layoutParams = (level.layoutParams as FrameLayout.LayoutParams).apply { width = w; gravity = Gravity.CENTER_HORIZONTAL }
+            level.requestLayout()
         }
     }
 
-    /** What came last: a briefing (the board) or a search's places (the stones). The service keeps only the newest. */
-    private fun showFound() {
-        foundBox.removeAllViews()
-        val brief = SamState.briefing.value
-        val found = SamState.places.value
+    private fun showBanner() {
+        bannerTimer?.cancel()
+        if (bannerUp) return
+        bannerUp = true
+        banner.visibility = View.VISIBLE
+        bigClock?.animate()?.alpha(0f)?.setDuration(if (motion) 180 else 0)?.start()   // Sam's words, not the time behind them
+        showHint()
+        if (motion) {
+            banner.translationY = -dp(40f); banner.alpha = 0f
+            banner.animate().translationY(0f).alpha(1f).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
+        }
+    }
+
+    /** Sam's notification leaves on its own after he's done, unless it holds something to tap. */
+    private fun scheduleBannerHide() {
+        bannerTimer?.cancel()
+        if (!bannerUp) return
+        bannerTimer = lifecycleScope.launch {
+            delay(if (cardKey != null && cardKey != dismissedKey) 90_000 else 9_000)
+            hideBanner()
+        }
+    }
+
+    private fun hideBanner() {
+        if (!bannerUp) return
+        bannerUp = false
+        if (motion) banner.animate().translationY(-dp(30f)).alpha(0f).setDuration(220).withEndAction { banner.visibility = View.GONE; showHint() }.start()
+        else { banner.visibility = View.GONE; showHint() }
+        bigClock?.animate()?.alpha(1f)?.setDuration(if (motion) 300 else 0)?.start()
+    }
+
+    /** One quiet line at the foot of an empty desktop. */
+    private fun showHint() {
+        val idle = SamState.running.value && !bannerUp && !dockShown
+        hint.animate().alpha(if (idle) 1f else 0f).setDuration(if (motion) 300 else 0).start()
+    }
+
+    /** What Sam found, inside his notification: the briefing, or the places, each one tap to go. */
+    private fun showCard(found: Places?, brief: Briefing?) {
+        val key: Any? = brief ?: found?.takeIf { it.places.isNotEmpty() }
+        if (key == cardKey && bannerExtra.childCount > 0) return
+        cardKey = key
+        bannerExtra.removeAllViews()
         when {
-            brief != null -> {
-                foundTitle.text = "Mission briefing"
-                foundBox.addView(board(brief))
-                brief.stop?.let {
-                    foundBox.addView(text("A stop on the way", 15f, DIM, SamType.label(this)).apply { setPadding(0, dp(14), 0, dp(8)) })
-                    foundBox.addView(stones(listOf(it)))
-                }
-            }
+            brief != null -> briefing(brief)
             found != null && found.places.isNotEmpty() -> {
-                foundTitle.text = CarText.placesTitle(found.title, found.places.size)
-                foundBox.addView(stones(found.places))
-            }
-            else -> {
-                foundTitle.text = "Try saying"
-                for (line in CarText.TRY) foundBox.addView(text(line, 17f, REFLECT, SamType.body(this)).apply {
-                    setPadding(0, dp(6), 0, dp(6))
-                })
+                found.places.take(3).forEach { bannerExtra.addView(placeRow(it, "Go"), rowParams()) }
             }
         }
+        val has = bannerExtra.childCount > 0
+        bannerExtra.visibility = if (has) View.VISIBLE else View.GONE
+        closeRow.visibility = if (has) View.VISIBLE else View.GONE
+        if (has) { dismissedKey = null; showBanner(); scheduleBannerHide() }
     }
 
-    private fun showSong(s: ai.sam.app.core.Song?) {
-        song.text = s?.let { it.title + if (it.artist.isNotBlank()) ", ${it.artist}" else "" } ?: "Nothing playing"
-        val playing = s?.playing == true
-        playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        playPause.contentDescription = if (playing) "Pause music" else "Play music"
-    }
-
-    private fun showMode(mode: String) = modeButtons.forEach { (m, b) ->
-        val on = m == mode
-        b.background = if (on) pill(REFLECT) else null
-        b.setTextColor(if (on) ASPHALT else DIM)
-        b.isSelected = on
-    }
-
-    // ---- road signage ---------------------------------------------------------------------------------------
-
-    /** The green direction board: where, how far, how long, the weather there. */
-    private fun board(b: Briefing): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply { setColor(BOARD); cornerRadius = dp(10).toFloat(); setStroke(dp(3), REFLECT) }
-        setPadding(dp(18), dp(14), dp(18), dp(16))
+    private fun briefing(b: Briefing) {
         if (b.destination == null) {
-            addView(text("Where to?", 30f, REFLECT, SamType.headline(context)))
-            addView(text("Trip mode is on. Tell Sam where you're headed.", 16f, REFLECT, SamType.body(context)).apply {
-                setPadding(0, dp(6), 0, 0)
-            })
-            return@apply
+            bannerExtra.addView(text("Trip mode is on. Tell Sam where you're headed.", 16f, TEXT_DIM, SamType.body(this)))
+            return
         }
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_directions); imageTintList = ColorStateList.valueOf(REFLECT) },
-                LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) })
-            addView(text(b.destination, 30f, REFLECT, SamType.headline(context)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+        bannerExtra.addView(LinearLayout(this).apply {
+            gravity = Gravity.BOTTOM
+            addView(text(b.destination, 26f, TEXT, SamType.headline(context)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            b.km?.let { addView(text("$it km", 30f, REFLECT, SamType.number(context)).apply { setPadding(dp(10), 0, 0, 0) }) }
+            b.km?.let { addView(text("$it km", 22f, WARM, SamType.number(context))) }
         })
-        b.etaMinutes?.let {
-            addView(text("About ${CarText.duration(it)} to go", 17f, REFLECT, SamType.label(context)).apply {
-                setPadding(dp(40), dp(6), 0, 0)
-            })
-        }
-        b.weather?.let { w ->
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(ImageView(context).apply { setImageResource(R.drawable.ic_cloud); imageTintList = ColorStateList.valueOf(REFLECT) },
-                    LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
-                addView(text("There now: ${w.replace(" · ", ", ")}", 16f, REFLECT, SamType.body(context)))
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10); marginStart = dp(40) })
-        }
+        val facts = listOfNotNull(b.etaMinutes?.let { "About ${CarText.duration(it)} to go" }, b.weather?.let { "There now: ${it.replace(" · ", ", ")}" })
+        for (f in facts) bannerExtra.addView(text(f, 15f, TEXT_DIM, SamType.body(this)).apply { setPadding(0, dp(4), 0, 0) })
+        b.stop?.let { bannerExtra.addView(placeRow(it, "Stop here"), rowParams()) }
     }
 
-    /** Places as a row of kilometre stones, to swipe and tap. */
-    private fun stones(places: List<PlaceCard>): View = HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(LinearLayout(context).apply {
-            places.forEach { addView(stone(it), LinearLayout.LayoutParams(dp(if (compact) 128 else 144), WRAP_CONTENT).apply { marginEnd = dp(12) }) }
-        })
-    }
+    private fun rowParams() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
 
-    private fun stone(p: PlaceCard): View = LinearLayout(this).apply {
+    private fun placeRow(p: PlaceCard, verb: String): View = LinearLayout(this).apply {
         val picked = choosing == p.placeId
-        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(ROW, 14)
+        setPadding(dp(14), dp(8), dp(8), dp(8))
         isClickable = true; isFocusable = true
-        val d = CarText.stoneDistance(p.km)
-        contentDescription = p.name + (d?.let { ", ${it.first} ${it.second}" } ?: "") + ". Double tap to go."
-        val r = dp(if (compact) 64 else 72).toFloat()
-        // the yellow cap: rounded like a milestone's head, the place's name on it
-        addView(text(p.name, 15f, INK, SamType.title(context)).apply {
-            maxLines = 3; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(CAP); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
-            setPadding(dp(12), dp(if (compact) 14 else 22), dp(12), dp(if (compact) 6 else 10))
-            minHeight = dp(if (compact) 64 else 96)
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        // the white stone: the distance, big, then what helps choose
+        contentDescription = "${p.name}. ${CarText.placeFacts(p).replace("★", "rated")}. Double tap: ${verb.lowercase()}."
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            val b = dp(6).toFloat()
-            background = GradientDrawable().apply { setColor(STONE); cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, b, b, b, b) }
-            setPadding(dp(10), dp(if (compact) 4 else 10), dp(10), dp(if (compact) 8 else 14))
-            if (d != null) addView(LinearLayout(context).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                addView(text(d.first, if (compact) 30f else 40f, INK, SamType.number(context)))
-                addView(text(" ${d.second}", 17f, INK, SamType.label(context)).apply { setPadding(0, 0, 0, dp(5)) })
-            })
-            val facts = if (picked) listOf("Starting…") else CarText.stoneFacts(p)
-            for (f in facts) addView(text(f, 15f, INK_SOFT, SamType.label(context)).apply { setPadding(0, dp(3), 0, 0) })
-            if (d == null && facts.isEmpty()) addView(text("Tap to go", 15f, INK_SOFT, SamType.label(context)))
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        if (picked) foreground = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(8).toFloat(); setStroke(dp(4), GO) }
+            addView(text(p.name, 17f, TEXT, SamType.title(context)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            addView(facts(p))
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(pill(if (picked) "Starting…" else verb, WARM, INK) { choose(p) }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(10) })
         setOnClickListener { choose(p) }
+    }
+
+    /** "10.7 km  ★ 4.5  Open now", with a drawn star. */
+    private fun facts(p: PlaceCard): View = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        p.km?.let { addView(text(CarText.distance(it), 14f, TEXT_DIM, SamType.body(context)).apply { setPadding(0, 0, dp(12), 0) }) }
+        p.rating?.let {
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_star); imageTintList = ColorStateList.valueOf(WARM) },
+                LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(3) })
+            addView(text("%.1f".format(it), 14f, TEXT_DIM, SamType.body(context)).apply { setPadding(0, 0, dp(12), 0) })
+        }
+        when (p.openNow) { true -> "Open now"; false -> "Closed"; null -> null }?.let { addView(text(it, 14f, TEXT_DIM, SamType.body(context))) }
     }
 
     // ---- what it does --------------------------------------------------------------------------------------
 
     private fun choose(p: PlaceCard) {
         if (SamState.running.value && SamState.connected.value) {
-            choosing = p.placeId                   // shown as "Starting…" until Maps opens: nothing is claimed early
-            SamState.chosen.tryEmit(p.placeId)     // the server starts the route, so Sam knows where they're going
-            showFound()
+            choosing = p.placeId                    // "Starting…" until Maps opens: nothing is claimed early
+            SamState.chosen.tryEmit(p.placeId)
+            cardKey = null; showCard(SamState.places.value, SamState.briefing.value)
         } else {
             MapsLauncher.launch(this, Navigate(NavPoint(p.lat, p.lng, p.name), emptyList()))
         }
     }
 
-    private fun startOrTalk() {
+    private fun talkOrStart() {
         if (SamState.running.value) SamState.talk.set(true) else startTrip()
     }
 
@@ -342,237 +370,203 @@ class CarActivity : AppCompatActivity() {
 
     private fun openSettings() = startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_FROM_CAR, true))
 
-    private fun media(action: String) = PhoneActions.run(this, PhoneAction(action = action))
+    /** A tap on the desktop shows the dock; it slides away again after a few quiet seconds. */
+    private fun toggleDock(show: Boolean = !dockShown) {
+        dockTimer?.cancel()
+        dockShown = show
+        val hidden = -(dock.width + dp(24)).toFloat()
+        dock.animate().translationX(if (show) 0f else hidden).alpha(if (show) 1f else 0f)
+            .setDuration(if (motion) (if (show) 240L else 200L) else 0L).setInterpolator(DecelerateInterpolator(2f)).start()
+        dock.importantForAccessibility = if (show) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (show) dockTimer = lifecycleScope.launch { delay(6_000); toggleDock(false) }
+        showHint()
+    }
 
     // ---- layout --------------------------------------------------------------------------------------------
 
     private fun build(): View {
-        // header: the name, whether the server is there, the mode, the time, settings
-        connection = text("Off", 15f, DIM, SamType.body(this))
-        clock = text("", 18f, REFLECT, SamType.label(this))
-        val modes = LinearLayout(this).apply {
-            background = pill(KERB)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            for ((m, label) in listOf("simple" to "Simple", "trip" to "Trip", "date" to "Date")) {
-                val b = text(label, 15f, DIM, SamType.label(context)).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(dp(if (compact) 10 else 13), 0, dp(if (compact) 10 else 13), 0)
-                    contentDescription = "$label mode"
-                    isClickable = true
-                    setOnClickListener { if (SamState.running.value) SamState.modeRequests.tryEmit(m) }
-                }
-                modeButtons[m] = b
-                addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)))
-            }
-        }
-        val settings = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_settings)
-            imageTintList = ColorStateList.valueOf(REFLECT)
-            background = null
-            contentDescription = "Settings: connection, voices, SOS contacts"
-            setOnClickListener { openSettings() }
-        }
-        val header = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(text("Sam", 26f, REFLECT, SamType.headline(context)))
-                addView(connection)
-            })
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(modes)
-            if (wide) addView(clock, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
-            addView(settings, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
-        }
-
-        // Sam: his status in big words, whose voice, what you said, what he said, what he did
-        lamp = View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(KERB) }
+        wallpaper = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        statusText = text("", if (compact) 28f else 38f, REFLECT, SamType.headline(this)).apply {
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        voiceChip = text("", 15f, CAP, SamType.label(this)).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setStroke(dp(2), CAP) }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            visibility = View.GONE
+
+        // the top bar: Sam's state, the date and time, mute, SOS and settings
+        stateDot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(OFF) } }
+        stateText = text("Sam is off", 15f, TEXT, SamType.label(this)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val state = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(CHIP, 20)
+            setPadding(dp(14), 0, dp(16), 0)
             isClickable = true; isFocusable = true
-            setOnClickListener {     // Sam's own → each voice they added → back
-                SamState.voiceRequests.tryEmit(CarText.nextVoice(SamState.voice.value, SamState.voices.value))
-            }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            addView(stateDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) })
+            addView(stateText)
+            setOnClickListener { talkOrStart() }
         }
-        heardText = text("", 16f, DIM, SamType.body(this)).apply { maxLines = if (compact) 1 else 2; ellipsize = TextUtils.TruncateAt.END }
-        if (compact) heardText.visibility = View.GONE        // sideways, the answer matters more than the echo
-        saidText = text("", 26f, REFLECT, SamType.body(this)).apply {
-            setLineSpacing(0f, 1.12f)     // Devanagari's marks need some room
-            // the whole answer, shrinking to fit the space there is rather than cut mid-line
-            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 14, if (compact) 24 else 30, 1, TypedValue.COMPLEX_UNIT_SP)
+        clock = text("", 15f, TEXT, SamType.label(this)).apply { gravity = Gravity.CENTER }
+        mute = ImageView(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(CHIP) }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            isClickable = true; isFocusable = true
+            setOnClickListener { SamState.muted.value = !SamState.muted.value }
         }
-        actionText = text("", 16f, GO, SamType.label(this)).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        val sos = pill("SOS", SOS, Color.WHITE) { Sos.trigger(this, "car screen") }.apply {
+            typeface = SamType.headline(this@CarActivity)
+            contentDescription = "SOS: a countdown you can cancel, then your emergency contacts are alerted"
+        }
+        val gear = ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            imageTintList = ColorStateList.valueOf(TEXT)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(CHIP) }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = "Settings: voices, connection, SOS contacts"
+            isClickable = true; isFocusable = true
+            setOnClickListener { openSettings() }
+        }
+        val topBar = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(BAR, 0x00000000))
+            setPadding(dp(12), dp(10), dp(12), dp(18))
+            addView(state, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+            addView(clock, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.CENTER).apply { if (!wide) topMargin = 0 })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(mute, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(sos, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
+                addView(gear, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+            }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+        if (!wide) clock.visibility = View.GONE    // upright the bar has no room in the middle: the time sits on the wallpaper
+        val bigTime = text("", 64f, TEXT, SamType.body(this)).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+        val bigDate = text("", 17f, TEXT, SamType.label(this)).apply { gravity = Gravity.CENTER }
+        val clockUpright = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(bigTime); addView(bigDate)
+        }
+        bigClock = clockUpright
+
+        // Sam's notification, dropping from the top bar
+        bannerFace = SamPod(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        bannerTitle = text("Sam", 15f, TEXT_DIM, SamType.label(this))
+        level = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(WARM) } }
+        levelTrack = FrameLayout(this).apply {
+            visibility = View.GONE
+            addView(level, FrameLayout.LayoutParams(dp(12), dp(3), Gravity.CENTER_HORIZONTAL))
+        }
+        bannerBody = text("", 20f, TEXT, SamType.subtitle(this)).apply {
+            setLineSpacing(0f, 1.15f)
+            maxLines = 5; ellipsize = TextUtils.TruncateAt.END
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 15, 21, 1, TypedValue.COMPLEX_UNIT_SP)
+        }
+        bannerExtra = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        actionText = text("", 14f, GO, SamType.label(this)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         actionRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_check); imageTintList = ColorStateList.valueOf(GO) },
-                LinearLayout.LayoutParams(dp(22), dp(22)))
-            addView(actionText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+                LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
+            addView(actionText)
         }
-        val statusRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(lamp, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(12) })
-            addView(statusText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            if (compact) addView(voiceChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
-        }
-        val sam = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(statusRow)
-            // a short screen keeps the chip on the status line, so the answer keeps its room
-            if (!compact) addView(voiceChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-            addView(heardText, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-            addView(saidText, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(if (compact) 6 else 12) })
-            addView(actionRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-        }
-
-        // what Sam found: stones, the board, or what to try
-        foundTitle = text("Try saying", 16f, DIM, SamType.label(this))
-        foundBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val found = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(foundTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) })
-            addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(foundBox) },
-                LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        }
-
-        // the one big button
-        talkIcon = ImageView(this).apply { imageTintList = ColorStateList.valueOf(INK) }
-        talkText = text("Start Sam", if (compact) 21f else 24f, INK, SamType.label(this))
-        talk = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(CAP); cornerRadius = dp(18).toFloat() }
+        closeRow = text("Close", 15f, TEXT_DIM, SamType.label(this)).apply {
+            gravity = Gravity.CENTER; minHeight = dp(48); visibility = View.GONE
             isClickable = true; isFocusable = true
-            addView(talkIcon, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
-            addView(talkText)
-            setOnClickListener { startOrTalk() }
+            setOnClickListener { dismissedKey = cardKey; hideBanner() }
         }
-
-        // the car's controls: music, mute, the trip, SOS
-        song = text("", 16f, REFLECT, SamType.body(this)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        playPause = iconButton(R.drawable.ic_play, "Play music") {
-            media(if (SamState.nowPlaying.value?.playing == true) "pause" else "resume")
-        }
-        mute = text("Mute", 16f, REFLECT, SamType.label(this)).apply {
-            gravity = Gravity.CENTER; background = pill(KERB); setPadding(dp(16), 0, dp(16), 0)
-            isClickable = true
-            contentDescription = "Mute: Sam stops listening"
-            setOnClickListener { SamState.muted.value = !SamState.muted.value }
-        }
-        trip = text("End trip", 16f, REFLECT, SamType.label(this)).apply {
-            gravity = Gravity.CENTER; background = pill(KERB); setPadding(dp(16), 0, dp(16), 0)
-            isClickable = true
-            setOnClickListener { TripStarter.stop(this@CarActivity) }
-        }
-        val sos = text("SOS", 22f, REFLECT, SamType.headline(this)).apply {
-            gravity = Gravity.CENTER; background = pill(SOS)
-            isClickable = true
-            contentDescription = "SOS: starts a countdown you can cancel, then alerts your emergency contacts"
-            setOnClickListener { Sos.trigger(this@CarActivity, "car screen") }
-        }
-        val key = { LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(4) } }
-        val music = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_music); imageTintList = ColorStateList.valueOf(DIM) },
-                LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) })
-            addView(song, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(iconButton(R.drawable.ic_prev, "Previous song") { media("previous") }, key())
-            addView(playPause, key())
-            addView(iconButton(R.drawable.ic_next, "Next song") { media("next") }, key())
-        }
-
-        val talkHeight = dp(if (compact) 60 else 76)
-        return LinearLayout(this).apply {
+        banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ASPHALT)
-            val pad = dp(if (compact) 12 else 18)
-            setPadding(pad, pad, pad, pad)
-            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(if (compact) 8 else 18) })
-            if (wide) {     // sideways phone or stereo: Sam and Talk on the left, what he found on the right
+            background = rounded(SURFACE, 22)
+            elevation = dp(14f)
+            setPadding(dp(16), dp(14), dp(16), dp(4))
+            visibility = View.GONE
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(bannerFace, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
                 addView(LinearLayout(context).apply {
-                    addView(LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(sam, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                        addView(talk, LinearLayout.LayoutParams(MATCH_PARENT, talkHeight).apply { topMargin = dp(12) })
-                    }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-                    addView(found, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(24) })
-                }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                addView(LinearLayout(context).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(SHOULDER, 18)
-                    setPadding(dp(16), dp(6), dp(6), dp(6))
-                    addView(music, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                    addView(mute, LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { marginStart = dp(12) })
-                    addView(trip, LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { marginStart = dp(8) })
-                    addView(sos, LinearLayout.LayoutParams(dp(84), dp(52)).apply { marginStart = dp(8) })
-                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (compact) 8 else 12) })
-            } else {        // upright on the mount: read top to bottom, Talk and SOS low, where the thumb is
-                // what Sam said and what he found share the height: a briefing never pushes his answer off the screen
-                addView(sam, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                addView(found, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(14) })
-                addView(talk, LinearLayout.LayoutParams(MATCH_PARENT, talkHeight).apply { topMargin = dp(18) })
-                addView(LinearLayout(context).apply {    // gaps sit after mute and the trip: off, SOS alone fills the row
-                    addView(mute, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(10) })
-                    addView(trip, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(10) })
-                    addView(sos, LinearLayout.LayoutParams(0, dp(56), 1f))
-                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-                addView(LinearLayout(context).apply {
-                    background = rounded(SHOULDER, 18)
-                    setPadding(dp(16), dp(4), dp(6), dp(4))
-                    addView(music, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-            }
+                    orientation = LinearLayout.VERTICAL
+                    addView(bannerTitle)
+                    addView(levelTrack, LinearLayout.LayoutParams(MATCH_PARENT, dp(3)).apply { topMargin = dp(6) })
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            })
+            addView(bannerBody, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            addView(bannerExtra, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            addView(closeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            setOnTouchListener { _, _ -> bannerTimer?.cancel(); scheduleBannerHide(); false }
         }
+
+        // the dock, hidden at the left edge until a tap
+        dock = Dock(this, editable = true, onSam = { toggleDock(false); talkOrStart() }, onOpened = { toggleDock(false) })
+
+        // Sam off: one button and one line, centred on the wallpaper
+        startButton = pill("Start Sam", WARM, INK) { talkOrStart() }.apply { textSize = 20f; typeface = SamType.headline(this@CarActivity) }
+        welcome = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(startButton, LinearLayout.LayoutParams(dp(240), dp(60)))
+            addView(text("Then say “Hey Sam”. He listens for nothing else.", 16f, TEXT, SamType.body(this@CarActivity)).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0); setShadowLayer(dp(8f), 0f, dp(1f), 0x66000000)
+            }, LinearLayout.LayoutParams(dp(300), WRAP_CONTENT))
+        }
+        hint = text("Say “Hey Sam”, or tap anywhere for your apps", 14f, TEXT, SamType.body(this)).apply {
+            gravity = Gravity.CENTER; alpha = 0f
+            background = rounded(CHIP, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0xFF140F17.toInt())
+            addView(wallpaper, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(topBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+            if (!wide) addView(clockUpright, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(84) })
+            addView(welcome, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(banner, FrameLayout.LayoutParams(if (wide) dp(520) else MATCH_PARENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(72); marginStart = dp(12); marginEnd = dp(12)
+            })
+            addView(dock, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12); topMargin = dp(36) })
+            addView(hint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28) })
+            isClickable = true
+            setOnClickListener { toggleDock() }                         // a tap on the wallpaper: the dock
+        }
+        if (!wide) lifecycleScope.launch {                               // upright: the time sits large on the wallpaper
+            val time = SimpleDateFormat("HH:mm", Locale.getDefault()); val day = SimpleDateFormat("EEEE d MMMM", Locale.getDefault())
+            while (true) { bigTime.text = time.format(Date()); bigDate.text = day.format(Date()); delay(20_000) }
+        }
+        dock.post { dock.translationX = -(dock.width + dp(24)).toFloat(); dock.alpha = 0f
+            dock.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        return root
+    }
+
+    private fun pill(label: String, bg: Int, fg: Int, onTap: () -> Unit) = text(label, 16f, fg, SamType.label(this)).apply {
+        gravity = Gravity.CENTER
+        background = rounded(bg, 24)
+        setPadding(dp(18), 0, dp(18), 0)
+        minWidth = dp(48); minHeight = dp(48)
+        isClickable = true; isFocusable = true
+        setOnClickListener { onTap() }
     }
 
     private fun text(s: String, sp: Float, color: Int, face: Typeface) = TextView(this).apply {
         text = s; textSize = sp; setTextColor(color); typeface = face
     }
 
-    private fun iconButton(icon: Int, description: String, onTap: () -> Unit) = ImageButton(this).apply {
-        setImageResource(icon)
-        imageTintList = ColorStateList.valueOf(REFLECT)
-        background = pill(KERB)
-        contentDescription = description
-        setOnClickListener { onTap() }
-    }
-
-    private fun pill(color: Int) = rounded(color, 16)
-    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radiusDp).toFloat()
-    }
+    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radiusDp).toFloat() }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    override fun onDestroy() {
-        pulse?.cancel()
-        super.onDestroy()
-    }
+    private fun dp(v: Float) = v * resources.displayMetrics.density
 
     private companion object {
-        // Indian road signage, at night: asphalt, retroreflective white, the milestone's yellow cap, the
-        // direction board's green. Text contrast ≥ 4.5:1 everywhere (REFLECT and DIM on ASPHALT, INK on CAP and STONE).
-        val ASPHALT = Color.parseColor("#17191B")
-        val SHOULDER = Color.parseColor("#202326")    // the music bar's ground
-        val KERB = Color.parseColor("#2D3136")        // quiet buttons
-        val REFLECT = Color.parseColor("#F4F4EF")
-        val DIM = Color.parseColor("#A2A8AD")
-        val CAP = Color.parseColor("#F2C230")         // milestone yellow: the main action and the stones
-        val STONE = Color.parseColor("#ECEBE4")
-        val INK = Color.parseColor("#1B1A16")
-        val INK_SOFT = Color.parseColor("#4A4840")
-        val BOARD = Color.parseColor("#0E5A3A")       // NH direction-board green
-        val GO = Color.parseColor("#4FD18B")          // done, and speaking
-        val SOS = Color.parseColor("#E5484D")
-        // what the mic does, said where the driver decides to start it
-        const val OFF_NOTE = "Tap Start Sam, then say “Hey Sam” whenever you need him. The phone listens only for " +
-            "those two words, and nothing you say leaves it until you say them."
+        // the desktop's tokens: plum glass surfaces, near-white text, Sam's warm orange and the driver's cool blue
+        val SURFACE = 0xFF1B1622.toInt()      // notifications: opaque, nothing shows through what Sam says
+        val BAR = 0xCC0E0A12.toInt()
+        val CHIP = 0xCC191420.toInt()
+        val ROW = 0xFF261E2E.toInt()
+        val TEXT = 0xFFF6F1F4.toInt()
+        val TEXT_DIM = 0xFFC9BFC8.toInt()
+        val WARM = 0xFFF58A3A.toInt()
+        val COOL = 0xFF7CC0FF.toInt()
+        val READY = 0xFF8FD6A4.toInt()
+        val MUTED = 0xFF8A8290.toInt()
+        val OFF = 0xFF6A6270.toInt()
+        val GO = 0xFF8FD6A4.toInt()
+        val INK = 0xFF1A0E08.toInt()
+        val SOS = 0xFFE5484D.toInt()
     }
 }
