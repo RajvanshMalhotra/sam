@@ -31,7 +31,7 @@ from sam.hint import ToolHint
 from sam.wake import PersonalWake, sounds_like_hey_sam
 from sam.triplog import TripLog
 from sam.web_search import WebSearch
-from sam.whatsapp import WhatsApp
+from sam.whatsapp import TwilioWhatsApp, WhatsApp
 
 WEB_DIR = Path(__file__).parent / "web"
 ASSETS = Path(__file__).parents[2] / "android/app/src/main/assets"  # same models as the phone
@@ -69,7 +69,17 @@ class Deps:
     access_token: str = "dev-token"
     turn_llm: LlmAdapter | None = None   # the thinking one, for turns; None = llm
     early_lookups: bool = False
-    whatsapp: WhatsApp | None = None
+    whatsapp: WhatsApp | TwilioWhatsApp | None = None
+
+
+def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | TwilioWhatsApp | None:
+    """The server's own WhatsApp sender, or None: then the phone writes the message in its WhatsApp."""
+    s = settings
+    if s.whatsapp_provider == "twilio" and s.twilio_account_sid and s.twilio_auth_token and s.whatsapp_to:
+        return TwilioWhatsApp(http, s.twilio_account_sid, s.twilio_auth_token, s.whatsapp_to, s.twilio_whatsapp_from)
+    if s.whatsapp_provider == "meta" and s.whatsapp_token and s.whatsapp_phone_number_id and s.whatsapp_to:
+        return WhatsApp(http, s.whatsapp_token, s.whatsapp_phone_number_id, s.whatsapp_to)
+    return None
 
 
 def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter]:
@@ -148,9 +158,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 access_token=settings.access_token,
                 turn_llm=turn_llm,
                 early_lookups=settings.early_lookups,
-                whatsapp=WhatsApp(http, settings.whatsapp_token, settings.whatsapp_phone_number_id, settings.whatsapp_to)
-                if settings.whatsapp_via_api and settings.whatsapp_token and settings.whatsapp_phone_number_id
-                and settings.whatsapp_to else None,
+                whatsapp=whatsapp_from(settings, http),
             )
             try:
                 yield

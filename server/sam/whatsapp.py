@@ -1,4 +1,5 @@
-"""Messages to the driver's own WhatsApp (WhatsApp Cloud API): a trip plan or a place's details, to read later.
+"""Messages to the driver's own WhatsApp, sent by the server: a trip plan or a place's details, to read later.
+Through Meta's WhatsApp Cloud API (once the business is verified) or Twilio's WhatsApp API.
 Only to their own number: writing to anyone else needs that person's opt-in and Meta-approved templates.
 
 WhatsApp delivers free text only within 24 h of the driver's last message to Sam's number, so they send it a "hi"
@@ -38,3 +39,38 @@ class WhatsApp:
             except ValueError:
                 code = None
             raise WhatsAppFailed(_REASONS.get(code, "unavailable"))
+
+
+TWILIO_URL = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+TWILIO_SANDBOX = "+14155238886"   # Twilio's shared WhatsApp sandbox number
+TWILIO_MAX_CHARS = 1600           # Twilio's limit for one message body
+
+# Twilio's error codes, as the reason Sam gives. Like Meta, a send outside the 24 h window is accepted here and only
+# fails later on Twilio's side.
+_TWILIO_REASONS = {20003: "login_failed", 21608: "number_not_allowed", 63015: "not_joined", 63016: "window_closed",
+                   21211: "number_not_allowed"}
+
+
+class TwilioWhatsApp:
+    """The same messages through Twilio (2026-10-20): Meta won't let an unverified business send at all, and Twilio's
+    sandbox needs no verification. The driver joins it once from WhatsApp ("join <code>" to the sandbox number)."""
+
+    def __init__(self, http: httpx.AsyncClient, account_sid: str, auth_token: str, to: str,
+                 sender: str = TWILIO_SANDBOX):
+        self._http, self._sid, self._token = http, account_sid, auth_token
+        self._from = "whatsapp:+" + "".join(c for c in sender if c.isdigit())
+        self._to = "whatsapp:+" + "".join(c for c in to if c.isdigit())
+
+    async def send(self, text: str) -> None:
+        try:
+            response = await self._http.post(
+                TWILIO_URL.format(sid=self._sid), auth=(self._sid, self._token), timeout=10.0,
+                data={"From": self._from, "To": self._to, "Body": text[:TWILIO_MAX_CHARS]})
+        except httpx.HTTPError:
+            raise WhatsAppFailed("unavailable") from None
+        if response.status_code >= 400:
+            try:
+                code = response.json().get("code")
+            except ValueError:
+                code = None
+            raise WhatsAppFailed(_TWILIO_REASONS.get(code, "unavailable"))

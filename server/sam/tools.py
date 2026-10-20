@@ -24,7 +24,7 @@ from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
 from sam.web_search import WebSearch
-from sam.whatsapp import WhatsApp, WhatsAppFailed
+from sam.whatsapp import TwilioWhatsApp, WhatsApp, WhatsAppFailed
 
 log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
 
@@ -279,6 +279,10 @@ _WHATSAPP_FAILED = {
                       "It didn't go through: send a hi to Sam's WhatsApp number first."),
     "account_locked": ("WhatsApp पर नहीं भेज पाई: Meta ने WhatsApp business account रोक रखा है।",
                        "I couldn't send it: Meta has locked the WhatsApp business account."),
+    "login_failed": ("WhatsApp service में login नहीं हो पाया: server पर Twilio token देखना होगा।",
+                     "I couldn't log in to the WhatsApp service: the Twilio token on the server needs checking."),
+    "not_joined": ("WhatsApp पर नहीं गया: पहले Twilio sandbox को join वाला message भेज दीजिए।",
+                   "It didn't go through: send the join message to the Twilio sandbox first."),
     "unavailable": ("अभी WhatsApp पर नहीं भेज पाई।", "I couldn't send it to WhatsApp just now."),
 }
 _WHATSAPP_FAILED["undeliverable"] = _WHATSAPP_FAILED["unavailable"]
@@ -361,7 +365,7 @@ class ToolBox:
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "",
                  food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
-                 whatsapp: WhatsApp | None = None):
+                 whatsapp: WhatsApp | TwilioWhatsApp | None = None):
         self._nav = navigator
         self._whatsapp = whatsapp
         self._llm = llm             # says what kind of search it is: food, a stay, sights or other
