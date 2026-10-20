@@ -13,6 +13,8 @@ class TripStart(BaseModel):
     user_id: str = Field(min_length=1, max_length=64)
     mode: Mode = Mode.SIMPLE
     destination: str | None = None
+    # the language Sam's words are shown in; "spoken" (older phones, tests) shows them as said
+    display: Literal["english", "hindi", "hinglish", "spoken"] = "spoken"
 
 
 class TripEnd(BaseModel):
@@ -97,9 +99,15 @@ class VoiceSet(BaseModel):
     name: str | None = Field(default=None, max_length=40)
 
 
+class DisplaySet(BaseModel):
+    """The driver changed the language Sam's words are shown in."""
+    type: Literal["display.set"] = "display.set"
+    display: Literal["english", "hindi", "hinglish", "spoken"]
+
+
 PhoneMessage = Annotated[
     Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode, NowPlaying,
-          PhoneResult, PlaceChosen, VoiceSet],
+          PhoneResult, PlaceChosen, VoiceSet, DisplaySet],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -131,6 +139,14 @@ class UtteranceStart(BaseModel):
     expires_at: float | None  # unix seconds; phone drops the utterance after this
     text: str
     sample_rate: int
+
+
+class UtteranceText(BaseModel):
+    """The screen's copy of a line Sam is saying, in the driver's reading language; it replaces utterance.start's
+    text. Sent a moment after the line starts, so the voice never waits for it."""
+    type: Literal["utterance.text"] = "utterance.text"
+    id: str
+    text: str
 
 
 class UtteranceEnd(BaseModel):

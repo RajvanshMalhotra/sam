@@ -16,6 +16,7 @@ from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
     Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
+    DisplaySet, UtteranceText,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
@@ -35,6 +36,7 @@ from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, 
 from sam.visits import VisitWatch
 from sam.voices import Cloner, Voice, VoicedTts, VoiceStore, voice_note, voices_note
 from sam.weather import Weather
+from sam.display import Display, needs_rendering
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp
 
@@ -125,6 +127,9 @@ class Session:
         self._last_resume_at = float("-inf")
         self._speech: asyncio.Queue = asyncio.Queue()
         self._epoch = 0  # bumped when the user starts a new turn; the utterance being spoken stops
+        self.display = "spoken"            # the language the driver reads Sam's words in (the phone says which)
+        self._display = Display(llm)
+        self._rendering: set[asyncio.Task] = set()
         self._speaker = asyncio.create_task(self._speaker_loop())
 
     # ---- inbound -------------------------------------------------------------
@@ -181,6 +186,8 @@ class Session:
             await self.mode_changed(msg.mode)
         elif isinstance(msg, VoiceSet):
             await self.voice_changed(msg.name or "")
+        elif isinstance(msg, DisplaySet):
+            self.display = msg.display
         elif isinstance(msg, TripEnd):
             self._log("trip_ended")
             await self._store.end_trip(self.trip.id)
@@ -201,6 +208,7 @@ class Session:
 
     async def _on_trip_start(self, msg: TripStart) -> None:
         self.trip = await self._store.open_trip(msg.user_id, msg.mode, msg.destination)
+        self.display = msg.display
         self._log("trip_started", mode=self.trip.mode.value)
         self.mode = self.trip.mode
         await self._send(ModeChanged(mode=self.mode))
@@ -289,7 +297,7 @@ class Session:
             text = f"{held[0]} {text}".strip()             # the rest of a request that paused mid-thought
         if not text.strip():
             return
-        await self._send(Transcript(text=text))
+        await self._show_heard(text)
         if said_more and len(text) < MAX_HELD_CHARS and await self._turn_end.unfinished(text):
             log.info("request paused mid-thought: listening for the rest")
             self._held = (text, self._clock())
@@ -316,7 +324,7 @@ class Session:
             log.info("barge: backchannel, Sam carries on")
             await self._send(BargeVerdict(verdict="resume"))
             return
-        await self._send(Transcript(text=text))           # they talked over Sam: show it was heard
+        await self._show_heard(text)                      # they talked over Sam: show it was heard
         if is_hush(text):
             log.info("barge: stop")
             await self._send(BargeVerdict(verdict="stop"))
@@ -568,6 +576,8 @@ class Session:
                 uid = uuid.uuid4().hex[:8]
                 await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
                                                 text=text, sample_rate=self._tts.sample_rate))
+                if needs_rendering(text, self.display):        # the screen's copy follows; the voice doesn't wait
+                    self._later(self._show_line(uid, text, self.display))
                 epoch = self._epoch
                 try:
                     async for chunk in self._tts.synthesize(text, **(cast or {})):
@@ -582,6 +592,26 @@ class Session:
                 log.exception("speaker failed")  # e.g. socket closed mid-send; keep the loop alive
             finally:
                 self._speech.task_done()
+
+    def _later(self, coro: Coroutine) -> None:
+        task = asyncio.create_task(coro)
+        self._rendering.add(task)
+        task.add_done_callback(self._rendering.discard)
+
+    async def _show_line(self, uid: str, text: str, lang: str) -> None:
+        shown = await self._display.render(text, lang)
+        if shown != text:
+            await self._send(UtteranceText(id=uid, text=shown))
+
+    async def _show_heard(self, text: str) -> None:
+        """What Prisma heard, at once, then in the reading language if it reads differently (it writes Devanagari)."""
+        await self._send(Transcript(text=text))
+        if needs_rendering(text, self.display):
+            async def later():
+                shown = await self._display.render(text, self.display)
+                if shown != text:
+                    await self._send(Transcript(text=shown))
+            self._later(later())
 
     async def _send(self, message: BaseModel) -> None:
         await self._send_text(message.model_dump_json())
@@ -599,6 +629,7 @@ class Session:
 
     async def close(self) -> None:
         tasks = [t for t in (self._turn, self._overhearing, self._barging, self._resume, self._watching, self._speaker) if t]
+        tasks += list(self._rendering)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
