@@ -118,6 +118,7 @@ class SamService : Service(), SamSocket.Listener {
             }
         }
         scope.launch { SamState.chosen.collect { socket.send(PlaceChosen(it)) } }
+        scope.launch { SamState.voiceRequests.collect { socket.send(VoiceSet(it.ifBlank { null })) } }
         SamState.running.value = true
         SamState.status.value = SamStatus.WAITING
         SamState.log("service started")
@@ -235,7 +236,9 @@ class SamService : Service(), SamSocket.Listener {
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }
             is ErrorMsg -> SamState.log("server error: ${msg.message}")
             is Transcript -> { SamState.log("You: ${msg.text}"); SamState.heard.value = msg.text }
-            is Places -> SamState.places.value = msg
+            is Places -> { SamState.places.value = msg; SamState.briefing.value = null }   // the newest one is shown
+            is Briefing -> { SamState.briefing.value = msg; SamState.places.value = null }
+            is VoiceChanged -> { SamState.voice.value = msg.name; SamState.voices.value = msg.voices }
             is Latency -> SamState.log("latency ms ${msg.stages}")
         }
     }

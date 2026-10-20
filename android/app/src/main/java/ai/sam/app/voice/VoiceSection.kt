@@ -1,0 +1,234 @@
+package ai.sam.app.voice
+
+import ai.sam.app.R
+import ai.sam.app.core.SamState
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+
+/**
+ * "Give Sam a voice": the person whose voice it is reads one line aloud for 12 seconds, on this phone, and Sam's
+ * server checks it was that line before cloning it. Their voices are listed to use or delete. Create it as a field
+ * of the activity (its permission launcher must be registered before the activity starts).
+ */
+class VoiceSection(
+    private val activity: AppCompatActivity,
+    /** The server, token and user as typed on the setup screen right now. */
+    private val settings: () -> Triple<String, String, String>,
+) {
+    private lateinit var list: LinearLayout
+    private lateinit var name: EditText
+    private lateinit var relation: Spinner
+    private lateinit var female: RadioButton
+    private lateinit var line: TextView
+    private lateinit var record: Button
+    private lateinit var status: TextView
+    private var lines = VoiceList()
+    private var recording: Job? = null
+
+    private val micPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startRecording() else status.text = "Sam needs the microphone to record the voice."
+    }
+
+    private fun api() = settings().let { (url, token, user) -> VoiceApi(url, token, user.ifBlank { "driver" }) }
+
+    fun bind() {
+        val root = activity.findViewById<LinearLayout>(R.id.voicesSection)
+        val ctx = activity
+        root.addView(TextView(ctx).apply {
+            text = "Sam can talk in the voice of someone you love. They record it themselves, here: 12 seconds reading " +
+                "the line below. Only they can give their voice, and you can delete it any time."
+            textSize = 14f
+        })
+        list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(list)
+        name = EditText(ctx).apply { hint = "Whose voice? e.g. Papa"; setSingleLine() }
+        root.addView(name)
+        relation = Spinner(ctx).apply {
+            adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, VoiceApi.RELATIONS.map { "Who they are: ${it.second}" })
+        }
+        root.addView(relation)
+        val male = RadioButton(ctx).apply { text = "He"; id = View.generateViewId(); isChecked = true }
+        female = RadioButton(ctx).apply { text = "She"; id = View.generateViewId() }
+        root.addView(RadioGroup(ctx).apply {
+            orientation = RadioGroup.HORIZONTAL
+            addView(male); addView(female)
+            setOnCheckedChangeListener { _, _ -> showLine() }
+        })
+        relation.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                when (VoiceApi.RELATIONS[pos].first) {        // the obvious ones pick he/she for them
+                    "papa", "bhai" -> male.isChecked = true
+                    "mummy", "didi" -> female.isChecked = true
+                }
+                if (name.text.isBlank() && VoiceApi.RELATIONS[pos].first !in setOf("dost", "other"))
+                    name.setText(VoiceApi.RELATIONS[pos].second)
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        root.addView(TextView(ctx).apply { text = "They read this aloud, in a quiet place:"; setPadding(0, dp(8), 0, dp(4)) })
+        line = TextView(ctx).apply {
+            textSize = 18f
+            setTextColor(Color.BLACK)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply { setColor(Color.parseColor("#E6F7F5")); cornerRadius = dp(12).toFloat() }
+        }
+        root.addView(line)
+        record = Button(ctx).apply { text = "Record their voice (12 s)"; setOnClickListener { onRecordTapped() } }
+        root.addView(record)
+        status = TextView(ctx).apply { textSize = 14f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        root.addView(status)
+        showLine()
+        refresh()
+    }
+
+    private fun showLine() {
+        line.text = "“${if (female.isChecked) lines.consentLineF else lines.consentLine}”"
+    }
+
+    /** The voices this account has, from the server. */
+    fun refresh() {
+        activity.lifecycleScope.launch {
+            val got = withContext(Dispatchers.IO) { runCatching { api().list() } }
+            list.removeAllViews()
+            got.onSuccess { l ->
+                lines = l
+                showLine()
+                for (v in l.voices) list.addView(row(v, selected = l.selected == v.name.lowercase()))
+            }
+        }
+    }
+
+    private fun row(v: SavedVoice, selected: Boolean) = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(TextView(activity).apply {
+            text = v.name + if (selected) "  (Sam speaks in it)" else ""
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        addView(Button(activity).apply {
+            text = if (selected) "Use Sam's" else "Use"
+            setOnClickListener {
+                if (!SamState.running.value) { status.text = "Start a trip, then pick the voice here or on the car screen."; return@setOnClickListener }
+                SamState.voiceRequests.tryEmit(if (selected) "" else v.name)
+                status.text = if (selected) "Sam speaks in his own voice again." else "Sam speaks as ${v.name} now."
+                activity.lifecycleScope.launch { delay(800); refresh() }
+            }
+        })
+        addView(Button(activity).apply {
+            text = "Delete"
+            setOnClickListener {
+                AlertDialog.Builder(activity).setTitle("Delete ${v.name}'s voice?")
+                    .setMessage("Sam won't be able to speak in it any more. They can record it again later.")
+                    .setPositiveButton("Delete") { _, _ ->
+                        activity.lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) { runCatching { api().delete(v.name) }.getOrDefault(false) }
+                            status.text = if (ok) "${v.name}'s voice is deleted." else "Couldn't delete it just now. Try again."
+                            refresh()
+                        }
+                    }.setNegativeButton("Keep", null).show()
+            }
+        })
+    }
+
+    private fun onRecordTapped() {
+        if (recording?.isActive == true) { recording?.cancel(); return }      // tapped again: stop early
+        if (name.text.isBlank()) { status.text = "First, whose voice is it? Type a name, like Papa."; return }
+        if (SamState.running.value) { status.text = "End the trip first: Sam is using the microphone."; return }
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            startRecording() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    @SuppressLint("MissingPermission")   // checked in onRecordTapped
+    private fun startRecording() {
+        val who = name.text.toString().trim()
+        val rel = VoiceApi.RELATIONS[relation.selectedItemPosition].first
+        val isFemale = female.isChecked
+        captured = null
+        recording = activity.lifecycleScope.launch {
+            for (n in 3 downTo 1) { status.text = "Get ready… $n"; record.text = "Cancel"; delay(1000) }
+            val samples = ShortArray(SECONDS * RATE)
+            var got = 0
+            val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, max(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT), RATE))
+            try {
+                rec.startRecording()
+                record.text = "Stop"
+                withContext(Dispatchers.IO) {
+                    while (isActive && got < samples.size) {
+                        val n = rec.read(samples, got, minOf(RATE / 10, samples.size - got))
+                        if (n < 0) break
+                        got += n
+                        val left = (samples.size - got) / RATE
+                        withContext(Dispatchers.Main) { status.text = "Recording… read the line now. ${left + 1} s left (tap Stop when done)" }
+                    }
+                }
+            } finally {
+                captured = samples.copyOf(got)
+                rec.stop(); rec.release()
+                record.text = "Record their voice (12 s)"
+            }
+        }
+        recording?.invokeOnCompletion { upload(who, rel, isFemale) }
+    }
+
+    private var captured: ShortArray? = null
+
+    private fun upload(who: String, rel: String, isFemale: Boolean) {
+        // invokeOnCompletion runs whether Stop was tapped or the 12 s ran out: what was heard so far is sent
+        activity.lifecycleScope.launch {
+            val samples = captured ?: return@launch      // cancelled before recording started
+            if (samples.size < 5 * RATE) { status.text = "That was too short: record at least 5 seconds."; return@launch }
+            status.text = "Checking it's the line, then making $who's voice… (about 10 s)"
+            record.isEnabled = false
+            val result = withContext(Dispatchers.IO) { api().add(who, rel, isFemale, samples) }
+            record.isEnabled = true
+            status.text = when (result) {
+                is AddResult.Added -> "$who's voice is ready. On a trip, say “Hey Sam, $who ki awaaz mein bolo”, " +
+                    "or tap the voice on the car screen."
+                is AddResult.NotTheLine -> "Sam didn't hear the line, so nothing was kept. Read it again in a quiet place." +
+                    if (result.heard.isNotBlank()) "\nHeard: “${result.heard}”" else ""
+                is AddResult.Failed -> result.why
+            }
+            if (result is AddResult.Added) { name.setText(""); refresh() }
+        }
+    }
+
+    private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val RATE = 16000
+        const val SECONDS = 12        // Gnani refuses uploads over ~400 KB; 12 s at 16 kHz is 384 KB
+    }
+}

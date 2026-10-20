@@ -17,12 +17,13 @@ from sam.google_places import CATEGORY_QUERIES, Place
 from sam.google_routes import RouteNotFound
 from sam.modes import Mode, parse_mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, UnknownPlace
-from sam.protocol import Navigate, NavPoint, PhoneAction, PlaceCard, Places
+from sam.protocol import Briefing, Navigate, NavPoint, PhoneAction, PlaceCard, Places
 from sam.persona import EXAMPLE_MARKER
 from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
+from sam.weather import Weather
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp, WhatsAppFailed
 
@@ -106,6 +107,12 @@ TOOLS: list[dict] = [
     _fn("trip_status", "Distance and time remaining to the destination.", {}, []),
     _fn("set_mode", "Switch Sam's mode when the user asks.",
         {"mode": {"type": "string", "enum": [m.value for m in Mode]}}, ["mode"]),
+    _fn("set_voice", "Speak from now on in one of the voices they added ('Papa ki awaaz mein bolo'), or in your own "
+        "voice again (name 'Sam').",
+        {"name": {"type": "string", "description": "A name from 'Voices they added', or 'Sam'"}}, ["name"]),
+    _fn("suit_up", "'Suit up': start the trip like a mission. Trip mode on, the route to where they're going if they "
+        "say it, and a briefing of the road: time, weather there and a stop on the way.",
+        {"destination": {"type": "string", "description": "Where they're going, if they said it this time"}}, []),
     _fn("quote_line",
         "Say one famous line from the reference list, in character, when the moment clearly fits. "
         "Then still answer normally. Use rarely.",
@@ -196,11 +203,23 @@ class ToolOutcome:
     say_en: str | None = None   # the same for someone speaking English: "okay take me there" got Hindi (2026-10-17)
     phone: PhoneAction | None = None   # for the phone's own apps: alarm, timer, calendar, note
     show: Places | None = None         # for the car screen: what a search found
+    voice: str | None = None           # set_voice: a voice's name, or "" for Sam's own
+    brief: Briefing | None = None      # suit_up: the trip at a glance, for the car screen
 
 
 # "pahle bata dena", also with a word or two between ("pahle mujhe bata dena"); "pehle batao" is "first tell me"
 _REMINDER = re.compile(r"\b(?:remind\w*|yaad\s+dila\w*|(?:pehle|pahle|pehele)\s+(?:\w+\s+){0,2}"
                        r"(?:(?:bata|bol)\s*(?:dena|dijiye|dijiyega|deena|de\s+na)|batana)\b)", re.IGNORECASE)
+
+
+BREAK_AFTER_KM = 10    # the briefing's stop is out on the road, not in the town they're leaving
+
+# "suit up" as Prisma writes it: in Latin letters or Devanagari, with a space, a hyphen or neither
+_SUIT_UP = re.compile(r"\bsuit\s*-?\s*up\b|सूट\s*-?\s*अप", re.IGNORECASE)
+
+
+def asks_to_suit_up(text: str) -> bool:
+    return bool(_SUIT_UP.search(text))
 
 
 def asks_for_reminder(text: str) -> bool:
@@ -365,8 +384,11 @@ class ToolBox:
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "",
                  food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
-                 whatsapp: WhatsApp | TwilioWhatsApp | None = None):
+                 whatsapp: WhatsApp | TwilioWhatsApp | None = None, weather: Weather | None = None,
+                 voices: Callable[[], list[str]] = list):
         self._nav = navigator
+        self._weather = weather
+        self._voices = voices       # names of the voices this account added
         self._whatsapp = whatsapp
         self._llm = llm             # says what kind of search it is: food, a stay, sights or other
         self._food = food
@@ -395,6 +417,8 @@ class ToolBox:
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
             "set_mode": self._set_mode,
+            "set_voice": self._set_voice,
+            "suit_up": self._suit_up,
             "web_search": self._web_search,
             "quote_line": self._quote_line,
             "remind_before_stop": self._remind_before_stop,
@@ -914,3 +938,69 @@ class ToolBox:
         if parsed is None:
             return ToolOutcome({"error": "unknown_mode"})
         return ToolOutcome({"mode": parsed.value}, mode=parsed)
+
+
+    async def _set_voice(self, name: str) -> ToolOutcome:
+        wanted = (name or "").strip().casefold()
+        if wanted in ("sam", "own", "default", "apni", ""):
+            return ToolOutcome({"voice": "Sam", "note": "Back in your own voice: say so in a few words."}, voice="")
+        match = next((v for v in self._voices() if v.casefold() == wanted), None)
+        if match is None:
+            return ToolOutcome({"error": "no_such_voice", "voices": self._voices() or "none added yet",
+                                "note": "Voices are added in the Sam app: the person reads one line aloud."})
+        return ToolOutcome({"voice": match, "note": f"From your next sentence you speak in {match}'s voice: greet them "
+                                                    f"in one short line, the way {match} would."}, voice=match)
+
+    async def _suit_up(self, destination: str | None = None) -> ToolOutcome:
+        """Trip mode, the route if they named a place, then what's ahead, looked up together: the weather where they're
+        going and one food stop on the way. Fuel is left out: Sam can't read the car's tank."""
+        navigate = None
+        if destination and not self._in_town(destination):
+            started = await self._start_route_or_say_why(destination)
+            if "error" in started.result:
+                return ToolOutcome({**started.result, "mode": "trip"}, mode=Mode.TRIP)
+            navigate = started.navigate
+        if self._nav.route is None:
+            return ToolOutcome({"mode": "trip", "briefing": "no_route",
+                                "note": "Trip mode is on. Ask in one short, upbeat line where they're headed."},
+                               mode=Mode.TRIP, brief=Briefing())
+        status = self._nav.status()
+        lat, lng = self._nav.route.destination
+
+        async def weather():
+            return await self._weather.at(lat, lng) if self._weather else None
+
+        async def stop():   # a break on the road: the dhaba round the corner in town isn't one (0 km, 2026-10-21)
+            for find in (lambda: self._nav.find_on_route("dhaba"), lambda: self._nav.find_ahead("food", limit=8)):
+                try:   # the whole road first: the corridor ahead of a car still in town had none past 10 km
+                    hits = [h for h in await find() if h.km_ahead >= BREAK_AFTER_KM]
+                except Exception:
+                    continue
+                if hits:
+                    return hits[:1]
+            return None
+
+        sky, food = await asyncio.gather(weather(), stop())
+        result: dict[str, Any] = {"mode": "trip", "destination": status["destination"],
+                                  "remaining_km": status["remaining_km"], "eta_minutes": status["eta_minutes"]}
+        card = None
+        if sky:
+            result["weather_there"] = {k: sky[k] for k in ("now_c", "sky", "rain_chance")}
+        if food:
+            hit = food[0]
+            name = hit.place.name.split(" | ")[0].strip() or hit.place.name     # "Chulha Chauki | Kalyan Nagar"
+            result["stop_on_the_way"] = {"place_id": hit.place.id, "name": speakable(name),
+                                         "km_ahead": hit.km_ahead, "rating": hit.place.rating}
+            card = PlaceCard(place_id=hit.place.id, name=name, lat=hit.place.location[0],
+                             lng=hit.place.location[1], rating=hit.place.rating, area=hit.place.address,
+                             open_now=hit.place.open_now, km=hit.km_ahead)
+        result["note"] = ("Give it as a short, confident mission briefing in two or three sentences: where and how "
+                          "long, the weather there" + (", and offer the stop." if food else ". No stop was found: "
+                          "don't suggest one.") + " Nothing about fuel: you can't see the car's.")
+        weather_line = None
+        if sky:
+            weather_line = " · ".join(x for x in (f"{sky['now_c']}°C", sky["sky_en"],
+                                                  f"{sky['rain_chance']}% rain" if sky["rain_chance"] else "") if x)
+        brief = Briefing(destination=status["destination"], km=status["remaining_km"], eta_minutes=status["eta_minutes"],
+                         weather=weather_line, stop=card)
+        return ToolOutcome(result, navigate=navigate, mode=Mode.TRIP, brief=brief)

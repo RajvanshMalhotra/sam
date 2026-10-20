@@ -91,9 +91,15 @@ class PlaceChosen(BaseModel):
     place_id: str = Field(max_length=300)
 
 
+class VoiceSet(BaseModel):
+    """A voice picked on the car screen: one the driver added (by name), or Sam's own (None)."""
+    type: Literal["voice.set"] = "voice.set"
+    name: str | None = Field(default=None, max_length=40)
+
+
 PhoneMessage = Annotated[
     Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode, NowPlaying,
-          PhoneResult, PlaceChosen],
+          PhoneResult, PlaceChosen, VoiceSet],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -155,6 +161,23 @@ class Places(BaseModel):
     type: Literal["places"] = "places"
     title: str = Field(default="", max_length=80)
     places: list[PlaceCard]
+
+
+class Briefing(BaseModel):
+    """"Hey Sam, suit up": the trip at a glance for the car screen, while Sam says it."""
+    type: Literal["briefing"] = "briefing"
+    destination: str | None = None
+    km: int | None = None
+    eta_minutes: int | None = None
+    weather: str | None = None          # "28°C · Light rain · 60% rain"
+    stop: PlaceCard | None = None       # a chai or food stop on the way
+
+
+class VoiceChanged(BaseModel):
+    """Whose voice Sam speaks in now (None: his own) and the voices this account has, for the car screen."""
+    type: Literal["voice.changed"] = "voice.changed"
+    name: str | None = None
+    voices: list[str] = []
 
 
 class ModeChanged(BaseModel):

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import ai.sam.app.net.Briefing
 import ai.sam.app.net.Places
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -44,6 +45,13 @@ object SamState {
     val talk = AtomicBoolean(false)
     /** A place tapped on a screen, for the service to send (the server starts the route). */
     val chosen = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** Whose voice Sam speaks in (null: his own) and the voices this account added. */
+    val voice = MutableStateFlow<String?>(null)
+    val voices = MutableStateFlow<List<String>>(emptyList())
+    /** A voice picked on a screen ("" for Sam's own), for the service to send. */
+    val voiceRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** The last "suit up" briefing, shown on the car screen. */
+    val briefing = MutableStateFlow<Briefing?>(null)
     /** Latest GPS fix while a trip runs, for the SOS message. */
     @Volatile var lastLocation: android.location.Location? = null
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)

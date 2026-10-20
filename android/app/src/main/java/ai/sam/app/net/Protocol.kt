@@ -45,6 +45,9 @@ data class PhoneResult(val action: String, val reason: String, val who: String =
 @Serializable @SerialName("place.chosen")
 data class PlaceChosen(@SerialName("place_id") val placeId: String) : PhoneMsg
 
+/** A voice picked on the car screen: one the driver added (by name), or Sam's own (null). */
+@Serializable @SerialName("voice.set") data class VoiceSet(val name: String? = null) : PhoneMsg
+
 @Serializable sealed interface ServerMsg
 
 @Serializable @SerialName("utterance.start")
@@ -73,6 +76,17 @@ data class PlaceCard(
 )
 /** What a search found, for the car screen: Sam names one or two, the screen shows them all to tap. */
 @Serializable @SerialName("places") data class Places(val title: String = "", val places: List<PlaceCard>) : ServerMsg
+/** "Hey Sam, suit up": the trip at a glance while Sam says it. */
+@Serializable @SerialName("briefing")
+data class Briefing(
+    val destination: String? = null,
+    val km: Int? = null,
+    @SerialName("eta_minutes") val etaMinutes: Int? = null,
+    val weather: String? = null,
+    val stop: PlaceCard? = null,
+) : ServerMsg
+/** Whose voice Sam speaks in (null: his own), and the voices this account added. */
+@Serializable @SerialName("voice.changed") data class VoiceChanged(val name: String? = null, val voices: List<String> = emptyList()) : ServerMsg
 /** The driver asked for help by voice: start the cancellable SOS countdown. */
 @Serializable @SerialName("sos.request") data object SosRequest : ServerMsg
 @Serializable @SerialName("error") data class ErrorMsg(val message: String) : ServerMsg

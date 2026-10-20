@@ -15,7 +15,7 @@ from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
-    Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode,
+    Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
@@ -24,7 +24,7 @@ from sam.hint import ToolHint, hint_note
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, going_to, speakable, spoken_minutes
+from sam.tools import ToolBox, asks_for_reminder, asks_to_suit_up, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
@@ -33,6 +33,8 @@ from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller, all_english
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
+from sam.voices import Cloner, Voice, VoicedTts, VoiceStore, voice_note, voices_note
+from sam.weather import Weather
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp
 
@@ -82,9 +84,12 @@ class Session:
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
-                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None):
+                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None,
+                 voices: VoiceStore | None = None, cloner: Cloner | None = None, weather: Weather | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
-        self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, tts, store, navigator
+        self._voices = voices
+        self._voiced = VoicedTts(tts, cloner if voices else None)   # Sam's own voice, or one they added
+        self._stt, self._llm, self._tts, self._store, self._nav = stt, llm, self._voiced, store, navigator
         self._clock, self._now = clock, now
         self._stt_timeout, self._turn_timeout = stt_timeout, turn_timeout
         self.trip: Trip | None = None
@@ -105,7 +110,8 @@ class Session:
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp,
-                              user=lambda: self.trip.user_id if self.trip else "")
+                              user=lambda: self.trip.user_id if self.trip else "", weather=weather,
+                              voices=lambda: [v.name for v in self._voice_list()])
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
@@ -173,6 +179,8 @@ class Session:
             await self._on_place_chosen(msg.place_id)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
+        elif isinstance(msg, VoiceSet):
+            await self.voice_changed(msg.name or "")
         elif isinstance(msg, TripEnd):
             self._log("trip_ended")
             await self._store.end_trip(self.trip.id)
@@ -196,6 +204,8 @@ class Session:
         self._log("trip_started", mode=self.trip.mode.value)
         self.mode = self.trip.mode
         await self._send(ModeChanged(mode=self.mode))
+        if self._voice_list():                           # the voice they last chose, and what they can pick from
+            await self.voice_changed(self._voices.selected(msg.user_id) or "")
 
     def _on_context(self, msg: Context) -> None:
         self._nav.update_position((msg.lat, msg.lng), msg.speed_kmh)
@@ -387,16 +397,20 @@ class Session:
             self._english = all_english(text)
             if self._english:   # the persona's "reply in English" lost to its Hinglish examples half the time
                 context += "\n" + ENGLISH_TURN
+            for note in (voices_note(self._voice_list(), self._voiced.voice), voice_note(self._voiced.voice)):
+                if note:
+                    context += "\n" + note
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance
+                force = "suit_up" if asks_to_suit_up(text) else force       # the briefing is the demo: always it
                 # A read of the words alone, so advice, not an order: forced, "awesome chalo yahi chalte hain" after
                 # Le Petit Chef was asked about a Vrindavan homestay (2026-10-17). Evon, thinking with the whole
                 # conversation, decides.
                 if is_open and not force:
                     log.info("open request: suggested asking back")
                     context += "\n" + OPEN_NOTE
-                self._tools.said_minutes = spoken_minutes(text) if force else None
+                self._tools.said_minutes = spoken_minutes(text) if force == "remind_before_stop" else None
                 self._tools.said_destination = going_to(text)
                 self._tools.said_text = text      # places they name, and stops they ask for, come from their words
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context,
@@ -483,6 +497,7 @@ class Session:
     async def speak(self, text: str, priority: Priority) -> None:
         if text not in FILLERS:                          # a real answer has started: the request is answered
             self._unanswered = None
+        self._voiced.prepare(text)                       # a cloned voice takes 2-3 s: start it while the last plays
         await self._speech.put((text, priority, None))
 
     async def quote(self, ref: Reference) -> None:
@@ -507,6 +522,24 @@ class Session:
 
     async def show(self, places: Places) -> None:
         await self._send(places)
+
+    async def brief(self, briefing: Briefing) -> None:
+        await self._send(briefing)
+
+    def _voice_list(self) -> list[Voice]:
+        if self._voices is None or self.trip is None:
+            return []
+        return self._voices.list(self.trip.user_id)
+
+    async def voice_changed(self, name: str) -> None:
+        """Said ("Papa ki awaaz mein bolo") or picked on the car screen: "" is Sam's own voice. Kept for next time."""
+        voices = self._voice_list()
+        voice = next((v for v in voices if v.name.casefold() == name.strip().casefold()), None) if name else None
+        self._voiced.use(voice)
+        if self._voices and self.trip:
+            self._voices.select(self.trip.user_id, voice.name if voice else None)
+        log.info("speaking as %s", voice.name if voice else "Sam")
+        await self._send(VoiceChanged(name=voice.name if voice else None, voices=[v.name for v in voices]))
 
     async def navigate(self, action: Navigate) -> None:
         self._log("destination_set", destination=action.destination.label, stops=len(action.waypoints))

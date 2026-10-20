@@ -3,6 +3,7 @@ import io
 import logging
 import secrets
 import signal
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
 from sam.adapters.fake import EchoLlm, FakeStt, FakeTts
-from sam.adapters.gnani import GnaniMeter, PrismaStt, TimbreTts
+from sam.adapters.gnani import GnaniCloner, GnaniMeter, PrismaStt, TimbreTts
 from sam.adapters.openai_compat import OpenAICompatLlm
 from sam.config import Settings
 from sam.google_places import PlacesClient
@@ -30,6 +31,8 @@ from sam.openreq import OpenRequest
 from sam.hint import ToolHint
 from sam.wake import PersonalWake, sounds_like_hey_sam
 from sam.triplog import TripLog
+from sam.voices import CONSENT_LINE, CONSENT_LINE_F, MAX_SAMPLE_S, MIN_SAMPLE_S, RELATIONS, Voice, VoiceStore, consent_heard
+from sam.weather import Weather
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp
 
@@ -70,6 +73,9 @@ class Deps:
     turn_llm: LlmAdapter | None = None   # the thinking one, for turns; None = llm
     early_lookups: bool = False
     whatsapp: WhatsApp | TwilioWhatsApp | None = None
+    voices: VoiceStore | None = None
+    cloner: GnaniCloner | None = None
+    weather: Weather | None = None
 
 
 def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | TwilioWhatsApp | None:
@@ -82,13 +88,15 @@ def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | Twi
     return None
 
 
-def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter]:
+def speech_adapters(settings: Settings, http: httpx.AsyncClient) -> tuple[SttAdapter, TtsAdapter, GnaniCloner | None]:
     if not settings.gnani_api_key:
-        return FakeStt(settings.fake_transcript), FakeTts()
+        return FakeStt(settings.fake_transcript), FakeTts(), None
     meter = GnaniMeter(Path(settings.gnani_usage_log), settings.gnani_daily_call_limit)
     return (PrismaStt(http, settings.gnani_api_key, meter, language=settings.stt_language),
             TimbreTts(http, settings.gnani_api_key, meter, Path(settings.tts_cache_dir),
-                      voice=settings.tts_voice, language=settings.tts_language))
+                      voice=settings.tts_voice, language=settings.tts_language),
+            # its own cache: Timbre's doubles as "Sam's voice, never a wake word", and a cloned voice may be theirs
+            GnaniCloner(http, settings.gnani_api_key, meter, Path(settings.voices_dir) / "said"))
 
 
 def memory_from(settings: Settings) -> Memory:
@@ -134,7 +142,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             store = await PgTripStore.connect(settings.database_url) if settings.database_url else MemoryTripStore()
             llm = EchoLlm() if settings.use_echo_llm else OpenAICompatLlm(
                 settings.llm_base_url, settings.llm_api_key, settings.llm_model)
-            stt, tts = speech_adapters(settings, http)
+            stt, tts, cloner = speech_adapters(settings, http)
             budget = settings.llm_thinking_budget
             turn_llm = OpenAICompatLlm(settings.llm_base_url, settings.llm_api_key, settings.llm_model,
                                        enable_thinking=True, max_tokens=300 + budget, thinking_budget=budget
@@ -159,6 +167,9 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 turn_llm=turn_llm,
                 early_lookups=settings.early_lookups,
                 whatsapp=whatsapp_from(settings, http),
+                voices=VoiceStore(Path(settings.voices_dir)) if cloner else None,
+                cloner=cloner,
+                weather=Weather(http),
             )
             try:
                 yield
@@ -229,6 +240,73 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         personal_wake(request).forget(user_id)
         return Response(status_code=204)
 
+    def voice_store(request: Request) -> tuple[Deps, VoiceStore]:
+        d: Deps = request.app.state.deps
+        token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not secrets.compare_digest(token, d.access_token):
+            raise HTTPException(401)
+        if d.voices is None or d.cloner is None:
+            raise HTTPException(503, "voice cloning is not set up on this server")
+        return d, d.voices
+
+    @app.get("/voices")
+    async def voices_list(request: Request, user_id: str) -> dict:
+        _, store = voice_store(request)
+        return {"voices": [{"name": v.name, "relation": v.relation} for v in store.list(user_id)],
+                "selected": store.selected(user_id), "consent_line": CONSENT_LINE, "consent_line_f": CONSENT_LINE_F,
+                "relations": list(RELATIONS)}
+
+    @app.post("/voices", status_code=201)
+    async def voices_add(request: Request) -> dict:
+        """A voice, recorded live by its owner reading the consent line (16 kHz mono PCM16, base64). Prisma must hear
+        that line in it, or nothing is kept: a voice is never cloned off some other clip."""
+        d, store = voice_store(request)
+        body = await request.json()
+        user_id, name = str(body.get("user_id", "")).strip(), str(body.get("name", "")).strip()[:40]
+        relation = str(body.get("relation", "other"))
+        gender = "female" if body.get("gender") == "female" else "male"
+        if not user_id or not name or relation not in RELATIONS or name.casefold() == "sam":
+            raise HTTPException(400, "user_id, a name (not Sam) and a relation")
+        try:
+            pcm = base64.b64decode(body.get("pcm", ""))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        pcm = pcm[: len(pcm) // 2 * 2][: MAX_SAMPLE_S * 32000]
+        if len(pcm) < MIN_SAMPLE_S * 32000:
+            raise HTTPException(400, f"record at least {MIN_SAMPLE_S} seconds")
+
+        async def chunks():
+            for i in range(0, len(pcm), 3200):
+                yield pcm[i:i + 3200]
+        heard = await d.stt.transcribe(chunks(), language_hint="hi-IN")
+        if not consent_heard(heard):
+            raise HTTPException(422, {"reason": "consent_not_heard", "heard": heard})
+        try:
+            embedding = await d.cloner.embed(pcm)
+        except Exception as e:
+            log.warning("voice embedding failed: %s", e.__class__.__name__)
+            raise HTTPException(502, "Gnani couldn't take that voice right now; try again")
+        voice = Voice(name=name, relation=relation, gender=gender, embedding=embedding, created=time.time())
+        store.save(user_id, voice)
+
+        async def warm():   # the short lines Sam says while he thinks, ready in this voice before the first trip
+            from sam.turn import FILLERS
+            for line in FILLERS:
+                try:
+                    await d.cloner.speak(line, voice.embedding, voice.key)
+                except Exception:
+                    log.warning("filler not prepared in %s's voice", name)
+                    return
+        request.app.state.warming = asyncio.create_task(warm())
+        return {"name": name, "heard": heard}
+
+    @app.delete("/voices", status_code=204)
+    async def voices_delete(request: Request, user_id: str, name: str) -> Response:
+        _, store = voice_store(request)
+        if not store.delete(user_id, name):
+            raise HTTPException(404)
+        return Response(status_code=204)
+
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         d: Deps = websocket.app.state.deps
@@ -248,7 +326,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
             food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
             turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
-            early_lookups=d.early_lookups, whatsapp=d.whatsapp,
+            early_lookups=d.early_lookups, whatsapp=d.whatsapp, voices=d.voices, cloner=d.cloner, weather=d.weather,
         )
         try:
             while True:

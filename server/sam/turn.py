@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from sam.adapters.base import LlmAdapter, ToolCall
 from sam.modes import Mode
-from sam.protocol import Navigate, PhoneAction, Places, Priority
+from sam.protocol import Briefing, Navigate, PhoneAction, Places, Priority
 from sam.persona import EXAMPLE_MARKER, EXAMPLES
 from sam.references import REFERENCES, Reference
 from sam.speech import SentenceSplitter, TurnTimer
@@ -112,6 +112,8 @@ class TurnSink(Protocol):
     async def quote(self, ref: Reference) -> None: ...
     async def phone(self, action: PhoneAction) -> None: ...
     async def show(self, places: Places) -> None: ...
+    async def voice_changed(self, name: str) -> None: ...    # "" is Sam's own voice
+    async def brief(self, briefing: Briefing) -> None: ...
 
 
 def trim_history(history: list[dict[str, Any]], max_messages: int = 20) -> list[dict[str, Any]]:
@@ -274,6 +276,10 @@ class TurnRunner:
                     await sink.show(outcome.show)
                 if outcome.mode:
                     await sink.mode_changed(outcome.mode)
+                if outcome.voice is not None:
+                    await sink.voice_changed(outcome.voice)
+                if outcome.brief:
+                    await sink.brief(outcome.brief)
                 if outcome.quote:
                     self._quoted.add(outcome.quote.id)
                     await sink.quote(outcome.quote)

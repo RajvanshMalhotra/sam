@@ -3,6 +3,7 @@ package ai.sam.app
 import ai.sam.app.car.CarActivity
 import ai.sam.app.core.SamState
 import ai.sam.app.safety.SafetySection
+import ai.sam.app.voice.VoiceSection
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -33,6 +34,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var user: EditText
     private lateinit var mode: Spinner
     private val safety = SafetySection(this)
+    private val voices = VoiceSection(this) {
+        Triple(url.text.toString(), token.text.toString(), user.text.toString().trim())
+    }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.all { it }) startSam() else SamState.log("permissions denied: $granted")
@@ -69,6 +73,7 @@ class MainActivity : AppCompatActivity() {
         mute.setOnClickListener { SamState.muted.value = !SamState.muted.value }
         lifecycleScope.launch { SamState.muted.collect { mute.text = if (it) "Unmute" else "Mute" } }
         safety.bind()
+        voices.bind()
         findViewById<Button>(R.id.phoneApps).setOnClickListener {
             calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
                 Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))   // "Mummy ko call karo"

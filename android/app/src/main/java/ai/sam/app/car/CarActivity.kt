@@ -6,6 +6,7 @@ import ai.sam.app.TripStarter
 import ai.sam.app.core.SamState
 import ai.sam.app.core.SamStatus
 import ai.sam.app.nav.MapsLauncher
+import ai.sam.app.net.Briefing
 import ai.sam.app.net.NavPoint
 import ai.sam.app.net.Navigate
 import ai.sam.app.net.PhoneAction
@@ -63,6 +64,7 @@ class CarActivity : AppCompatActivity() {
     private lateinit var orbIcon: ImageView
     private lateinit var statusText: TextView
     private lateinit var heardText: TextView
+    private lateinit var voiceChip: TextView
     private lateinit var saidText: TextView
     private lateinit var actionRow: LinearLayout
     private lateinit var actionText: TextView
@@ -117,10 +119,19 @@ class CarActivity : AppCompatActivity() {
                     SamState.lastAction.collect {
                         actionText.text = it
                         actionRow.visibility = if (it.isBlank()) View.GONE else View.VISIBLE
-                        if (it.startsWith("Route to")) { choosing = null; showPlaces(SamState.places.value) }
+                        if (it.startsWith("Route to")) { choosing = null; showFound() }
                     }
                 }
-                launch { SamState.places.collect(::showPlaces) }
+                launch { SamState.places.collect { showFound() } }
+                launch { SamState.briefing.collect { showFound() } }
+                launch {
+                    combine(SamState.voice, SamState.voices, SamState.running) { v, all, r -> Triple(v, all, r) }
+                        .collect { (v, all, r) ->
+                            voiceChip.text = CarText.voiceLabel(v)
+                            voiceChip.contentDescription = "${CarText.voiceLabel(v).substringBefore(" ·")}. Tap to change voice."
+                            voiceChip.visibility = if (r && all.isNotEmpty()) View.VISIBLE else View.GONE
+                        }
+                }
                 launch { SamState.nowPlaying.collect(::showSong) }
                 launch { SamState.mode.collect(::showMode) }
                 launch {
@@ -185,6 +196,31 @@ class CarActivity : AppCompatActivity() {
         }
     }
 
+    /** The panel shows whatever came last: a briefing or a search's places (the service keeps only the newest). */
+    private fun showFound() {
+        val brief = SamState.briefing.value
+        if (brief != null) showBriefing(brief) else showPlaces(SamState.places.value)
+    }
+
+    private fun showBriefing(b: Briefing) {
+        placesList.removeAllViews()
+        placesTitle.text = "Mission briefing"
+        placesHint.text = if (b.destination == null) "Trip mode is on. Tell Sam where you're headed." else "Trip mode is on."
+        CarText.briefingRoute(b)?.let { placesList.addView(briefLine(R.drawable.ic_directions, it)) }
+        b.weather?.let { placesList.addView(briefLine(R.drawable.ic_cloud, "There: $it")) }
+        b.stop?.let { placesList.addView(placeCard(it, 1)) }
+    }
+
+    private fun briefLine(icon: Int, line: String) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(PANEL_2, 14)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        addView(ImageView(context).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(ACCENT) },
+            LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) })
+        addView(text(line, 18f, Color.WHITE, bold = true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+    }
+
     private fun showPlaces(found: Places?) {
         placesList.removeAllViews()
         if (found == null || found.places.isEmpty()) {
@@ -245,7 +281,7 @@ class CarActivity : AppCompatActivity() {
         if (SamState.running.value && SamState.connected.value) {
             choosing = p.placeId                   // shown as "Starting…" until Maps opens: nothing is claimed early
             SamState.chosen.tryEmit(p.placeId)     // the server starts the route, so Sam knows where they're going
-            showPlaces(SamState.places.value)
+            showFound()
         } else {
             MapsLauncher.launch(this, Navigate(NavPoint(p.lat, p.lng, p.name), emptyList()))
         }
@@ -309,6 +345,15 @@ class CarActivity : AppCompatActivity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         heardText = text("", 15f, DIM).apply { maxLines = if (compact) 1 else 2; ellipsize = TextUtils.TruncateAt.END }
+        voiceChip = text("", 14f, ACCENT, bold = true).apply {
+            background = pill(PANEL_2)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = View.GONE
+            isClickable = true; isFocusable = true
+            setOnClickListener {     // Sam's own → each voice they added → back
+                SamState.voiceRequests.tryEmit(CarText.nextVoice(SamState.voice.value, SamState.voices.value))
+            }
+        }
         saidText = text("", 20f, Color.WHITE).apply {
             setLineSpacing(0f, 1.15f)
             // the whole answer, shrinking to fit the space there is rather than cut mid-line
@@ -340,6 +385,7 @@ class CarActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 addView(statusText)
                 addView(heardText, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+                addView(voiceChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(18) })
         }
         val sam = panel().apply {

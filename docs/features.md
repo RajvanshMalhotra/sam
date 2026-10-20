@@ -185,6 +185,8 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Android Auto: Sam's status and line on the car's own screen, places as pins on its map | Built, not yet tried in a car (needs Android Auto's “unknown sources”) |
 | A trip plan or hotel shortlist as a WhatsApp message, with Google Maps links, for you or a contact: written in your WhatsApp, one tap on Send | Built (the hands-free Cloud API waits on Meta business verification) |
 | Voice notes in Sam's voice shared to WhatsApp (one tap to send) | Idea |
+| **Any voice:** Sam speaks in the voice of someone you love (Papa, Mummy, a friend, you), recorded live by them reading a consent line; switch by voice ("Papa ki awaaz mein bolo") or on the car screen; Gnani voice cloning | Built (checked live on the server 2026-10-21; phone test pending) |
+| "Hey Sam, suit up": Trip mode, the route, weather there and a dhaba on the way, as a mission briefing, with a briefing panel on the car screen | Built (checked live on the server 2026-10-21) |
 | Read incoming messages aloud and reply by voice | Backlog (spec §13) |
 | Hotel comparison from legitimate partner sources; booking page opens only once parked; you tap Pay | Designed (spec §6.6) |
 | Sam never handles payment | Designed (spec §6.6) |

@@ -26,6 +26,11 @@
     <Button android:id="@+id/carScreen" android:layout_width="match_parent" android:layout_height="64dp"
         android:text="Open car screen" android:textSize="20sp" />
 
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="16dp" android:text="Give Sam a voice" android:textSize="20sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/voicesSection" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="16dp" />
+
     <Button android:id="@+id/sos" android:layout_width="match_parent" android:layout_height="72dp"
         android:text="SOS" android:textSize="28sp" android:textStyle="bold"
         android:backgroundTint="#B71C1C" android:textColor="#FFFFFF" />

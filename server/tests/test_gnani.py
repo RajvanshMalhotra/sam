@@ -215,7 +215,7 @@ async def test_app_speaks_through_gnani_when_a_key_is_set(tmp_path):
     settings = Settings(_env_file=None, gnani_api_key="KEY", gnani_usage_log=str(tmp_path / "u.jsonl"),
                         tts_cache_dir=str(tmp_path / "c"), tts_voice="Nalini", tts_language="hi-IN")
     async with httpx.AsyncClient() as http:
-        stt, tts = speech_adapters(settings, http)
+        stt, tts, _ = speech_adapters(settings, http)
     assert isinstance(stt, PrismaStt) and isinstance(tts, TimbreTts)
     assert (tts._voice, tts._language) == ("Nalini", "hi-IN")
 
@@ -225,5 +225,5 @@ async def test_app_falls_back_to_stand_ins_without_a_key():
     from sam.app import speech_adapters
     from sam.config import Settings
     async with httpx.AsyncClient() as http:
-        stt, tts = speech_adapters(Settings(_env_file=None), http)
+        stt, tts, _ = speech_adapters(Settings(_env_file=None), http)
     assert isinstance(stt, FakeStt) and isinstance(tts, FakeTts)

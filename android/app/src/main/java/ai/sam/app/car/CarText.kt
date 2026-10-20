@@ -1,6 +1,7 @@
 package ai.sam.app.car
 
 import ai.sam.app.core.SamStatus
+import ai.sam.app.net.Briefing
 import ai.sam.app.net.Navigate
 import ai.sam.app.net.PhoneAction
 import ai.sam.app.net.PhoneResult
@@ -88,10 +89,32 @@ object CarText {
         }.trim()
     }
 
+    /** "Mysuru · 145 km · 3 h 10 min" */
+    fun briefingRoute(b: Briefing): String? = b.destination?.let { dest ->
+        listOfNotNull(dest, b.km?.let { "$it km" }, b.etaMinutes?.let(::duration)).joinToString(" · ")
+    }
+
+    fun duration(minutes: Int): String = when {
+        minutes < 60 -> "$minutes min"
+        minutes % 60 == 0 -> "${minutes / 60} h"
+        else -> "${minutes / 60} h ${minutes % 60} min"
+    }
+
+    /** Under Sam's status: whose voice he speaks in, and that it can be changed. */
+    fun voiceLabel(voice: String?): String = if (voice == null) "Sam's own voice · change" else "Speaking as $voice · change"
+
+    /** The voice after this one, in order: Sam's own ("") first, then the ones they added. */
+    fun nextVoice(current: String?, voices: List<String>): String {
+        val all = listOf("") + voices
+        return all[(all.indexOf(current ?: "").coerceAtLeast(0) + 1) % all.size]
+    }
+
     /** Google's "JM66+9JP, " at the start of an address: means nothing to a driver */
     private val PLUS_CODE = Regex("^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,3},?\\s*")
 
     val TRY = listOf(
+        "“Hey Sam, suit up”",
+        "“Hey Sam, Papa ki awaaz mein bolo”",
         "“Hey Sam, koi achha dhaba batao”",
         "“Hey Sam, Udaipur ka 2 din ka plan bana do”",
         "“Hey Sam, Arijit ke gaane chalao”",
