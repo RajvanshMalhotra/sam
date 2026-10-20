@@ -55,7 +55,12 @@ object CarText {
 
     fun actionLine(a: PhoneAction, failed: PhoneResult?): String {
         if (failed != null) {
-            val what = when (a.action) { "call" -> "call ${a.who.orEmpty()}".trim(); "play" -> "play that"; else -> a.action }
+            val what = when (a.action) {
+                "call" -> "call ${a.who.orEmpty()}".trim()
+                "whatsapp" -> "write to ${a.who ?: "you"} on WhatsApp"
+                "play" -> "play that"
+                else -> a.action
+            }
             val why = when (failed.reason) {
                 "no_contact" -> "no contact by that name"
                 "several" -> "more than one match"
@@ -77,6 +82,8 @@ object CarText {
             "calendar" -> "Added to your calendar: ${a.text}"
             "note" -> "Saved as a note"
             "open_link" -> "Sent to your notifications: ${a.text}"
+            // written, not sent: it goes when they tap Send
+            "whatsapp" -> "WhatsApp message ready${a.who?.let { " for $it" } ?: ""}: tap the notification to send"
             else -> ""
         }.trim()
     }

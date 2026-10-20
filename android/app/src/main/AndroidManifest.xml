@@ -34,6 +34,9 @@
     <!-- "Arijit ke gaane chalao": Spotify, or any music app that plays from a search -->
     <queries>
         <package android:name="com.spotify.music" />
+        <!-- "Rahul ko plan WhatsApp kar do": the message is written in WhatsApp for one tap on Send -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
         <intent>
             <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
         </intent>

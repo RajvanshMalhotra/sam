@@ -155,11 +155,11 @@ TOOLS: list[dict] = [
          "rooms": {"type": "integer", "description": "How many rooms, if they said"}},
         ["hotel", "town", "check_in", "check_out", "adults"]),
     _fn("send_whatsapp",
-        "Send something to the driver's own WhatsApp to read later: a trip plan, a shortlist of hotels or places, a "
-        "place's details. Only to them, never to anyone else. Places from your searches go in place_ids and get their "
-        "Google Maps links added.",
+        "Write a WhatsApp message for the driver to keep, or for one of their contacts: a trip plan, a shortlist of "
+        "hotels or places, a place's details. Their phone opens it in WhatsApp, written, and it goes when they tap "
+        "Send. Places from your searches go in place_ids and get their Google Maps links added.",
         # "rahul ko bhi whatsapp kar do" went to the driver's own WhatsApp as "Rahul ko bhej diya" 4 times in 4
-        # (2026-10-20, convo eval): who it is for is asked, and only "me" is sent
+        # (2026-10-20, convo eval): who it is for is asked
         {"to": {"type": "string", "description": "Who it is for, as they said it: 'me' when it's for the driver, or "
                                                  "the person's name ('Rahul', 'Mummy')"},
          "text": {"type": "string", "description": "The message, written to be read: short lines, in their language. "
@@ -739,18 +739,14 @@ class ToolBox:
                    f"{'s' if nights > 1 else ''}, {adults} guests. Open the notification to pick the room and pay.")
 
     async def _send_whatsapp(self, text: str, to: str = "me", place_ids: list[str] | None = None) -> ToolOutcome:
-        """To the driver's own number only. Links come from Maps' own place ids, never from Evon's words."""
+        """The phone's own WhatsApp opens it, written, for one tap on Send: to anyone in their contacts, with no
+        business account. The Cloud API (when on) sends to the driver's own number by itself. Links come from Maps'
+        own place ids, never from Evon's words."""
         who = " ".join((to or "me").split())[:40]
         named = _FOR_SOMEONE.search(self.said_text)   # their own words beat Evon's "me" (1 run in 4, 2026-10-20)
         if who.casefold() in _ME and named and named.group(1).casefold() not in _NOT_A_PERSON:
             who = named.group(1).title()
-        if who.casefold() not in _ME:
-            return ToolOutcome({"error": "only_to_the_driver", "note": f"nothing was sent to {who}; offer to send it "
-                                                                      f"to the driver's own WhatsApp to forward"},
-                               say=f"{who} को मैं सीधे नहीं भेज सकती। आपके WhatsApp पर भेज दूँ? वहाँ से forward कर दीजिए।",
-                               say_en=f"I can't message {who} directly. Shall I send it to your WhatsApp to forward?")
-        if self._whatsapp is None:
-            return ToolOutcome({"error": "whatsapp_not_set_up", "note": "save it with a phone note instead"})
+        me = who.casefold() in _ME
         text = (text or "").strip()[:3000]
         if not text:
             return ToolOutcome({"error": "invalid_arguments", "note": "the message"})
@@ -765,8 +761,19 @@ class ToolBox:
             line = p.name + (f" ⭐ {p.rating}" if p.rating else "") + (f"\n{p.address}" if p.address else "")
             link = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": p.name, "query_place_id": p.id})
             parts.append(f"{line}\n{link}")
+        message = "\n\n".join(parts)
+        if not (me and self._whatsapp):
+            # not sent until they tap Send: Sam says it's ready, never that it went (2026-10-20)
+            return ToolOutcome(
+                {"sent_to_phone": {"whatsapp_to": "me" if me else who, "places": [p.name for p in places]},
+                 "note": "written in WhatsApp on their phone; it goes when they tap Send"},
+                phone=PhoneAction(action="whatsapp", who=None if me else who, text=message),
+                say="WhatsApp message तैयार है: notification खोलकर Send दबा दीजिए।" if me else
+                    f"{who} के लिए WhatsApp message तैयार है: notification खोलकर Send दबा दीजिए।",
+                say_en="Your WhatsApp message is ready: open the notification and tap Send." if me else
+                       f"The WhatsApp message for {who} is ready: open the notification and tap Send.")
         try:
-            await self._whatsapp.send("\n\n".join(parts))
+            await self._whatsapp.send(message)
         except WhatsAppFailed as e:
             hi, en = _WHATSAPP_FAILED.get(e.reason, _WHATSAPP_FAILED["unavailable"])
             return ToolOutcome({"error": "whatsapp_failed", "reason": e.reason}, say=hi, say_en=en)

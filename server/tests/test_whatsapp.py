@@ -65,27 +65,31 @@ async def test_a_number_not_on_the_test_list_and_a_network_failure_are_told_apar
         assert (await box.run(call(text="plan"))).result["reason"] == "unavailable"
 
 
-async def test_without_whatsapp_set_up_evon_is_told_to_use_a_note():
-    out = await ToolBox(Known()).run(call(text="plan"))
-    assert out.result["error"] == "whatsapp_not_set_up" and out.say is None
+async def test_without_the_api_the_phone_writes_it_in_whatsapp_and_sam_never_says_sent():
+    # Meta refuses an unverified business ("Account restricted", 2026-10-20): the phone's own WhatsApp does it
+    out = await ToolBox(Known()).run(call(text="Vrindavan plan", place_ids=[HOTEL.id]))
+    assert out.phone.action == "whatsapp" and out.phone.who is None
+    assert out.phone.text.startswith("Vrindavan plan") and "query_place_id=ChIJ-hotel" in out.phone.text
+    assert "तैयार" in out.say and "Send" in out.say and "भेज दिया" not in out.say
+    assert "ready" in out.say_en and "sent" not in out.say_en.lower().replace("send", "")
 
 
-async def test_the_tool_is_offered_only_for_the_drivers_own_whatsapp():
+def test_the_tool_says_it_goes_when_they_tap_send():
     spec = next(t for t in TOOLS if t["function"]["name"] == "send_whatsapp")["function"]
     assert spec["parameters"]["required"] == ["to", "text"]
-    assert "never to anyone else" in spec["description"]
+    assert "tap" in spec["description"] and "Send" in spec["description"]
 
 
 @respx.mock
-async def test_a_message_for_someone_else_is_not_sent_and_sam_says_so():
+async def test_a_message_for_someone_else_is_written_on_the_phone_never_sent_by_the_api():
     # "rahul ko bhi whatsapp kar do" went to the driver's WhatsApp as "bhej diya" (2026-10-20)
     route = respx.post(SEND_URL).mock(return_value=httpx.Response(200, json={}))
     async with httpx.AsyncClient() as http:
         box = ToolBox(Known(), whatsapp=WhatsApp(http, "EAA", "1358891653975595", "919876543210"))
         out = await box.run(call(to="Rahul", text="plan"))
     assert not route.called
-    assert out.result["error"] == "only_to_the_driver"
-    assert "Rahul" in out.say and "forward" in out.say and "भेज दिया" not in out.say
+    assert (out.phone.action, out.phone.who) == ("whatsapp", "Rahul")
+    assert "Rahul" in out.say and "भेज दिया" not in out.say
 
 
 @respx.mock
@@ -95,7 +99,7 @@ async def test_their_words_naming_someone_beat_evons_me():
         box = ToolBox(Known(), whatsapp=WhatsApp(http, "EAA", "1358891653975595", "919876543210"))
         box.said_text = "aur ye rahul ko bhi whatsapp kar do"
         out = await box.run(call(to="me", text="plan"))
-        assert out.result["error"] == "only_to_the_driver" and "Rahul" in out.say
+        assert out.phone.who == "Rahul"
         for own in ["ye plan mujhe whatsapp pe bhej do", "isko whatsapp kar do", "mere whatsapp pe bhej do"]:
             box.said_text = own
             assert "sent_to_whatsapp" in (await box.run(call(text="plan"))).result, own

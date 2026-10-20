@@ -149,7 +149,8 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 turn_llm=turn_llm,
                 early_lookups=settings.early_lookups,
                 whatsapp=WhatsApp(http, settings.whatsapp_token, settings.whatsapp_phone_number_id, settings.whatsapp_to)
-                if settings.whatsapp_token and settings.whatsapp_phone_number_id and settings.whatsapp_to else None,
+                if settings.whatsapp_via_api and settings.whatsapp_token and settings.whatsapp_phone_number_id
+                and settings.whatsapp_to else None,
             )
             try:
                 yield

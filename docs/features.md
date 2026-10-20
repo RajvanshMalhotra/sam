@@ -183,7 +183,7 @@ Gnani models: **Prisma** (speech to text), **Evon v3.3** (the brain), **Timbre**
 | Announces who's calling; auto-SMS "Driving hoon, call back karta hoon" from your number | Idea (agreed direction) |
 | Car screen (“Sam Car”): the phone on a mount in a car with no screen, or the app on an aftermarket Android stereo; Sam's status, his whole answer, what he did, places found to tap and go, music, mute, SOS | Built (checked on an emulator at 1024×600, phone upright and sideways) |
 | Android Auto: Sam's status and line on the car's own screen, places as pins on its map | Built, not yet tried in a car (needs Android Auto's “unknown sources”) |
-| A trip plan or hotel shortlist sent to your own WhatsApp, with Google Maps links (WhatsApp Cloud API) | Built: needs the token (scripts/set-whatsapp.sh) |
+| A trip plan or hotel shortlist as a WhatsApp message, with Google Maps links, for you or a contact: written in your WhatsApp, one tap on Send | Built (the hands-free Cloud API waits on Meta business verification) |
 | Voice notes in Sam's voice shared to WhatsApp (one tap to send) | Idea |
 | Read incoming messages aloud and reply by voice | Backlog (spec §13) |
 | Hotel comparison from legitimate partner sources; booking page opens only once parked; you tap Pay | Designed (spec §6.6) |

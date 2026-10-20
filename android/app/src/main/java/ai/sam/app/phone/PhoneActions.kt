@@ -24,6 +24,7 @@ import android.telecom.TelecomManager
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -35,6 +36,7 @@ import java.time.ZoneId
  */
 object PhoneActions {
     private const val SPOTIFY = "com.spotify.music"
+    private val WHATSAPPS = listOf("com.whatsapp", "com.whatsapp.w4b")   // WhatsApp, WhatsApp Business
     private const val LINKS = "links"
 
     fun run(context: Context, a: PhoneAction): PhoneResult? {
@@ -55,6 +57,7 @@ object PhoneActions {
                 "calendar" -> addEvent(context, a.text, startMillis(a.start ?: return null), (a.minutes ?: 60) * 60_000L)
                 "note" -> Notes.add(context, a.text)
                 "open_link" -> linkToTap(context, a.url ?: return null, a.text)
+                "whatsapp" -> return whatsapp(context, a.who, a.text)
             }
             SamState.log("phone: ${a.action} ${a.text}${a.who ?: ""}${a.query ?: ""}")
         } catch (e: Exception) {
@@ -116,7 +119,35 @@ object PhoneActions {
      * A page for later, e.g. a hotel's booking page with the dates filled in: a notification they tap when they are
      * ready, never a page thrown on the screen while they drive. They pick the room and pay there.
      */
-    private fun linkToTap(context: Context, url: String, title: String) {
+    /**
+     * Written in the phone's own WhatsApp, for them to tap Send: a notification opens the chat (or, for themselves,
+     * WhatsApp's chat picker) with the message filled in. No business account; the contact is found on the phone.
+     */
+    private fun whatsapp(context: Context, who: String?, text: String): PhoneResult? {
+        val pm = context.packageManager
+        if (WHATSAPPS.none { pm.getLaunchIntentForPackage(it) != null }) return PhoneResult("whatsapp", "no_app", who.orEmpty())
+        var name = ""
+        val number = if (who.isNullOrBlank()) null else {
+            val canRead = granted(context, Manifest.permission.READ_CONTACTS)
+            when (val pick = ContactMatch.pick(who, if (canRead) contacts(context) else emptyList())) {
+                is Pick.One -> { name = pick.contact.name; pick.contact.number }
+                is Pick.Several -> return PhoneResult("whatsapp", "several", who, pick.names)
+                Pick.None -> return PhoneResult("whatsapp", if (canRead) "no_contact" else "no_permission", who)
+            }
+        }
+        linkToTap(context, waLink(number, text), if (number == null) "Your WhatsApp message from Sam" else "WhatsApp message for $name",
+            "Tap to open it in WhatsApp, then tap Send")
+        return null
+    }
+
+    /** wa.me with the number in international form (an Indian 10-digit number gets 91) and the text filled in. */
+    fun waLink(number: String?, text: String): String {
+        val digits = number.orEmpty().filter(Char::isDigit).trimStart('0')
+        val intl = if (digits.length == 10) "91$digits" else digits
+        return "https://wa.me/$intl?text=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+    }
+
+    private fun linkToTap(context: Context, url: String, title: String, detail: String = "Tap to open, check and pay") {
         if (!url.startsWith("https://")) return
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(LINKS, "Pages from Sam", NotificationManager.IMPORTANCE_DEFAULT))
@@ -126,7 +157,7 @@ object PhoneActions {
         nm.notify(url.hashCode(), NotificationCompat.Builder(context, LINKS)
             .setSmallIcon(android.R.drawable.ic_menu_agenda)
             .setContentTitle(title.ifBlank { "From Sam" })
-            .setContentText("Tap to open, check and pay")
+            .setContentText(detail)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build())

@@ -48,6 +48,8 @@ class CarTextTest {
         assertEquals("Calling Mummy", CarText.actionLine(ai.sam.app.net.PhoneAction("call", who = "Mummy"), null))
         assertEquals("Couldn't call Rahul: more than one match", CarText.actionLine(
             ai.sam.app.net.PhoneAction("call", who = "Rahul"), ai.sam.app.net.PhoneResult("call", "several")))
+        assertEquals("WhatsApp message ready for Rahul: tap the notification to send",
+            CarText.actionLine(ai.sam.app.net.PhoneAction("whatsapp", "plan", who = "Rahul"), null))
         assertEquals("Alarm set for 06:05", CarText.actionLine(ai.sam.app.net.PhoneAction("alarm", hour = 6, minute = 5), null))
     }
 

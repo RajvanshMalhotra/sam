@@ -42,7 +42,10 @@ class Settings(BaseSettings):
     open_model_dir: str = ""  # open-request classifiers, comma-separated dirs (model.onnx, tokenizer.json); empty → Evon decides when to ask
     swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable
-    # the driver's own WhatsApp (Cloud API, sam/whatsapp.py); any of the three empty → Sam can't send there
+    # WhatsApp: by default the phone opens the message in its own WhatsApp for one tap on Send. The Cloud API
+    # (sam/whatsapp.py) sends to the driver's own number hands-free, but Meta refuses an unverified business:
+    # "Account restricted" (2026-10-20). Turn it on once the business is verified.
+    whatsapp_via_api: bool = False
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""
     whatsapp_to: str = ""        # the driver's number with country code, e.g. 9198xxxxxxxx

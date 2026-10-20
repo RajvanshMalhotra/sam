@@ -60,12 +60,13 @@ def phone_problem(msg: PhoneResult, english: bool = False) -> str:
     if msg.reason == "several":
         names = ", ".join(msg.choices)
         return f"There are {len(msg.choices)}: {names}. Which one?" if english else \
-            f"{len(msg.choices)} नाम मिले: {names}। किसे call करूँ?"
+            f"{len(msg.choices)} नाम मिले: {names}। किसे {'call करूँ' if msg.action == 'call' else 'भेजूँ'}?"
+    app = "WhatsApp" if msg.action == "whatsapp" else "Spotify"
     lines = {
         "no_contact": (f"{who} isn't in your contacts.", f"Contacts में {who} नहीं मिला।"),
         "no_permission": ("I need permission for that: allow it in the Sam app.",
                           "इसके लिए permission चाहिए: Sam app में allow कर दीजिए।"),
-        "no_app": ("Spotify isn't on this phone.", "इस phone पर Spotify नहीं है।"),
+        "no_app": (f"{app} isn't on this phone.", f"इस phone पर {app} नहीं है।"),
         "failed": ("The phone couldn't do that.", "Phone से ये नहीं हो पाया।"),
     }
     en, hi = lines[msg.reason]

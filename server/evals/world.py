@@ -319,11 +319,3 @@ class WorldWeb:
                 return {"results": results}
         return {"results": []}
 
-
-class NoteWhatsApp:
-    """The driver's WhatsApp: what Sam sent stays here, nothing goes to Meta."""
-    def __init__(self):
-        self.sent: list[str] = []
-
-    async def send(self, text: str) -> None:
-        self.sent.append(text)

@@ -383,3 +383,16 @@ A search turn, live replay on a quiet GPU, timed from when they stop talking:
 - **Limits of the test number:** WhatsApp delivers free text only within 24 h of the driver's last message to Sam's
   number, so send it a "hi" before a drive. A send outside that window is accepted by the API and fails later,
   so Sam can't tell. The API Setup page's temporary token lasts 24 h.
+
+## 15. WhatsApp through the phone, not Meta's API (2026-10-20)
+
+- **Meta blocks the Cloud API for an unverified business.** Even the test number fails with 131031 "Business Account
+  locked"; WhatsApp Manager says "Account restricted … you will need to verify your business". A card and a
+  complete business profile were not enough.
+- **So the phone's own WhatsApp does it.** send_whatsapp makes the message (with Google Maps links from Sam's place ids),
+  and the phone posts a notification that opens WhatsApp with it written, in the right chat: tap Send. The contact
+  is found on the phone. It needs no business account, and works for other people too.
+- **Sam says it's ready, never that it was sent.** On the conversation eval: "Rahul ko bhi whatsapp kar do" 4/4,
+  "mujhe whatsapp pe bhej do" 3/4.
+- The Cloud API stays for later (`SAM_WHATSAPP_VIA_API=true` once Meta verifies the business): hands-free to the
+  driver's own number.

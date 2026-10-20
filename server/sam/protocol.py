@@ -181,7 +181,7 @@ class PhoneAction(BaseModel):
     the title) or note (text)."""
     type: Literal["phone.action"] = "phone.action"
     action: Literal["call", "play", "pause", "resume", "next", "previous", "alarm", "timer", "calendar", "note",
-                    "open_link"]
+                    "open_link", "whatsapp"]
     who: str | None = Field(default=None, max_length=80)
     url: str | None = Field(default=None, max_length=600)   # open_link: shown as a notification to tap, never opened
                                                              # over the road while they drive

@@ -32,4 +32,13 @@ class PhoneActionsTest {
         assertEquals("""{"type":"phone.result","action":"call","reason":"several","who":"Rahul","choices":["Rahul Gupta","Rahul Sharma"]}""",
             Codec.encode(PhoneResult("call", "several", "Rahul", listOf("Rahul Gupta", "Rahul Sharma"))))
     }
+
+    @Test fun aWhatsAppMessageOpensWrittenForTheRightNumber() {
+        assertEquals("https://wa.me/919876543210?text=Udaipur%20plan%0ADin%201%3A%20City%20Palace",
+            PhoneActions.waLink("098765 43210", "Udaipur plan\nDin 1: City Palace"))
+        assertEquals("https://wa.me/919876543210?text=hi", PhoneActions.waLink("+91 98765-43210", "hi"))
+        assertEquals("https://wa.me/?text=hi", PhoneActions.waLink(null, "hi"))   // to themselves: WhatsApp's picker
+        assertEquals(PhoneAction("whatsapp", "plan", who = "Rahul"),
+            Codec.decode("""{"type":"phone.action","action":"whatsapp","text":"plan","who":"Rahul"}"""))
+    }
 }
