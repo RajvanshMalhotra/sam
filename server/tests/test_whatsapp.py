@@ -132,6 +132,8 @@ async def test_twilio_failures_are_said_plainly():
         assert out.result["reason"] == "login_failed" and "Twilio" in out.say
         respx.post(TWILIO).mock(return_value=httpx.Response(400, json={"code": 63015}))
         assert (await box.run(call(text="plan"))).result["reason"] == "not_joined"
+        respx.post(TWILIO).mock(return_value=httpx.Response(400, json={"code": 21654, "message": "ContentSid Required"}))
+        assert (await box.run(call(text="plan"))).result["reason"] == "window_closed"
 
 
 def test_the_server_picks_its_whatsapp_sender_from_settings():

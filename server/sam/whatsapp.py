@@ -47,8 +47,9 @@ TWILIO_MAX_CHARS = 1600           # Twilio's limit for one message body
 
 # Twilio's error codes, as the reason Sam gives. Like Meta, a send outside the 24 h window is accepted here and only
 # fails later on Twilio's side.
+# 21654 "ContentSid Required": free text outside the 24 h window (2026-10-20, before the driver had joined)
 _TWILIO_REASONS = {20003: "login_failed", 21608: "number_not_allowed", 63015: "not_joined", 63016: "window_closed",
-                   21211: "number_not_allowed"}
+                   21211: "number_not_allowed", 21654: "window_closed"}
 
 
 class TwilioWhatsApp:
