@@ -41,6 +41,12 @@ class MainActivity : AppCompatActivity() {
         if (granted.values.all { it }) startSam()
         else findViewById<TextView>(R.id.status).text = "Sam needs the microphone and location"
     }
+    private val pickWallpaper = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ai.sam.app.car.Wallpaper.save(this@MainActivity, uri) }
+            showWallpaper(if (ok) "Your picture is the wallpaper now. At night Sam dims it." else "That picture couldn't be opened. Try another one.")
+        }
+    }
     private val calendar = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // music next: Android shows media sessions only to an app allowed in notification access
         if (!NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName))
@@ -68,6 +74,13 @@ class MainActivity : AppCompatActivity() {
         }
         safety.bind()
         voices.bind()
+        findViewById<Button>(R.id.wallpaperPick).setOnClickListener {
+            pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        findViewById<Button>(R.id.wallpaperReset).setOnClickListener {
+            ai.sam.app.car.Wallpaper.clear(this); showWallpaper("Back to Sam's own wallpaper.")
+        }
+        showWallpaper(null)
         findViewById<Button>(R.id.phoneApps).setOnClickListener {
             calendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
                 Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))   // "Mummy ko call karo"
@@ -88,6 +101,13 @@ class MainActivity : AppCompatActivity() {
         }
         val log = findViewById<TextView>(R.id.log)
         lifecycleScope.launch { SamState.log.collect { log.text = it.asReversed().joinToString("\n") } }
+    }
+
+    private fun showWallpaper(done: String?) {
+        val custom = ai.sam.app.car.Wallpaper.custom(this) != null
+        findViewById<TextView>(R.id.wallpaperStatus).text = done
+            ?: if (custom) "Your own picture, dimmed after sunset so it never glares." else "Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone."
+        findViewById<Button>(R.id.wallpaperReset).visibility = if (custom) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {

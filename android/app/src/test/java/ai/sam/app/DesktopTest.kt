@@ -65,6 +65,13 @@ class DesktopTest {
         assertEquals("350 m", CarText.distance(0.37)); assertEquals("3.4 km", CarText.distance(3.4)); assertEquals("11 km", CarText.distance(10.7)); assertEquals("12 km", CarText.distance(12.4))
     }
 
+    @Test fun aChosenPictureIsShrunkOnlyAsFarAsTheScreenNeeds() {
+        assertEquals(1, ai.sam.app.car.Wallpaper.sampleSize(1080, 2400, 2400))
+        assertEquals(2, ai.sam.app.car.Wallpaper.sampleSize(4000, 6000, 2400))
+        assertEquals(4, ai.sam.app.car.Wallpaper.sampleSize(12000, 9000, 2400))
+        assertEquals(1, ai.sam.app.car.Wallpaper.sampleSize(800, 600, 2400))
+    }
+
     @Test fun theSpeakerTagSaysWhoIsTalking() {
         assertEquals("Sam, as Papa", CarText.speakerTag(SamStatus.SPEAKING, false, true, true, "Papa"))
         assertEquals("Listening…", CarText.speakerTag(SamStatus.LISTENING, false, true, true, null))

@@ -91,7 +91,7 @@ class CarActivity : AppCompatActivity() {
     private var dockTimer: Job? = null
     private var bannerTimer: Job? = null
     private var bannerUp = false
-    private var night: Boolean? = null
+    private var shownWallpaper: String? = null       // which picture is up: Sam's day or night one, or the driver's own
     private var cardKey: Any? = null
     private var dismissedKey: Any? = null
     private var choosing: String? = null           // the place tapped, until Maps opens
@@ -99,6 +99,14 @@ class CarActivity : AppCompatActivity() {
     private var wide = false
     private val motion get() = ValueAnimator.areAnimatorsEnabled()
     private val prefs by lazy { getSharedPreferences("sam", MODE_PRIVATE) }
+
+    /** The driver's own picture as the wallpaper: from the phone's photo picker, no storage permission needed. */
+    private val pickWallpaper = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Wallpaper.save(this@CarActivity, uri) }
+            if (ok) { shownWallpaper = null; updateWallpaper() } else flashHint("That picture couldn't be opened. Try another one.")
+        }
+    }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (TripStarter.ready(this)) TripStarter.start(this) else openSettings()
@@ -165,7 +173,7 @@ class CarActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        readDebugSun(intent); updateWallpaper()
+        readDebugSun(intent); shownWallpaper = null; updateWallpaper()
     }
 
     /** Debug builds only: `--ef debug_sun <degrees>` fixes the sun's height, to see day and night on an emulator. */
@@ -173,19 +181,46 @@ class CarActivity : AppCompatActivity() {
         if (ai.sam.app.BuildConfig.DEBUG && intent?.hasExtra("debug_sun") == true) debugSun = intent.getFloatExtra("debug_sun", 20f).toDouble()
     }
 
-    /** Day or night wallpaper by the real sun where the car is; a slow crossfade when it changes. */
+    /** The driver's own picture if they chose one, else Sam's day or night wallpaper by the real sun; at night a
+     *  chosen picture is dimmed, so it never glares. A slow crossfade when it changes. */
     private fun updateWallpaper() {
         val loc = SamState.lastLocation
         val elevation = debugSun ?: SunClock.at(loc?.latitude ?: 12.97, loc?.longitude ?: 77.59, System.currentTimeMillis()).elevation
         val isNight = elevation < -4
-        if (isNight == night) return
-        val first = night == null
-        night = isNight
-        val res = if (isNight) R.drawable.wallpaper_night else R.drawable.wallpaper_day
-        if (first || !motion) { wallpaper.setImageResource(res); return }
-        wallpaper.animate().alpha(0f).setDuration(400).withEndAction {
-            wallpaper.setImageResource(res); wallpaper.animate().alpha(1f).setDuration(900).start()
-        }.start()
+        val custom = Wallpaper.custom(this)
+        val key = (custom?.lastModified()?.toString() ?: "sam") + if (isNight) ":night" else ":day"
+        if (key == shownWallpaper) return
+        val first = shownWallpaper == null
+        shownWallpaper = key
+        val show = {
+            val bitmap = if (custom != null) Wallpaper.load(this) else null
+            if (bitmap != null) {
+                wallpaper.setImageBitmap(bitmap)
+                wallpaper.colorFilter = if (isNight) android.graphics.PorterDuffColorFilter(0x73000000, android.graphics.PorterDuff.Mode.SRC_ATOP) else null
+            } else {
+                wallpaper.setImageResource(if (isNight) R.drawable.wallpaper_night else R.drawable.wallpaper_day)
+                wallpaper.colorFilter = null
+            }
+        }
+        if (first || !motion) { show(); return }
+        wallpaper.animate().alpha(0f).setDuration(300).withEndAction { show(); wallpaper.animate().alpha(1f).setDuration(700).start() }.start()
+    }
+
+    /** Long press on the desktop, as on any desktop: change the wallpaper. */
+    private fun askWallpaper() {
+        val options = mutableListOf("Choose from your photos")
+        if (Wallpaper.custom(this) != null) options += "Use Sam's wallpaper"
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Change wallpaper")
+            .setItems(options.toTypedArray()) { _, i ->
+                if (i == 0) pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                else { Wallpaper.clear(this); shownWallpaper = null; updateWallpaper() }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun flashHint(line: String) {
+        hint.text = line; hint.animate().alpha(1f).setDuration(150).start()
+        lifecycleScope.launch { delay(3_500); hint.text = HINT; showHint() }
     }
 
     // ---- the top bar and Sam's notification ----------------------------------------------------------------
@@ -507,7 +542,7 @@ class CarActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0); setShadowLayer(dp(8f), 0f, dp(1f), 0x66000000)
             }, LinearLayout.LayoutParams(dp(300), WRAP_CONTENT))
         }
-        hint = text("Say “Hey Sam”, or tap anywhere for your apps", 14f, TEXT, SamType.body(this)).apply {
+        hint = text(HINT, 14f, TEXT, SamType.body(this)).apply {
             gravity = Gravity.CENTER; alpha = 0f
             background = rounded(CHIP, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
         }
@@ -525,6 +560,7 @@ class CarActivity : AppCompatActivity() {
             addView(hint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28) })
             isClickable = true
             setOnClickListener { toggleDock() }                         // a tap on the wallpaper: the dock
+            setOnLongClickListener { askWallpaper(); true }             // a long press: change the wallpaper
         }
         if (!wide) lifecycleScope.launch {                               // upright: the time sits large on the wallpaper
             val time = SimpleDateFormat("HH:mm", Locale.getDefault()); val day = SimpleDateFormat("EEEE d MMMM", Locale.getDefault())
@@ -568,5 +604,6 @@ class CarActivity : AppCompatActivity() {
         val GO = 0xFF8FD6A4.toInt()
         val INK = 0xFF1A0E08.toInt()
         val SOS = 0xFFE5484D.toInt()
+        const val HINT = "Say “Hey Sam”, or tap anywhere for your apps"
     }
 }
