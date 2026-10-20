@@ -47,12 +47,12 @@ class Dock(
     private val prefs = context.getSharedPreferences("sam", Context.MODE_PRIVATE)
     private val pm = context.packageManager
     private val d = resources.displayMetrics.density
-    val sam = SamPod(context)
+    val sam = SamAtom(context)
 
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        background = GradientDrawable().apply { setColor(SURFACE); cornerRadius = 24 * d; setStroke((1 * d).toInt(), 0x24FFFFFF) }
+        background = GradientDrawable().apply { setColor(SURFACE); cornerRadius = 28 * d; setStroke((1 * d).toInt(), 0x33000000) }
         setPadding((6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt(), (8 * d).toInt())
         elevation = 12 * d
         contentDescription = "Dock"
@@ -93,14 +93,14 @@ class Dock(
         }
     }
 
-    private fun divider() = View(context).apply { setBackgroundColor(0x1FFFFFFF) }.also {
+    private fun divider() = View(context).apply { setBackgroundColor(0x26000000) }.also {
         it.layoutParams = LayoutParams((28 * d).toInt(), (1 * d).toInt()).apply { topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt() }
     }
 
     private fun slot(icon: Drawable?, description: String, onTap: () -> Unit): View = ImageView(context).apply {
         if (icon != null) setImageDrawable(icon) else {
             setImageResource(R.drawable.ic_apps)
-            imageTintList = ColorStateList.valueOf(0xFFE9E1EC.toInt())
+            imageTintList = ColorStateList.valueOf(0xFF15121A.toInt())
         }
         val pad = ((if (icon == null) 14 else 6) * d).toInt()
         setPadding(pad, pad, pad, pad)
@@ -138,6 +138,6 @@ class Dock(
     }
 
     companion object {
-        val SURFACE = 0xE6191420.toInt()      // the desktop's dark plum glass, opaque enough to read on any wallpaper
+        val SURFACE = 0xF5FFFFFF.toInt()      // over other apps there's no wallpaper to frost: near-white; on Sam's desktop it's glass
     }
 }

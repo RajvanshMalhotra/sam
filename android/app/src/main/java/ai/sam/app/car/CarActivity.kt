@@ -73,8 +73,9 @@ class CarActivity : AppCompatActivity() {
     private lateinit var stateText: TextView
     private lateinit var clock: TextView
     private lateinit var mute: ImageView
+    private lateinit var muteGlass: GlassBackground
     private lateinit var banner: LinearLayout
-    private lateinit var bannerFace: SamPod
+    private lateinit var bannerFace: SamAtom
     private lateinit var bannerTitle: TextView
     private lateinit var level: View
     private lateinit var levelTrack: FrameLayout
@@ -88,6 +89,8 @@ class CarActivity : AppCompatActivity() {
     private lateinit var hint: TextView
     private var dockShown = false
     private var bigClock: View? = null
+    private var glassSource: GlassSource? = null
+    private val glassViews = mutableListOf<View>()        // redrawn when the wallpaper behind them changes
     private var dockTimer: Job? = null
     private var bannerTimer: Job? = null
     private var bannerUp = false
@@ -193,14 +196,14 @@ class CarActivity : AppCompatActivity() {
         val first = shownWallpaper == null
         shownWallpaper = key
         val show = {
-            val bitmap = if (custom != null) Wallpaper.load(this) else null
-            if (bitmap != null) {
-                wallpaper.setImageBitmap(bitmap)
-                wallpaper.colorFilter = if (isNight) android.graphics.PorterDuffColorFilter(0x73000000, android.graphics.PorterDuff.Mode.SRC_ATOP) else null
-            } else {
-                wallpaper.setImageResource(if (isNight) R.drawable.wallpaper_night else R.drawable.wallpaper_day)
-                wallpaper.colorFilter = null
-            }
+            val mine = if (custom != null) Wallpaper.load(this) else null
+            val bitmap = mine ?: android.graphics.BitmapFactory.decodeResource(resources, if (isNight) R.drawable.wallpaper_night else R.drawable.wallpaper_day)
+            val dim = if (mine != null && isNight) android.graphics.PorterDuffColorFilter(0x73000000, android.graphics.PorterDuff.Mode.SRC_ATOP) else null
+            wallpaper.setImageBitmap(bitmap)
+            wallpaper.colorFilter = dim
+            val (blurred, scale) = GlassBackground.blur(bitmap)          // what the glass panels see through
+            glassSource = GlassSource(blurred, scale, wallpaper, dim)
+            wallpaper.post { glassViews.forEach { it.invalidate() } }
         }
         if (first || !motion) { show(); return }
         wallpaper.animate().alpha(0f).setDuration(300).withEndAction { show(); wallpaper.animate().alpha(1f).setDuration(700).start() }.start()
@@ -244,7 +247,7 @@ class CarActivity : AppCompatActivity() {
         mute.visibility = if (running) View.VISIBLE else View.GONE
         mute.setImageResource(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic)
         mute.contentDescription = if (muted) "Unmute Sam" else "Mute Sam"
-        (mute.background as GradientDrawable).setColor(if (muted) WARM else CHIP)
+        mute.background = if (muted) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(WARM) } else muteGlass
         mute.imageTintList = ColorStateList.valueOf(if (muted) INK else TEXT)
         bannerFace.status = if (running) status else SamStatus.OFF
         bannerFace.voiceName = voice
@@ -272,6 +275,7 @@ class CarActivity : AppCompatActivity() {
     }
 
     private fun showLevel(v: Float) {
+        bannerFace.level = v; dock.sam.level = v               // the atom's electrons quicken with Sam's voice
         val listening = SamState.status.value == SamStatus.LISTENING
         val speaking = SamState.status.value == SamStatus.SPEAKING
         levelTrack.visibility = if (listening || speaking) View.VISIBLE else View.GONE
@@ -334,8 +338,10 @@ class CarActivity : AppCompatActivity() {
             }
         }
         val has = bannerExtra.childCount > 0
+        val short = resources.configuration.screenHeightDp < 480
+        bannerBody.maxLines = if (has && short) 2 else 5
         bannerExtra.visibility = if (has) View.VISIBLE else View.GONE
-        closeRow.visibility = if (has) View.VISIBLE else View.GONE
+        closeRow.visibility = View.GONE
         if (has) { dismissedKey = null; showBanner(); scheduleBannerHide() }
     }
 
@@ -348,7 +354,7 @@ class CarActivity : AppCompatActivity() {
             gravity = Gravity.BOTTOM
             addView(text(b.destination, 26f, TEXT, SamType.headline(context)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            b.km?.let { addView(text("$it km", 22f, WARM, SamType.number(context))) }
+            b.km?.let { addView(text("$it km", 22f, KM, SamType.number(context))) }
         })
         val facts = listOfNotNull(b.etaMinutes?.let { "About ${CarText.duration(it)} to go" }, b.weather?.let { "There now: ${it.replace(" · ", ", ")}" })
         for (f in facts) bannerExtra.addView(text(f, 15f, TEXT_DIM, SamType.body(this)).apply { setPadding(0, dp(4), 0, 0) })
@@ -436,7 +442,7 @@ class CarActivity : AppCompatActivity() {
         stateText = text("Sam is off", 15f, TEXT, SamType.label(this)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val state = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(CHIP, 20)
+            background = glass(this, 24)
             setPadding(dp(14), 0, dp(16), 0)
             isClickable = true; isFocusable = true
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -444,9 +450,11 @@ class CarActivity : AppCompatActivity() {
             addView(stateText)
             setOnClickListener { talkOrStart() }
         }
-        clock = text("", 15f, TEXT, SamType.label(this)).apply { gravity = Gravity.CENTER }
+        clock = text("", 15f, TEXT, SamType.label(this)).apply {
+            gravity = Gravity.CENTER; background = glass(this, 24); setPadding(dp(16), 0, dp(16), 0)
+        }
         mute = ImageView(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(CHIP) }
+            muteGlass = glass(this, 24); background = muteGlass
             setPadding(dp(12), dp(12), dp(12), dp(12))
             isClickable = true; isFocusable = true
             setOnClickListener { SamState.muted.value = !SamState.muted.value }
@@ -458,7 +466,7 @@ class CarActivity : AppCompatActivity() {
         val gear = ImageView(this).apply {
             setImageResource(R.drawable.ic_settings)
             imageTintList = ColorStateList.valueOf(TEXT)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(CHIP) }
+            background = glass(this, 24)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             contentDescription = "Settings: voices, connection, SOS contacts"
             isClickable = true; isFocusable = true
@@ -478,11 +486,11 @@ class CarActivity : AppCompatActivity() {
         }
         if (!wide) clock.visibility = View.GONE    // upright the bar has no room in the middle: the time sits on the wallpaper
         // a soft shadow under the big clock: it reads on any wallpaper, a white sky full of clouds included
-        val bigTime = text("", 64f, TEXT, SamType.body(this)).apply {
+        val bigTime = text("", 64f, Color.WHITE, SamType.body(this)).apply {
             gravity = Gravity.CENTER; includeFontPadding = false; setPadding(dp(12), dp(4), dp(12), dp(4))
             setShadowLayer(dp(10f), 0f, dp(2f), 0x99000000.toInt())
         }
-        val bigDate = text("", 17f, TEXT, SamType.label(this)).apply {
+        val bigDate = text("", 17f, Color.WHITE, SamType.label(this)).apply {
             gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), dp(4)); setShadowLayer(dp(8f), 0f, dp(1f), 0x99000000.toInt())
         }
         val clockUpright = LinearLayout(this).apply {
@@ -493,7 +501,7 @@ class CarActivity : AppCompatActivity() {
         bigClock = clockUpright
 
         // Sam's notification, dropping from the top bar
-        bannerFace = SamPod(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        bannerFace = SamAtom(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         bannerTitle = text("Sam", 15f, TEXT_DIM, SamType.label(this))
         level = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(WARM) } }
         levelTrack = FrameLayout(this).apply {
@@ -514,16 +522,20 @@ class CarActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
             addView(actionText)
         }
-        closeRow = text("Close", 15f, TEXT_DIM, SamType.label(this)).apply {
-            gravity = Gravity.CENTER; minHeight = dp(48); visibility = View.GONE
+        // a × in the corner, as desktop notifications have: it never runs off a short screen like a bottom row did
+        closeRow = text("", 1f, TEXT_DIM, SamType.label(this)).apply { visibility = View.GONE }
+        val closeX = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close); imageTintList = ColorStateList.valueOf(TEXT_DIM)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = "Close Sam's message"
             isClickable = true; isFocusable = true
             setOnClickListener { dismissedKey = cardKey; hideBanner() }
         }
         banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(SURFACE, 22)
+            background = glass(this, 26)
             elevation = dp(14f)
-            setPadding(dp(16), dp(14), dp(16), dp(4))
+            setPadding(dp(16), dp(8), dp(16), dp(14))
             visibility = View.GONE
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -533,6 +545,7 @@ class CarActivity : AppCompatActivity() {
                     addView(bannerTitle)
                     addView(levelTrack, LinearLayout.LayoutParams(MATCH_PARENT, dp(3)).apply { topMargin = dp(6) })
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(closeX, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = -dp(8) })
             })
             addView(bannerBody, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(bannerExtra, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
@@ -543,6 +556,7 @@ class CarActivity : AppCompatActivity() {
 
         // the dock, hidden at the left edge until a tap
         dock = Dock(this, editable = true, onSam = { toggleDock(false); talkOrStart() }, onOpened = { toggleDock(false) })
+        dock.background = glass(dock, 28)
 
         // Sam off: one button and one line, centred on the wallpaper
         startButton = pill("Start Sam", WARM, INK) { talkOrStart() }.apply { textSize = 20f; typeface = SamType.headline(this@CarActivity) }
@@ -551,12 +565,12 @@ class CarActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(startButton, LinearLayout.LayoutParams(dp(240), dp(60)))
             addView(text("Then say “Hey Sam”. He listens for nothing else.", 15f, TEXT, SamType.body(this@CarActivity)).apply {
-                gravity = Gravity.CENTER; background = rounded(CHIP, 16); setPadding(dp(16), dp(8), dp(16), dp(8))
+                gravity = Gravity.CENTER; background = glass(this, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         }
         hint = text(HINT, 14f, TEXT, SamType.body(this)).apply {
             gravity = Gravity.CENTER; alpha = 0f
-            background = rounded(CHIP, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = glass(this, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
         }
 
         val root = FrameLayout(this).apply {
@@ -583,6 +597,12 @@ class CarActivity : AppCompatActivity() {
         return root
     }
 
+    /** Frosted glass over the wallpaper behind `v`; the view is redrawn when the wallpaper changes. */
+    private fun glass(v: View, radiusDp: Int): GlassBackground {
+        glassViews += v
+        return GlassBackground(v, { glassSource }, dp(radiusDp).toFloat())
+    }
+
     private fun pill(label: String, bg: Int, fg: Int, onTap: () -> Unit) = text(label, 16f, fg, SamType.label(this)).apply {
         gravity = Gravity.CENTER
         background = rounded(bg, 24)
@@ -605,15 +625,16 @@ class CarActivity : AppCompatActivity() {
         val SURFACE = 0xFF1B1622.toInt()      // notifications: opaque, nothing shows through what Sam says
         val BAR = 0xCC0E0A12.toInt()
         val CHIP = 0xCC191420.toInt()
-        val ROW = 0xFF261E2E.toInt()
-        val TEXT = 0xFFF6F1F4.toInt()
-        val TEXT_DIM = 0xFFC9BFC8.toInt()
+        val ROW = 0x8CFFFFFF.toInt()          // a brighter inset inside the glass
+        val TEXT = 0xFF15121A.toInt()         // ink on the white glass
+        val TEXT_DIM = 0xFF4E4856.toInt()
+        val KM = 0xFFB54E0C.toInt()           // Sam's orange, deep enough to read on white
         val WARM = 0xFFF58A3A.toInt()
         val COOL = 0xFF7CC0FF.toInt()
         val READY = 0xFF8FD6A4.toInt()
         val MUTED = 0xFF8A8290.toInt()
         val OFF = 0xFF6A6270.toInt()
-        val GO = 0xFF8FD6A4.toInt()
+        val GO = 0xFF1F7A45.toInt()
         val INK = 0xFF1A0E08.toInt()
         val SOS = 0xFFE5484D.toInt()
         const val HINT = "Say “Hey Sam”, or tap anywhere for your apps"

@@ -8,4 +8,5 @@
     <color name="sam_dim">#C9BFC8</color>
     <color name="sam_accent">#F58A3A</color>
     <color name="sam_sos">#E5484D</color>
+    <color name="sam_icon_ground">#15121A</color>
 </resources>

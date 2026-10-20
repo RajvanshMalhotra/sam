@@ -57,7 +57,8 @@
 
     <application
         android:label="Sam"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Sam"
         android:usesCleartextTraffic="true">
         <!-- Settings: opened from the gear on Sam's screen -->

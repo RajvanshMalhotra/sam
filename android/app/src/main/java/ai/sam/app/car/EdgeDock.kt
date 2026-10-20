@@ -34,12 +34,12 @@ class EdgeDock(private val context: Context) {
     private val collapseLater = Runnable { collapse() }
 
     private val handle = View(context).apply {
-        background = GradientDrawable().apply { setColor(0xCC191420.toInt()); cornerRadius = 8 * d; setStroke((1 * d).toInt(), 0x40FFFFFF) }
+        background = GradientDrawable().apply { setColor(0xF2FFFFFF.toInt()); cornerRadius = 8 * d; setStroke((1 * d).toInt(), 0x33000000) }
         contentDescription = "Sam and your apps"
         isClickable = true; isFocusable = true
         setOnClickListener { expand() }
     }
-    private val face = SamPod(context).apply {
+    private val face = SamAtom(context, disc = 0xF5FFFFFF.toInt()).apply {
         visibility = View.GONE
         contentDescription = "Sam. Double tap for your apps."
         setOnClickListener { expand() }
@@ -92,6 +92,7 @@ class EdgeDock(private val context: Context) {
             box.addView(dk, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = (10 * d).toInt() })
             dk.sam.status = SamState.status.value; dk.sam.voiceName = SamState.voice.value
+            dk.elevation = 16 * d
             dk.sam.contentDescription = "Sam's home"
             if (motion) { dk.translationX = -120 * d; dk.alpha = 0f; dk.animate().translationX(0f).alpha(1f).setDuration(220).start() }
         }
