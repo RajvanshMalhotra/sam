@@ -31,6 +31,7 @@
         <TextView style="@style/SamTitle" android:text="Wallpaper" />
         <TextView android:id="@+id/wallpaperStatus" style="@style/SamNote" android:text="Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone." />
         <Button android:id="@+id/wallpaperPick" style="@style/SamButton.Accent" android:text="Choose from your photos" />
+        <Button android:id="@+id/wallpaperTurn" style="@style/SamButton.Quiet" android:text="Turn the picture" />
         <Button android:id="@+id/wallpaperReset" style="@style/SamButton.Quiet" android:text="Use Sam's wallpaper" />
     </LinearLayout>
 

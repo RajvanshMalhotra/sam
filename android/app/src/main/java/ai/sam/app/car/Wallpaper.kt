@@ -23,7 +23,17 @@ object Wallpaper {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) false else {
             val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_SIDE) }
-            val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            // a camera photo says how it was held; the pixels don't
+            val turn = context.contentResolver.openInputStream(uri)?.use {
+                when (android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+            val bitmap = decoded?.let { if (turn != 0f) rotated(it, turn) else it }
             if (bitmap == null) false else {
                 val tmp = File(context.filesDir, "$FILE.part")
                 tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
@@ -36,6 +46,22 @@ object Wallpaper {
     }
 
     fun clear(context: Context) { File(context.filesDir, FILE).delete() }
+
+    /** A quarter turn anticlockwise: a landscape scene saved sideways (ground on the left) comes upright in one turn. */
+    fun turn(context: Context): Boolean {
+        val file = custom(context) ?: return false
+        val bitmap = BitmapFactory.decodeFile(file.path) ?: return false
+        val out = rotated(bitmap, -90f)
+        val tmp = File(context.filesDir, "$FILE.part")
+        tmp.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        out.recycle()
+        return tmp.renameTo(file)
+    }
+
+    private fun rotated(b: Bitmap, degrees: Float): Bitmap {
+        val m = android.graphics.Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true).also { if (it !== b) b.recycle() }
+    }
 
     /** The screen-sized bitmap to show, decoded small enough for this display. */
     fun load(context: Context): Bitmap? {

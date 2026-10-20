@@ -77,6 +77,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.wallpaperPick).setOnClickListener {
             pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
+        findViewById<Button>(R.id.wallpaperTurn).setOnClickListener {
+            lifecycleScope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ai.sam.app.car.Wallpaper.turn(this@MainActivity) }
+                showWallpaper("Turned a quarter. Tap again to keep turning.")
+            }
+        }
         findViewById<Button>(R.id.wallpaperReset).setOnClickListener {
             ai.sam.app.car.Wallpaper.clear(this); showWallpaper("Back to Sam's own wallpaper.")
         }
@@ -108,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.wallpaperStatus).text = done
             ?: if (custom) "Your own picture, dimmed after sunset so it never glares." else "Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone."
         findViewById<Button>(R.id.wallpaperReset).visibility = if (custom) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.wallpaperTurn).visibility = if (custom) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {

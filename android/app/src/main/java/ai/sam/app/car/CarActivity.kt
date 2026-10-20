@@ -209,11 +209,17 @@ class CarActivity : AppCompatActivity() {
     /** Long press on the desktop, as on any desktop: change the wallpaper. */
     private fun askWallpaper() {
         val options = mutableListOf("Choose from your photos")
-        if (Wallpaper.custom(this) != null) options += "Use Sam's wallpaper"
+        if (Wallpaper.custom(this) != null) { options += "Turn the picture"; options += "Use Sam's wallpaper" }
         androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Change wallpaper")
             .setItems(options.toTypedArray()) { _, i ->
-                if (i == 0) pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                else { Wallpaper.clear(this); shownWallpaper = null; updateWallpaper() }
+                when (options[i]) {
+                    "Choose from your photos" -> pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    "Turn the picture" -> lifecycleScope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Wallpaper.turn(this@CarActivity) }
+                        shownWallpaper = null; updateWallpaper()
+                    }
+                    else -> { Wallpaper.clear(this); shownWallpaper = null; updateWallpaper() }
+                }
             }
             .setNegativeButton("Cancel", null).show()
     }
@@ -471,8 +477,14 @@ class CarActivity : AppCompatActivity() {
             }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
         }
         if (!wide) clock.visibility = View.GONE    // upright the bar has no room in the middle: the time sits on the wallpaper
-        val bigTime = text("", 64f, TEXT, SamType.body(this)).apply { gravity = Gravity.CENTER; includeFontPadding = false }
-        val bigDate = text("", 17f, TEXT, SamType.label(this)).apply { gravity = Gravity.CENTER }
+        // a soft shadow under the big clock: it reads on any wallpaper, a white sky full of clouds included
+        val bigTime = text("", 64f, TEXT, SamType.body(this)).apply {
+            gravity = Gravity.CENTER; includeFontPadding = false; setPadding(dp(12), dp(4), dp(12), dp(4))
+            setShadowLayer(dp(10f), 0f, dp(2f), 0x99000000.toInt())
+        }
+        val bigDate = text("", 17f, TEXT, SamType.label(this)).apply {
+            gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), dp(4)); setShadowLayer(dp(8f), 0f, dp(1f), 0x99000000.toInt())
+        }
         val clockUpright = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -538,9 +550,9 @@ class CarActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(startButton, LinearLayout.LayoutParams(dp(240), dp(60)))
-            addView(text("Then say “Hey Sam”. He listens for nothing else.", 16f, TEXT, SamType.body(this@CarActivity)).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0); setShadowLayer(dp(8f), 0f, dp(1f), 0x66000000)
-            }, LinearLayout.LayoutParams(dp(300), WRAP_CONTENT))
+            addView(text("Then say “Hey Sam”. He listens for nothing else.", 15f, TEXT, SamType.body(this@CarActivity)).apply {
+                gravity = Gravity.CENTER; background = rounded(CHIP, 16); setPadding(dp(16), dp(8), dp(16), dp(8))
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         }
         hint = text(HINT, 14f, TEXT, SamType.body(this)).apply {
             gravity = Gravity.CENTER; alpha = 0f
