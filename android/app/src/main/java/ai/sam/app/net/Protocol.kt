@@ -41,7 +41,8 @@ data class NowPlaying(val title: String, val artist: String = "", val app: Strin
 
 /** A phone action that couldn't be done as asked (no_contact, several, no_permission, no_app, failed): Sam says so. */
 @Serializable @SerialName("phone.result")
-data class PhoneResult(val action: String, val reason: String, val who: String = "", val choices: List<String> = emptyList()) : PhoneMsg
+data class PhoneResult(val action: String, val reason: String, val who: String = "", val choices: List<String> = emptyList(),
+                       val app: String = "") : PhoneMsg
 
 /** A place tapped on the car screen, from the last places shown: the server starts the route there. */
 @Serializable @SerialName("place.chosen")
@@ -113,6 +114,7 @@ data class PhoneAction(
     val who: String? = null,
     val query: String? = null,
     val url: String? = null,
+    val app: String? = null,       // play: the music app they named, if they did
 ) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg

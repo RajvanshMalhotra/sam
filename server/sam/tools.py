@@ -141,14 +141,17 @@ TOOLS: list[dict] = [
                                                  "phone number"}},
         ["who"]),
     _fn("music",
-        "Songs on Spotify: play what they ask for, or pause, resume, skip to the next or go back to the previous "
-        "song. Only music.",
+        "Songs in their music app: play what they ask for, or pause, resume, skip to the next or go back to the "
+        "previous song. Only music.",
         {"action": {"type": "string", "enum": ["play", "pause", "resume", "next", "previous"]},
          # "brown monday" went to Spotify as heard; it was Brown Munde (2026-10-17)
          "what": {"type": "string", "description": "For play: the song, artist, film, playlist or mood they mean, "
-                                                  "spelt the way Spotify knows it: speech-to-text mishears names, so "
+                                                  "spelt the way music apps know it: speech-to-text mishears names, so "
                                                   "write the real title ('Arijit Singh', 'Kun Faya Kun', 'road trip "
-                                                  "songs')"}},
+                                                  "songs')"},
+         # the phone plays in the app they listen to most; a named one wins (2026-10-21)
+         "app": {"type": "string", "description": "Only when they name the app ('YouTube Music pe chalao', 'Spotify "
+                                                 "par'): its name. Else leave it out."}},
         ["action"]),
     # "book kar do" got a flat "can't": Sam does everything up to paying, and the user pays (2026-10-17)
     _fn("open_booking",
@@ -808,14 +811,17 @@ class ToolBox:
         return ToolOutcome({"sent_to_whatsapp": {"places": [p.name for p in places]}},
                            say="WhatsApp पर भेज दिया।", say_en="Sent it to your WhatsApp.")
 
-    async def _music(self, action: str, what: str | None = None) -> ToolOutcome:
-        """Spotify plays it; pause and skip go to whichever app is playing. Confirmed in fixed words, at once."""
+    async def _music(self, action: str, what: str | None = None, app: str | None = None) -> ToolOutcome:
+        """Their music app plays it (the phone picks the one they listen to most, unless they named one); pause and
+        skip go to whichever app is playing. Confirmed in fixed words, at once."""
         what = " ".join((what or "").split())[:120]
+        app = " ".join((app or "").split())[:40] or None
         if action == "play" and what:
             what = await self._song_meant(what)
-            return ToolOutcome({"sent_to_phone": {"action": "play", "what": what}},
-                               phone=PhoneAction(action="play", query=what),
-                               say=f"Spotify पर {what} चला रही हूँ।", say_en=f"Playing {what} on Spotify.")
+            return ToolOutcome({"sent_to_phone": {"action": "play", "what": what, **({"app": app} if app else {})}},
+                               phone=PhoneAction(action="play", query=what, app=app),
+                               say=f"{app} पर {what} चला रही हूँ।" if app else f"{what} चला रही हूँ।",
+                               say_en=f"Playing {what} on {app}." if app else f"Playing {what}.")
         if action not in ("play", "pause", "resume", "next", "previous"):
             return ToolOutcome({"error": "invalid_arguments"})
         action = "resume" if action == "play" else action      # "gaana chalao": carry on with what was playing
@@ -835,7 +841,7 @@ class ToolBox:
                     return heard
                 reply = "".join([e.text async for e in self._llm.stream(
                     [{"role": "user", "content": SONG_MEANT.format(heard=heard, titles=titles)}], [])])
-        except Exception as e:     # slow or down: Spotify gets what was heard
+        except Exception as e:     # slow or down: the music app gets what was heard
             log.info("song lookup skipped: %s", e.__class__.__name__)
             return heard
         meant = " ".join(re.sub(r"(?s)<think>.*?</think>", "", reply).strip().strip('"').split())[:120]

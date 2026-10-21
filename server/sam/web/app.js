@@ -559,7 +559,7 @@ function phoneAction(m) {
   if (m.action === "calendar") return `calendar: “${m.text}” at ${m.start.replace("T", " ")} for ${m.minutes} min`;
   const q = encodeURIComponent(m.query || "");
   if (m.action === "call") return `call ${m.who} (the phone dials it from its contacts)`;
-  if (m.action === "play") return `Spotify: play “${m.query}” <a href="https://open.spotify.com/search/${q}" target="_blank">open</a>`;
+  if (m.action === "play") return `Play “${m.query}”${m.app ? " in " + m.app : ""} <a href="https://open.spotify.com/search/${q}" target="_blank">open</a>`;
   if (["pause", "resume", "next", "previous"].includes(m.action)) return `music: ${m.action}`;
   if (m.action === "open_link") return `<a href="${m.url}" target="_blank">${m.text}</a> (a notification on the phone)`;
   return `note: “${m.text}”`;

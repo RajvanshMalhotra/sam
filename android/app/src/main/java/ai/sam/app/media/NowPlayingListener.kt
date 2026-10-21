@@ -21,6 +21,7 @@ class NowPlayingListener : NotificationListenerService() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = publish()
         override fun onPlaybackStateChanged(state: PlaybackState?) = publish()
     }
+    private val since = mutableMapOf<String, Long>()     // app -> when it started playing, for listening time
     private val changed = MediaSessionManager.OnActiveSessionsChangedListener { watch(it ?: emptyList()) }
 
     override fun onListenerConnected() {
@@ -47,7 +48,16 @@ class NowPlayingListener : NotificationListenerService() {
         publish()
     }
 
+    /** Adds up how long each app plays, so a song goes to the app they listen to most (MusicApps.choose). */
+    private fun count() {
+        val now = System.currentTimeMillis()
+        val playing = controllers.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }.map { it.packageName }.toSet()
+        for (pkg in since.keys - playing) MusicPlayer.addListened(this, pkg, now - since.remove(pkg)!!)
+        for (pkg in playing - since.keys) since[pkg] = now
+    }
+
     private fun publish() {
+        count()
         val c = controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: controllers.firstOrNull()
         val meta = c?.metadata

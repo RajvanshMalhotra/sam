@@ -107,7 +107,9 @@ async def test_calls_and_music_go_to_the_phone_and_are_confirmed_at_once():
     call = await box.run(ToolCall("c", "call", {"who": "Mummy"}))
     assert call.phone.action == "call" and call.phone.who == "Mummy" and call.say_en == "Calling Mummy."
     play = await box.run(ToolCall("p", "music", {"action": "play", "what": "Arijit Singh"}))
-    assert play.phone.query == "Arijit Singh" and "Spotify" in play.say
+    assert play.phone.query == "Arijit Singh" and play.say == "Arijit Singh चला रही हूँ।" and play.phone.app is None
+    named = await box.run(ToolCall("y", "music", {"action": "play", "what": "Kesariya", "app": "YouTube Music"}))
+    assert named.phone.app == "YouTube Music" and named.say_en == "Playing Kesariya on YouTube Music."
     skip = await box.run(ToolCall("n", "music", {"action": "next"}))
     assert skip.phone.action == "next" and skip.say == "अगला गाना।"
     bare = await box.run(ToolCall("b", "music", {"action": "play"}))     # "gaana chalao": carry on playing

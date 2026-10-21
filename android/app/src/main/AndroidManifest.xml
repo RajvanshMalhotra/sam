@@ -33,7 +33,17 @@
 
     <!-- "Arijit ke gaane chalao": Spotify, or any music app that plays from a search -->
     <queries>
+        <!-- "gaana chalao": their music app, played through its media session (MusicApps.KNOWN) -->
         <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.jio.media.jiobeats" />
+        <package android:name="com.bsbportal.music" />
+        <package android:name="com.gaana" />
+        <package android:name="com.amazon.mp3" />
+        <package android:name="com.apple.android.music" />
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
         <!-- "Rahul ko plan WhatsApp kar do": the message is written in WhatsApp for one tap on Send -->
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />

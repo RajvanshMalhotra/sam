@@ -1,6 +1,7 @@
 package ai.sam.app.phone
 
 import ai.sam.app.core.SamState
+import ai.sam.app.media.MusicPlayer
 import ai.sam.app.net.PhoneAction
 import ai.sam.app.net.PhoneResult
 import ai.sam.app.safety.CallAudio
@@ -8,7 +9,6 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.SearchManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -19,7 +19,6 @@ import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import android.provider.MediaStore
 import android.telecom.TelecomManager
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
@@ -30,20 +29,20 @@ import java.time.ZoneId
 
 /**
  * Sam asked the phone itself to do something: the dialer calls a contact (looked up here; contacts never leave the
- * phone), Spotify plays, the media keys pause or skip, the clock app rings the alarm even if Sam is closed, the
+ * phone), their music app plays, the media keys pause or skip, the clock app rings the alarm even if Sam is closed, the
  * calendar keeps the event, and notes stay on this phone (the server keeps nothing). What can't be done as asked
  * comes back as a PhoneResult, for Sam to say.
  */
 object PhoneActions {
-    private const val SPOTIFY = "com.spotify.music"
     private val WHATSAPPS = listOf("com.whatsapp", "com.whatsapp.w4b")   // WhatsApp, WhatsApp Business
     private const val LINKS = "links"
 
-    fun run(context: Context, a: PhoneAction): PhoneResult? {
+    /** [later]: what turned out not to work after all, e.g. a song that never started. */
+    fun run(context: Context, a: PhoneAction, later: (PhoneResult) -> Unit = {}): PhoneResult? {
         try {
             when (a.action) {
                 "call" -> return call(context, a.who.orEmpty())
-                "play" -> return play(context, a.query.orEmpty())
+                "play" -> return MusicPlayer.play(context, a.query.orEmpty(), a.app, later)
                 "pause", "resume", "next", "previous" -> mediaKey(context, a.action)
                 "alarm" -> start(context, Intent(AlarmClock.ACTION_SET_ALARM)
                     .putExtra(AlarmClock.EXTRA_HOUR, a.hour ?: return null)
@@ -99,21 +98,6 @@ object PhoneActions {
     )?.use { c ->
         buildList { while (c.moveToNext()) add(Contact(c.getString(0).orEmpty(), c.getString(1).orEmpty())) }
     } ?: emptyList()
-
-    /** Spotify plays the best match for what they said (Android's "play from search", as voice assistants use). */
-    private fun play(context: Context, query: String): PhoneResult? {
-        val search = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-            .putExtra(SearchManager.QUERY, query)
-            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-        val spotify = Intent(search).setPackage(SPOTIFY)
-        val intent = when {
-            spotify.resolveActivity(context.packageManager) != null -> spotify
-            search.resolveActivity(context.packageManager) != null -> search   // another music app
-            else -> return PhoneResult("play", "no_app")
-        }
-        start(context, intent)
-        return null
-    }
 
     /**
      * A page for later, e.g. a hotel's booking page with the dates filled in: a notification they tap when they are

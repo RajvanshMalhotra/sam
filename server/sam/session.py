@@ -65,7 +65,17 @@ def phone_problem(msg: PhoneResult, english: bool = False) -> str:
         names = ", ".join(msg.choices)
         return f"There are {len(msg.choices)}: {names}. Which one?" if english else \
             f"{len(msg.choices)} नाम मिले: {names}। किसे {'call करूँ' if msg.action == 'call' else 'भेजूँ'}?"
-    app = "WhatsApp" if msg.action == "whatsapp" else "Spotify"
+    if msg.action == "play":    # the phone picked their music app, or the one they named (msg.app)
+        named = msg.app
+        lines = {
+            "no_app": (f"{named} isn't on this phone." if named else "There's no music app on this phone.",
+                       f"इस phone पर {named} नहीं है।" if named else "इस phone पर कोई music app नहीं है।"),
+            "failed": (f"{named or 'The music app'} didn't play it: open it once, then ask again.",
+                       f"{named or 'Music app'} में गाना नहीं चला: उसे एक बार खोलकर फिर बोलिए।"),
+        }
+        en, hi = lines.get(msg.reason, ("The phone couldn't do that.", "Phone से ये नहीं हो पाया।"))
+        return en if english else hi
+    app = "WhatsApp"
     lines = {
         "no_contact": (f"{who} isn't in your contacts.", f"Contacts में {who} नहीं मिला।"),
         "no_permission": ("I need permission for that: allow it in the Sam app.",

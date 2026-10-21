@@ -11,6 +11,7 @@ import ai.sam.app.core.SamState
 import ai.sam.app.core.SamStatus
 import ai.sam.app.car.CarText
 import ai.sam.app.car.SaidSoFar
+import ai.sam.app.media.MusicPlayer
 import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.phone.PhoneActions
 import ai.sam.app.net.*
@@ -255,9 +256,9 @@ class SamService : Service(), SamSocket.Listener {
                 SamState.lastAction.value = CarText.routeLine(msg, SamState.display.value)
             }
             is PhoneAction -> {
-                val failed = PhoneActions.run(this, msg)   // "do Rahul hain: kaunsa?"
+                val failed = PhoneActions.run(this, msg) { socket.send(it) }   // "do Rahul hain: kaunsa?"
                 failed?.let { socket.send(it) }
-                SamState.lastAction.value = CarText.actionLine(msg, failed)
+                SamState.lastAction.value = CarText.actionLine(msg, failed, MusicPlayer.lastApp.takeIf { msg.action == "play" })
             }
             SosRequest -> Sos.trigger(this, "voice")
             is ModeChanged -> { mode = msg.mode; SamState.mode.value = msg.mode }

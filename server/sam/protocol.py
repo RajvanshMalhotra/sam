@@ -85,6 +85,7 @@ class PhoneResult(BaseModel):
     reason: Literal["no_contact", "several", "no_permission", "no_app", "failed"]
     who: str = Field(default="", max_length=80)
     choices: list[str] = Field(default_factory=list, max_length=5)
+    app: str = Field(default="", max_length=40)     # play: the music app it went to
 
 
 class PlaceChosen(BaseModel):
@@ -215,7 +216,7 @@ class BargeVerdict(BaseModel):
 
 class PhoneAction(BaseModel):
     """Do it with the phone itself: call (who: a contact's name or a number, looked up on the phone; contacts never
-    leave it), play (query, on Spotify), pause / resume / next / previous (the media app playing), alarm (hour,
+    leave it), play (query, in their music app; app when they named one), pause / resume / next / previous (the media app playing), alarm (hour,
     minute, text as its label), timer (seconds, text), calendar (start as local 'YYYY-MM-DDTHH:MM', minutes, text as
     the title) or note (text)."""
     type: Literal["phone.action"] = "phone.action"
@@ -225,6 +226,7 @@ class PhoneAction(BaseModel):
     url: str | None = Field(default=None, max_length=600)   # open_link: shown as a notification to tap, never opened
                                                              # over the road while they drive
     query: str | None = Field(default=None, max_length=120)
+    app: str | None = Field(default=None, max_length=40)
     text: str = ""
     hour: int | None = Field(default=None, ge=0, le=23)
     minute: int | None = Field(default=None, ge=0, le=59)

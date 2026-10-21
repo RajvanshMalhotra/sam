@@ -126,7 +126,7 @@ object CarText {
         } + if (stops > 0) " ($stops stop${if (stops > 1) "s" else ""})" else ""
     }
 
-    fun actionLine(a: PhoneAction, failed: PhoneResult?): String {
+    fun actionLine(a: PhoneAction, failed: PhoneResult?, musicApp: String? = null): String {
         if (failed != null) {
             val what = when (a.action) {
                 "call" -> "call ${a.who.orEmpty()}".trim()
@@ -145,7 +145,7 @@ object CarText {
         }
         return when (a.action) {
             "call" -> "Calling ${a.who.orEmpty()}"
-            "play" -> "Playing ${a.query.orEmpty()} on Spotify"
+            "play" -> "Playing ${a.query.orEmpty()}" + (musicApp?.let { " on $it" } ?: "")
             "pause" -> "Music paused"
             "resume" -> "Music playing"
             "next" -> "Next song"

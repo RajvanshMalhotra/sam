@@ -780,6 +780,11 @@ def test_a_call_the_phone_couldnt_place_is_explained_in_their_language():
     assert phone_problem(several) == "2 नाम मिले: Rahul Sharma, Rahul Gupta। किसे call करूँ?"
     assert phone_problem(PhoneResult(action="call", reason="no_contact", who="Mummy"), english=True) == \
         "Mummy isn't in your contacts."
+    # a song goes to their own music app: what's said names it, never a hardcoded Spotify
+    assert phone_problem(PhoneResult(action="play", reason="no_app", app="YouTube Music"), english=True) == \
+        "YouTube Music isn't on this phone."
+    assert phone_problem(PhoneResult(action="play", reason="failed", app="Spotify")) == \
+        "Spotify में गाना नहीं चला: उसे एक बार खोलकर फिर बोलिए।"
 
 
 async def test_a_closing_heard_after_sam_spoke_gets_no_reply():
