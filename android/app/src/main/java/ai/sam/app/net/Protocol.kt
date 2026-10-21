@@ -13,6 +13,8 @@ data class TripStart(
     @SerialName("user_id") val userId: String,
     val mode: String = "simple",
     val destination: String? = null,
+    /** The language Sam's words are shown in: english, hindi or hinglish. */
+    val display: String = "hinglish",
 ) : PhoneMsg
 
 @Serializable @SerialName("trip.end") data object TripEnd : PhoneMsg
@@ -48,6 +50,9 @@ data class PlaceChosen(@SerialName("place_id") val placeId: String) : PhoneMsg
 /** A voice picked on the car screen: one the driver added (by name), or Sam's own (null). */
 @Serializable @SerialName("voice.set") data class VoiceSet(val name: String? = null) : PhoneMsg
 
+/** The driver changed the language Sam's words are shown in. */
+@Serializable @SerialName("display.set") data class DisplaySet(val display: String) : PhoneMsg
+
 @Serializable sealed interface ServerMsg
 
 @Serializable @SerialName("utterance.start")
@@ -60,6 +65,8 @@ data class UtteranceStart(
 ) : ServerMsg
 
 @Serializable @SerialName("utterance.end") data class UtteranceEnd(val id: String) : ServerMsg
+/** The screen's copy of a line Sam is saying, in the driver's reading language: replaces utterance.start's text. */
+@Serializable @SerialName("utterance.text") data class UtteranceText(val id: String, val text: String) : ServerMsg
 @Serializable data class NavPoint(val lat: Double, val lng: Double, val label: String)
 @Serializable @SerialName("navigate") data class Navigate(val destination: NavPoint, val waypoints: List<NavPoint>) : ServerMsg
 @Serializable @SerialName("mode.changed") data class ModeChanged(val mode: String) : ServerMsg

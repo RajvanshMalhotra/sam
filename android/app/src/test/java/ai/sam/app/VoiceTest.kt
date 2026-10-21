@@ -26,7 +26,7 @@ class VoiceTest {
     }
 
     @Test fun theStatusSaysWhoseVoiceSamSpeaksIn() {
-        assertEquals("Speaking as Papa", CarText.status(ai.sam.app.core.SamStatus.SPEAKING, false, true, "Papa"))
+        assertEquals("Papa", CarText.status(ai.sam.app.core.SamStatus.SPEAKING, false, true, "Papa"))
         assertEquals("Speaking", CarText.status(ai.sam.app.core.SamStatus.SPEAKING, false))
         assertEquals("Listening…", CarText.status(ai.sam.app.core.SamStatus.LISTENING, false, true, "Papa"))
     }

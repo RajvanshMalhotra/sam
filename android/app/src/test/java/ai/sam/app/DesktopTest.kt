@@ -56,13 +56,22 @@ class DesktopTest {
     }
 
     @Test fun theTopBarAndNotificationSayWhatSamIsDoing() {
-        assertEquals("Speaking as Papa", CarText.topBarState(SamStatus.SPEAKING, false, true, true, "Papa"))
+        assertEquals("Papa", CarText.topBarState(SamStatus.SPEAKING, false, true, true, "Papa"))
         assertEquals("Sam is ready", CarText.topBarState(SamStatus.WAITING, false, true, true, null))
         assertEquals("Muted", CarText.topBarState(SamStatus.LISTENING, true, true, true, null))
         assertEquals("Sam is off", CarText.topBarState(SamStatus.OFF, false, false, false, null))
-        assertEquals("Sam, as Papa", CarText.bannerTitle(SamStatus.SPEAKING, "Papa"))
+        assertEquals("Papa", CarText.bannerTitle(SamStatus.SPEAKING, "Papa"))
         assertEquals("Listening…", CarText.bannerTitle(SamStatus.LISTENING, "Papa"))
         assertEquals("350 m", CarText.distance(0.37)); assertEquals("3.4 km", CarText.distance(3.4)); assertEquals("11 km", CarText.distance(10.7)); assertEquals("12 km", CarText.distance(12.4))
+    }
+
+    @Test fun theDesktopSpeaksTheDriversReadingLanguage() {
+        assertEquals("Sam ready hai", CarText.topBarState(SamStatus.WAITING, false, true, true, null, "hinglish"))
+        assertEquals("सुन रहे हैं…", CarText.topBarState(SamStatus.LISTENING, false, true, true, null, "hindi"))
+        assertEquals("Papa", CarText.topBarState(SamStatus.SPEAKING, false, true, true, "Papa", "hindi"))
+        assertEquals("Lagbhag 2 h baaki", ai.sam.app.car.Words.t("toGo", "hinglish").format("2 h"))
+        assertEquals("Stop here", ai.sam.app.car.Words.t("stopHere", "english"))
+        assertEquals("unknown", ai.sam.app.car.Words.t("unknown", "hindi"))
     }
 
     @Test fun aChosenPictureIsShrunkOnlyAsFarAsTheScreenNeeds() {
@@ -73,7 +82,7 @@ class DesktopTest {
     }
 
     @Test fun theSpeakerTagSaysWhoIsTalking() {
-        assertEquals("Sam, as Papa", CarText.speakerTag(SamStatus.SPEAKING, false, true, true, "Papa"))
+        assertEquals("Papa", CarText.speakerTag(SamStatus.SPEAKING, false, true, true, "Papa"))
         assertEquals("Listening…", CarText.speakerTag(SamStatus.LISTENING, false, true, true, null))
         assertEquals("Reconnecting…", CarText.speakerTag(SamStatus.WAITING, false, true, false, null))
         assertEquals("", CarText.speakerTag(SamStatus.OFF, false, false, false, null))

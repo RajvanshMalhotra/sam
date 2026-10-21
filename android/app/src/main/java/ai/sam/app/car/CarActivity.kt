@@ -89,6 +89,9 @@ class CarActivity : AppCompatActivity() {
     private lateinit var hint: TextView
     private var dockShown = false
     private var bigClock: View? = null
+    private lateinit var welcomeLine: TextView
+    /** The driver's reading language: english, hindi or hinglish (chosen in settings). */
+    private val lang get() = SamState.display.value
     private var glassSource: GlassSource? = null
     private val glassViews = mutableListOf<View>()        // redrawn when the wallpaper behind them changes
     private var dockTimer: Job? = null
@@ -128,6 +131,7 @@ class CarActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         wide = resources.configuration.let { it.screenWidthDp > it.screenHeightDp }
+        SamState.display.value = prefs.getString("display", "hinglish") ?: "hinglish"
         setContentView(build())
         readDebugSun(intent)
         if (savedInstanceState == null && prefs.getString("token", "").isNullOrBlank()) openSettings()   // first run
@@ -150,6 +154,10 @@ class CarActivity : AppCompatActivity() {
                 }
                 launch { combine(SamState.places, SamState.briefing) { p, b -> p to b }.collect { (p, b) -> showCard(p, b) } }
                 launch { SamState.level.collect(::showLevel) }
+                launch { SamState.display.collect {             // the reading language changed: every word follows
+                    showStatus(SamState.status.value, SamState.muted.value, SamState.running.value, SamState.connected.value, SamState.voice.value)
+                    cardKey = null; showCard(SamState.places.value, SamState.briefing.value)
+                } }
                 launch {
                     val fmt = SimpleDateFormat("EEE d MMM   HH:mm", Locale.getDefault())
                     while (true) { clock.text = fmt.format(Date()); updateWallpaper(); delay(20_000) }
@@ -229,13 +237,13 @@ class CarActivity : AppCompatActivity() {
 
     private fun flashHint(line: String) {
         hint.text = line; hint.animate().alpha(1f).setDuration(150).start()
-        lifecycleScope.launch { delay(3_500); hint.text = HINT; showHint() }
+        lifecycleScope.launch { delay(3_500); hint.text = Words.t("hint", lang); showHint() }
     }
 
     // ---- the top bar and Sam's notification ----------------------------------------------------------------
 
     private fun showStatus(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?) {
-        stateText.text = CarText.topBarState(status, muted, running, connected, voice)
+        stateText.text = CarText.topBarState(status, muted, running, connected, voice, lang)
         (stateDot.background as GradientDrawable).setColor(when {
             !running || !connected -> OFF
             muted -> MUTED
@@ -255,9 +263,11 @@ class CarActivity : AppCompatActivity() {
         dock.sam.voiceName = voice
         dock.sam.contentDescription = if (running) "Talk to Sam" else "Start Sam"
         val setUp = !prefs.getString("token", "").isNullOrBlank()
-        startButton.text = if (setUp) "Start Sam" else "Set up Sam"
+        startButton.text = Words.t(if (setUp) "start" else "setup", lang)
+        welcomeLine.text = Words.t("welcome", lang)
+        if (hint.alpha < 0.5f || hint.text != Words.t("holdSos", lang)) hint.text = Words.t("hint", lang)
         welcome.visibility = if (running) View.GONE else View.VISIBLE
-        bannerTitle.text = CarText.bannerTitle(status, voice)
+        bannerTitle.text = CarText.bannerTitle(status, voice, lang)
         if (running && status != SamStatus.WAITING && status != SamStatus.OFF) showBanner() else scheduleBannerHide()
         showWords()
         showHint()
@@ -334,7 +344,7 @@ class CarActivity : AppCompatActivity() {
         when {
             brief != null -> briefing(brief)
             found != null && found.places.isNotEmpty() -> {
-                found.places.take(3).forEach { bannerExtra.addView(placeRow(it, "Go"), rowParams()) }
+                found.places.take(3).forEach { bannerExtra.addView(placeRow(it, Words.t("go", lang)), rowParams()) }
             }
         }
         val has = bannerExtra.childCount > 0
@@ -347,7 +357,7 @@ class CarActivity : AppCompatActivity() {
 
     private fun briefing(b: Briefing) {
         if (b.destination == null) {
-            bannerExtra.addView(text("Trip mode is on. Tell Sam where you're headed.", 16f, TEXT_DIM, SamType.body(this)))
+            bannerExtra.addView(text(Words.t("headed", lang), 16f, TEXT_DIM, SamType.body(this)))
             return
         }
         bannerExtra.addView(LinearLayout(this).apply {
@@ -356,9 +366,10 @@ class CarActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             b.km?.let { addView(text("$it km", 22f, KM, SamType.number(context))) }
         })
-        val facts = listOfNotNull(b.etaMinutes?.let { "About ${CarText.duration(it)} to go" }, b.weather?.let { "There now: ${it.replace(" · ", ", ")}" })
+        val facts = listOfNotNull(b.etaMinutes?.let { Words.t("toGo", lang).format(CarText.duration(it)) },
+            b.weather?.let { Words.t("thereNow", lang).format(it.replace(" · ", ", ")) })
         for (f in facts) bannerExtra.addView(text(f, 15f, TEXT_DIM, SamType.body(this)).apply { setPadding(0, dp(4), 0, 0) })
-        b.stop?.let { bannerExtra.addView(placeRow(it, "Stop here"), rowParams()) }
+        b.stop?.let { bannerExtra.addView(placeRow(it, Words.t("stopHere", lang)), rowParams()) }
     }
 
     private fun rowParams() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
@@ -375,7 +386,7 @@ class CarActivity : AppCompatActivity() {
             addView(text(p.name, 17f, TEXT, SamType.title(context)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             addView(facts(p))
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(pill(if (picked) "Starting…" else verb, WARM, INK) { choose(p) }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(10) })
+        addView(pill(if (picked) Words.t("starting", lang) else verb, WARM, INK) { choose(p) }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(10) })
         setOnClickListener { choose(p) }
     }
 
@@ -459,10 +470,9 @@ class CarActivity : AppCompatActivity() {
             isClickable = true; isFocusable = true
             setOnClickListener { SamState.muted.value = !SamState.muted.value }
         }
-        val sos = pill("SOS", SOS, Color.WHITE) { Sos.trigger(this, "car screen") }.apply {
-            typeface = SamType.headline(this@CarActivity)
-            contentDescription = "SOS: a countdown you can cancel, then your emergency contacts are alerted"
-        }
+        // SOS sits alone in the bottom corner, away from mute, settings and the dock, and starts only when held
+        val sos = SosButton(this, onSos = { Sos.trigger(this, "car screen") }, onTooShort = { flashHint(Words.t("holdSos", lang)) })
+            .apply { typeface(SamType.headline(this@CarActivity)) }
         val gear = ImageView(this).apply {
             setImageResource(R.drawable.ic_settings)
             imageTintList = ColorStateList.valueOf(TEXT)
@@ -480,7 +490,6 @@ class CarActivity : AppCompatActivity() {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(mute, LinearLayout.LayoutParams(dp(48), dp(48)))
-                addView(sos, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) })
                 addView(gear, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
             }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
         }
@@ -564,12 +573,14 @@ class CarActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(startButton, LinearLayout.LayoutParams(dp(240), dp(60)))
-            addView(text("Then say “Hey Sam”. He listens for nothing else.", 15f, TEXT, SamType.body(this@CarActivity)).apply {
+            welcomeLine = text(Words.t("welcome", lang), 15f, TEXT, SamType.body(this@CarActivity)).apply {
                 gravity = Gravity.CENTER; background = glass(this, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+            }
+            addView(welcomeLine, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         }
-        hint = text(HINT, 14f, TEXT, SamType.body(this)).apply {
+        hint = text(Words.t("hint", lang), 14f, TEXT, SamType.body(this)).apply {
             gravity = Gravity.CENTER; alpha = 0f
+            maxWidth = resources.displayMetrics.widthPixels - dp(132)       // clear of the screen edge and the SOS corner
             background = glass(this, 18); setPadding(dp(16), dp(8), dp(16), dp(8))
         }
 
@@ -583,7 +594,10 @@ class CarActivity : AppCompatActivity() {
                 topMargin = dp(72); marginStart = dp(12); marginEnd = dp(12)
             })
             addView(dock, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12); topMargin = dp(36) })
-            addView(hint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28) })
+            addView(hint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(28); marginStart = dp(16); marginEnd = dp(96)
+            })
+            addView(sos, FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(22); marginEnd = dp(18) })
             isClickable = true
             setOnClickListener { toggleDock() }                         // a tap on the wallpaper: the dock
             setOnLongClickListener { askWallpaper(); true }             // a long press: change the wallpaper
@@ -637,6 +651,5 @@ class CarActivity : AppCompatActivity() {
         val GO = 0xFF1F7A45.toInt()
         val INK = 0xFF1A0E08.toInt()
         val SOS = 0xFFE5484D.toInt()
-        const val HINT = "Say “Hey Sam”, or tap anywhere for your apps"
     }
 }

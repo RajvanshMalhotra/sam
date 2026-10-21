@@ -34,6 +34,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -123,6 +124,7 @@ class SamService : Service(), SamSocket.Listener {
         }
         scope.launch { SamState.chosen.collect { socket.send(PlaceChosen(it)) } }
         scope.launch { SamState.voiceRequests.collect { socket.send(VoiceSet(it.ifBlank { null })) } }
+        scope.launch { SamState.display.drop(1).collect { socket.send(DisplaySet(it)) } }   // the first goes in trip.start
         // over Maps and other apps: the edge dock, and Sam's face on it while he listens or talks
         scope.launch {
             kotlinx.coroutines.flow.combine(SamState.homeVisible, SamState.running, SamState.status, SamState.voice) { home, on, s, v ->
@@ -171,6 +173,7 @@ class SamService : Service(), SamSocket.Listener {
     }
 
     @Volatile private var thinkingSince = 0L
+    private val answer = mutableListOf<Pair<String, String>>()   // (utterance id, text) of the answer on screen
     @Volatile private var newAnswer = true       // the next line Sam says starts a new answer on the screens
     @Volatile private var lastSpokeAt = 0L
 
@@ -216,7 +219,7 @@ class SamService : Service(), SamSocket.Listener {
     }
 
     override fun onOpen() {
-        socket.send(TripStart(userId = userId, mode = mode))
+        socket.send(TripStart(userId = userId, mode = mode, display = SamState.display.value))
         sendSong()
         SamState.connected.value = true
         SamState.log("connected")
@@ -230,7 +233,12 @@ class SamService : Service(), SamSocket.Listener {
             } else if (gate.onStart(msg)) {
                 player.begin(msg.sampleRate)
                 SamState.log("Sam: ${msg.text}")
-                SamState.said.value = SaidSoFar.next(SamState.said.value, msg.text, newAnswer, System.currentTimeMillis() - lastSpokeAt)
+                // the answer on screen, line by line; a line's text may be replaced by its reading-language copy
+                val fresh = newAnswer || System.currentTimeMillis() - lastSpokeAt > 5000 || answer.isEmpty() ||
+                    answer.all { SaidSoFar.isFiller(it.second) }
+                if (fresh) answer.clear()
+                answer += msg.id to msg.text
+                SamState.said.value = answer.joinToString(" ") { it.second }
                 newAnswer = false
                 lastSpokeAt = System.currentTimeMillis()
                 SamState.status.value = SamStatus.SPEAKING
@@ -238,9 +246,13 @@ class SamService : Service(), SamSocket.Listener {
                 SamState.log("dropped stale: ${msg.text}")
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
+            is UtteranceText -> {
+                val i = answer.indexOfFirst { it.first == msg.id }
+                if (i >= 0) { answer[i] = msg.id to msg.text; SamState.said.value = answer.joinToString(" ") { it.second } }
+            }
             is Navigate -> {
                 MapsLauncher.launch(this, msg)
-                SamState.lastAction.value = CarText.routeLine(msg)
+                SamState.lastAction.value = CarText.routeLine(msg, SamState.display.value)
             }
             is PhoneAction -> {
                 val failed = PhoneActions.run(this, msg)   // "do Rahul hain: kaunsa?"

@@ -28,6 +28,19 @@
     </LinearLayout>
 
     <LinearLayout style="@style/SamCard">
+        <TextView style="@style/SamTitle" android:text="Language" />
+        <TextView style="@style/SamNote" android:text="The language Sam's words and the screen's labels are shown in. Sam still speaks the way he speaks." />
+        <RadioGroup android:id="@+id/displayGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+            <RadioButton android:id="@+id/displayHinglish" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="Hinglish  (Mysuru 148 km door hai)" android:textColor="#FFFFFF" android:textSize="16sp" />
+            <RadioButton android:id="@+id/displayHindi" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="हिंदी  (Mysuru 148 km दूर है)" android:textColor="#FFFFFF" android:textSize="16sp" />
+            <RadioButton android:id="@+id/displayEnglish" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="English  (Mysuru is 148 km away)" android:textColor="#FFFFFF" android:textSize="16sp" />
+        </RadioGroup>
+    </LinearLayout>
+
+    <LinearLayout style="@style/SamCard">
         <TextView style="@style/SamTitle" android:text="Wallpaper" />
         <TextView android:id="@+id/wallpaperStatus" style="@style/SamNote" android:text="Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone." />
         <Button android:id="@+id/wallpaperPick" style="@style/SamButton.Accent" android:text="Choose from your photos" />

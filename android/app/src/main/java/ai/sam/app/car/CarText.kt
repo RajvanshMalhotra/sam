@@ -16,7 +16,7 @@ object CarText {
         else -> when (status) {
             SamStatus.LISTENING -> "Listening…"
             SamStatus.THINKING -> "Thinking…"
-            SamStatus.SPEAKING -> if (voice != null) "Speaking as $voice" else "Speaking"
+            SamStatus.SPEAKING -> voice ?: "Speaking"
             else -> "Say “Hey Sam”"
         }
     }
@@ -28,26 +28,27 @@ object CarText {
         muted -> "Muted: Sam isn't listening"
         status == SamStatus.LISTENING -> "Listening…"
         status == SamStatus.THINKING -> "Thinking…"
-        status == SamStatus.SPEAKING -> if (voice != null) "Sam, as $voice" else "Sam"
+        status == SamStatus.SPEAKING -> voice ?: "Sam"
         else -> "Say “Hey Sam”"
     }
 
     /** The top bar's state chip: Sam's state in a few words. */
-    fun topBarState(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?): String = when {
-        !running -> "Sam is off"
-        !connected -> "Reconnecting…"
-        muted -> "Muted"
-        status == SamStatus.LISTENING -> "Listening…"
-        status == SamStatus.THINKING -> "Thinking…"
-        status == SamStatus.SPEAKING -> if (voice != null) "Speaking as $voice" else "Speaking"
-        else -> "Sam is ready"
+    fun topBarState(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?,
+                    lang: String = "english"): String = when {
+        !running -> Words.t("off", lang)
+        !connected -> Words.t("reconnecting", lang)
+        muted -> Words.t("muted", lang)
+        status == SamStatus.LISTENING -> Words.t("listening", lang)
+        status == SamStatus.THINKING -> Words.t("thinking", lang)
+        status == SamStatus.SPEAKING -> voice ?: "Sam"             // only who is speaking: "Papa", or "Sam"
+        else -> Words.t("ready", lang)
     }
 
-    /** The title of Sam's notification: who is talking. */
-    fun bannerTitle(status: SamStatus, voice: String?): String = when (status) {
-        SamStatus.LISTENING -> "Listening…"
-        SamStatus.THINKING -> "Thinking…"
-        else -> if (voice != null) "Sam, as $voice" else "Sam"
+    /** The title of Sam's notification: the speaker's name, or what Sam is doing. */
+    fun bannerTitle(status: SamStatus, voice: String?, lang: String = "english"): String = when (status) {
+        SamStatus.LISTENING -> Words.t("listening", lang)
+        SamStatus.THINKING -> Words.t("thinking", lang)
+        else -> voice ?: "Sam"
     }
 
     /** "350 m", "3.4 km", "11 km": a decimal only where it still helps */
@@ -115,9 +116,14 @@ object CarText {
         (title.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Places" }) + ": $count found"
 
     /** Done, in words that say only what happened: Maps opened, not "you're on your way". */
-    fun routeLine(nav: Navigate): String {
+    fun routeLine(nav: Navigate, lang: String = "english"): String {
         val stops = nav.waypoints.size
-        return "Route to ${nav.destination.label} opened in Maps" + if (stops > 0) " ($stops stop${if (stops > 1) "s" else ""})" else ""
+        val dest = nav.destination.label
+        return when (lang) {
+            "hindi" -> "$dest का रास्ता Maps में खुला"
+            "hinglish" -> "$dest ka raasta Maps mein khula"
+            else -> "Route to $dest opened in Maps"
+        } + if (stops > 0) " ($stops stop${if (stops > 1) "s" else ""})" else ""
     }
 
     fun actionLine(a: PhoneAction, failed: PhoneResult?): String {
@@ -186,4 +192,37 @@ object CarText {
         "“Hey Sam, Arijit ke gaane chalao”",
         "“Hey Sam, Mummy ko call karo”",
     )
+}
+
+/** The desktop's words in the driver's reading language: English, Hindi (Devanagari) or Hinglish (Roman letters).
+ *  Neutral forms for Sam, whose voice may be anyone's. */
+object Words {
+    private val TABLE: Map<String, Triple<String, String, String>> = mapOf(       // english, hindi, hinglish
+        "off" to Triple("Sam is off", "Sam बंद है", "Sam band hai"),
+        "ready" to Triple("Sam is ready", "Sam तैयार है", "Sam ready hai"),
+        "reconnecting" to Triple("Reconnecting…", "दोबारा जुड़ रहे हैं…", "Dobara jud rahe hain…"),
+        "muted" to Triple("Muted", "म्यूट है", "Mute hai"),
+        "listening" to Triple("Listening…", "सुन रहे हैं…", "Sun rahe hain…"),
+        "thinking" to Triple("Thinking…", "सोच रहे हैं…", "Soch rahe hain…"),
+        "hint" to Triple("Say “Hey Sam”, or tap anywhere for your apps", "“Hey Sam” बोलिए, या ऐप्स के लिए कहीं भी छुइए",
+            "“Hey Sam” boliye, ya apps ke liye kahin bhi tap kijiye"),
+        "start" to Triple("Start Sam", "Sam शुरू करें", "Sam shuru karein"),
+        "setup" to Triple("Set up Sam", "Sam सेट करें", "Sam set up karein"),
+        "welcome" to Triple("Then say “Hey Sam”. He listens for nothing else.", "फिर “Hey Sam” बोलिए। Sam बस यही सुनते हैं।",
+            "Phir “Hey Sam” boliye. Sam bas yahi sunte hain."),
+        "toGo" to Triple("About %s to go", "लगभग %s बाकी", "Lagbhag %s baaki"),
+        "thereNow" to Triple("There now: %s", "वहाँ अभी: %s", "Wahan abhi: %s"),
+        "stopHere" to Triple("Stop here", "यहाँ रुकें", "Yahan rukein"),
+        "go" to Triple("Go", "चलें", "Chalein"),
+        "starting" to Triple("Starting…", "शुरू हो रहा है…", "Shuru ho raha hai…"),
+        "holdSos" to Triple("Hold SOS for a second to call for help", "मदद के लिए SOS को एक सेकंड दबाए रखें",
+            "Madad ke liye SOS ko ek second dabaaye rakhein"),
+        "headed" to Triple("Trip mode is on. Tell Sam where you're headed.", "Trip mode चालू है। Sam को बताइए कहाँ जाना है।",
+            "Trip mode on hai. Sam ko bataiye kahan jaana hai."),
+    )
+
+    fun t(key: String, lang: String): String {
+        val (en, hi, hg) = TABLE[key] ?: return key
+        return when (lang) { "hindi" -> hi; "hinglish" -> hg; else -> en }
+    }
 }

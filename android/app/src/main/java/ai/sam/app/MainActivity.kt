@@ -74,6 +74,16 @@ class MainActivity : AppCompatActivity() {
         }
         safety.bind()
         voices.bind()
+        // the reading language: saved, and sent to Sam's server at once if a trip is running
+        val langs = mapOf(R.id.displayHinglish to "hinglish", R.id.displayHindi to "hindi", R.id.displayEnglish to "english")
+        val group = findViewById<RadioGroup>(R.id.displayGroup)
+        SamState.display.value = prefs.getString("display", "hinglish") ?: "hinglish"
+        group.check(langs.entries.first { it.value == SamState.display.value }.key)
+        group.setOnCheckedChangeListener { _, id ->
+            val chosen = langs[id] ?: return@setOnCheckedChangeListener
+            prefs.edit().putString("display", chosen).apply()
+            SamState.display.value = chosen
+        }
         findViewById<Button>(R.id.wallpaperPick).setOnClickListener {
             pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }

@@ -50,6 +50,8 @@ object SamState {
     val voices = MutableStateFlow<List<String>>(emptyList())
     /** A voice picked on a screen ("" for Sam's own), for the service to send. */
     val voiceRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** The language the screens show text in: "english", "hindi" or "hinglish"; a change goes to the server too. */
+    val display = MutableStateFlow("hinglish")
     /** The last "suit up" briefing, shown on the car screen. */
     val briefing = MutableStateFlow<Briefing?>(null)
     /** How loud whoever is talking is, 0..1 (Sam while he speaks, the driver while Sam listens): the screens show it. */

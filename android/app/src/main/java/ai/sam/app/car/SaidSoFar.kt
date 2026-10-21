@@ -10,5 +10,5 @@ object SaidSoFar {
         else -> "$shown $line"
     }
 
-    private fun isFiller(s: String) = s.endsWith("…") && s.length <= 14
+    fun isFiller(s: String) = s.endsWith("…") && s.length <= 14
 }
