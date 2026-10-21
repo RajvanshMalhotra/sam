@@ -106,6 +106,9 @@
 </LinearLayout>
 </ScrollView>
 
+    <Button android:id="@+id/endTrip" style="@style/SamButton.Quiet" android:tag="quiet" android:layout_width="match_parent"
+        android:layout_height="52dp" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginTop="8dp"
+        android:visibility="gone" android:text="End trip" />
     <Button android:id="@+id/start" style="@style/SamButton.Accent" android:tag="save" android:layout_width="match_parent"
         android:layout_height="64dp" android:layout_margin="16dp" android:textSize="20sp" android:text="Save and start Sam" />
 </LinearLayout>

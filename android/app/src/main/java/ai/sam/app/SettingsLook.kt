@@ -76,6 +76,7 @@ object SettingsLook {
                 "input" -> (v as? EditText)?.apply {
                     background = rounded(p.input, 12f); setTextColor(p.text); setHintTextColor(p.note)
                 }
+                "script" -> (v as? TextView)?.apply { background = rounded(p.input, 16f); setTextColor(p.text) }
                 "primary" -> (v as? Button)?.apply { background = rounded(0xFFF58A3A.toInt(), 16f); setTextColor(0xFF1A0E08.toInt()) }
                 "save" -> (v as? Button)?.apply { background = rounded(p.save, 18f); setTextColor(p.saveText) }
                 "quiet" -> (v as? Button)?.apply { background = rounded(p.quiet, 16f); setTextColor(p.quietText) }

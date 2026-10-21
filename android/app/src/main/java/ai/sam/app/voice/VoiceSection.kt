@@ -99,16 +99,16 @@ class VoiceSection(
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         root.addView(TextView(ctx).apply {
-            text = "They read this aloud, in a quiet place:"; textSize = 15f; tag = "body"
+            text = "They read this aloud, in a quiet place:"; textSize = 14f; tag = "note"
             setPadding(0, dp(10), 0, dp(8))
         })
+        // a reading card in the page's own colours (SettingsLook paints "script"): calm, roomy, easy to follow aloud
         line = TextView(ctx).apply {
-            textSize = 20f
-            setTextColor(Color.parseColor("#1A1206")); tag = "keep"
-            typeface = ai.sam.app.car.SamType.title(ctx)
-            setLineSpacing(0f, 1.15f)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#F58A3A")); cornerRadius = dp(12).toFloat() }
+            textSize = 19f
+            tag = "script"
+            typeface = ai.sam.app.car.SamType.body(ctx)
+            setLineSpacing(dp(6).toFloat(), 1f)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         root.addView(line)
         record = Button(ctx, null, 0, R.style.SamButton_Accent).apply {
@@ -123,6 +123,18 @@ class VoiceSection(
         root.addView(status)
         showLine()
         refresh()
+    }
+
+    /** Teleprompter: the words up to where a calm reader would be by now stay bright, the rest wait, dimmed. */
+    private fun prompt(fraction: Float) {
+        val text = line.text.toString()
+        val words = Regex("\\S+").findAll(text).toList()
+        if (words.isEmpty()) return
+        val upTo = words[((words.size * fraction / READ_SHARE).toInt()).coerceIn(0, words.size - 1)].range.last + 1
+        val dim = (line.currentTextColor and 0x00FFFFFF) or 0x59000000
+        line.text = android.text.SpannableString(text).apply {
+            setSpan(android.text.style.ForegroundColorSpan(dim), upTo, text.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun showLine() {
@@ -212,10 +224,14 @@ class VoiceSection(
                         if (n < 0) break
                         got += n
                         val left = (samples.size - got) / RATE
-                        withContext(Dispatchers.Main) { status.text = "Recording… read the line now. ${left + 1} s left (tap Stop when done)" }
+                        withContext(Dispatchers.Main) {
+                            status.text = "Recording… read the line now. ${left + 1} s left (tap Stop when done)"
+                            prompt(got.toFloat() / samples.size)
+                        }
                     }
                 }
             } finally {
+                showLine()                                            // bright again
                 captured = samples.copyOf(got)
                 rec.stop(); rec.release()
                 record.text = "Record their voice (12 s)"
@@ -251,5 +267,6 @@ class VoiceSection(
     private companion object {
         const val RATE = 16000
         const val SECONDS = 12        // Gnani refuses uploads over ~400 KB; 12 s at 16 kHz is 384 KB
+        const val READ_SHARE = 0.85f  // the line is read in the first ~10 of the 12 seconds
     }
 }

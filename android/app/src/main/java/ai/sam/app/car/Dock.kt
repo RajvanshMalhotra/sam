@@ -43,6 +43,8 @@ class Dock(
     private val editable: Boolean,
     private val onSam: () -> Unit,
     private val onOpened: () -> Unit = {},
+    /** Ends the trip; shown at the dock's foot only while Sam runs (Sam's own desktop, not over other apps). */
+    private val onEndTrip: (() -> Unit)? = null,
 ) : LinearLayout(context) {
     private val prefs = context.getSharedPreferences("sam", Context.MODE_PRIVATE)
     private val pm = context.packageManager
@@ -91,15 +93,19 @@ class Dock(
             addView(divider())
             addView(slot(null, "Show apps: add one to the dock") { pick() })
         }
+        if (onEndTrip != null && ai.sam.app.core.SamState.running.value) {
+            addView(divider())
+            addView(slot(null, "End trip", icon2 = R.drawable.ic_stop) { onEndTrip.invoke() })
+        }
     }
 
     private fun divider() = View(context).apply { setBackgroundColor(0x26000000) }.also {
         it.layoutParams = LayoutParams((28 * d).toInt(), (1 * d).toInt()).apply { topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt() }
     }
 
-    private fun slot(icon: Drawable?, description: String, onTap: () -> Unit): View = ImageView(context).apply {
+    private fun slot(icon: Drawable?, description: String, icon2: Int = R.drawable.ic_apps, onTap: () -> Unit): View = ImageView(context).apply {
         if (icon != null) setImageDrawable(icon) else {
-            setImageResource(R.drawable.ic_apps)
+            setImageResource(icon2)
             imageTintList = ColorStateList.valueOf(0xFF15121A.toInt())
         }
         val pad = ((if (icon == null) 14 else 6) * d).toInt()

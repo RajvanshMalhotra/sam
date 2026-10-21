@@ -64,10 +64,12 @@ class MainActivity : AppCompatActivity() {
         user.setText(prefs.getString("user", "driver"))
 
         findViewById<View>(R.id.back).setOnClickListener { save(); finish() }
+        findViewById<Button>(R.id.endTrip).setOnClickListener { TripStarter.stop(this) }
         val start = findViewById<Button>(R.id.start)
         start.setOnClickListener { requestAndStart() }
         lifecycleScope.launch {
             SamState.running.collect { running ->
+                findViewById<View>(R.id.endTrip).visibility = if (running) View.VISIBLE else View.GONE
                 start.text = if (running) "Save and go back" else "Save and start Sam"
                 findViewById<TextView>(R.id.status).text = if (running) "Sam is on" else "Sam is off"
             }

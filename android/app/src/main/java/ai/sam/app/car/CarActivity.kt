@@ -242,7 +242,10 @@ class CarActivity : AppCompatActivity() {
 
     // ---- the top bar and Sam's notification ----------------------------------------------------------------
 
+    private var dockRunning: Boolean? = null
+
     private fun showStatus(status: SamStatus, muted: Boolean, running: Boolean, connected: Boolean, voice: String?) {
+        if (running != dockRunning) { dockRunning = running; dock.render() }      // End trip comes and goes with the trip
         stateText.text = CarText.topBarState(status, muted, running, connected, voice, lang)
         (stateDot.background as GradientDrawable).setColor(when {
             !running || !connected -> OFF
@@ -564,7 +567,8 @@ class CarActivity : AppCompatActivity() {
         }
 
         // the dock, hidden at the left edge until a tap
-        dock = Dock(this, editable = true, onSam = { toggleDock(false); talkOrStart() }, onOpened = { toggleDock(false) })
+        dock = Dock(this, editable = true, onSam = { toggleDock(false); talkOrStart() }, onOpened = { toggleDock(false) },
+            onEndTrip = { toggleDock(false); TripStarter.stop(this) })
         dock.background = glass(dock, 28)
 
         // Sam off: one button and one line, centred on the wallpaper
