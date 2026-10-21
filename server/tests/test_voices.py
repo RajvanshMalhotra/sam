@@ -309,6 +309,20 @@ def test_a_voice_is_added_only_when_the_consent_line_was_heard(tmp_path):
         assert VoiceStore(tmp_path).list("u1") == []
 
 
+def test_a_voice_just_added_is_sams_voice_and_can_be_picked_without_a_trip(tmp_path):
+    # Papa's voice was added, but every trip after it started in Sam's own voice: nothing had picked it (2026-10-21)
+    line = "Hi Sam! Tum meri awaaz use kar sakte ho. Chalo, aaj Mysuru chalte hain aur raaste mein chai peeyenge."
+    with client(tmp_path, line) as c:
+        assert c.post("/voices", json=body(), headers=AUTH).status_code == 201
+        assert VoiceStore(tmp_path).selected("u1") == "papa"
+        assert c.put("/voices/selected", json={"user_id": "u1", "name": None}, headers=AUTH).status_code == 204
+        assert VoiceStore(tmp_path).selected("u1") is None
+        assert c.put("/voices/selected", json={"user_id": "u1", "name": "Papa"}, headers=AUTH).status_code == 204
+        assert VoiceStore(tmp_path).selected("u1") == "papa"
+        assert c.put("/voices/selected", json={"user_id": "u1", "name": "Mama"}, headers=AUTH).status_code == 404
+        assert c.put("/voices/selected", json={"user_id": "u1", "name": None}).status_code == 401
+
+
 def test_adding_a_voice_needs_the_token_a_real_name_and_enough_speech(tmp_path):
     with client(tmp_path, "") as c:
         assert c.post("/voices", json=body(), headers={"authorization": "Bearer nope"}).status_code == 401

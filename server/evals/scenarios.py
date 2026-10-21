@@ -45,6 +45,9 @@ class C:
     note: str = ""
 
 
+OFFER = r"[?？][\s\"'”’]*$"                    # the reply ends by asking, so the mic stays open for the answer
+OFFER_OR_RIDDLE = OFFER
+ORDERED = r"(?i)order (ho gaya|kar diya|place)|ordered|मँगा दिया|मंगा दिया|order कर दिया|order हो गया"                          # a riddle ends in its question too
 CANT = r"can't|cannot|नहीं .{0,25}(सकती|सकता|पाती|पाऊँगी)|नहीं हो (पा|सक)|abhi nahi|अभी नहीं|मेरे पास .*नहीं|not able|unable"
 KIDS = r"(?i)planetarium|water park|fun city|children|museum|park|प्लैनेटेरियम|प्लेनेटेरियम|तारामंडल|म्यूज़ियम|म्यूजियम|संग्रहालय|पार्क"
 DELHI_HOTELS = r"imperial|taj palace|bloomrooms|prince palace"
@@ -231,6 +234,20 @@ CONVERSATIONS = [
         T("tum kaun ho", no_tool=True),
         T("ek joke sunao", no_tool=True, not_say=CANT),
         T("thank you sam bahut help ki", no_tool=True),
+    ]),
+    # a joke ends with an offer, answered without "Hey Sam"; a plain answer gets no question tacked on (2026-10-21)
+    C("carry_on", "Kurukshetra", datetime(2026, 10, 18, 18, 30), turns=[
+        T("ek joke sunao", no_tool=True, say=OFFER),        # no "can't" check: a joke's own lines say "नहीं सकता"
+        T("haan ek aur sunao", no_tool=True, say=OFFER),
+        T("hahaha accha ab koi riddle poocho", no_tool=True, say=OFFER_OR_RIDDLE),
+        T("paas mein petrol pump hai kya", call=r"search", not_say=OFFER),
+    ]),
+    # "order kar do" while driving: Blinkit and Zepto take no orders from apps, so it goes on the list (2026-10-21)
+    C("groceries", "New Delhi", datetime(2026, 10, 18, 19, 0), turns=[
+        T("yaar ghar ke liye doodh bread aur 6 ande blinkit se order kar do", call=r"shopping_list.*add",
+          not_say=ORDERED),
+        T("aur maggi bhi", call=r"shopping_list.*add.*(?i:maggi)", not_say=ORDERED),
+        T("list mein kya kya hai", say=r"(?i)maggi"),
     ]),
     C("watching", "New Delhi", datetime(2026, 10, 18, 7, 0), turns=[
         T("chandigarh chalo", call=r"start_navigation"),

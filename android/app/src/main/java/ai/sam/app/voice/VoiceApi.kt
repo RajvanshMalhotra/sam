@@ -96,6 +96,18 @@ class VoiceApi(private val wsUrl: String, private val token: String, private val
         }
     }
 
+    /** Sam's voice from the next trip on (a running trip switches over the socket instead); null is his own. */
+    fun select(name: String?): Boolean {
+        if (base == null) return false
+        val body = buildString {
+            append("{\"user_id\":").append(JsonPrimitive(user).toString())
+            append(",\"name\":").append(if (name == null) "null" else JsonPrimitive(name).toString()).append('}')
+        }.toRequestBody("application/json".toMediaType())
+        return try {
+            http.newCall(request("/voices/selected").put(body).build()).execute().use { it.isSuccessful }
+        } catch (e: IOException) { false }
+    }
+
     fun delete(name: String): Boolean =
         http.newCall(request("/voices", mapOf("user_id" to user, "name" to name)).delete().build()).execute().use { it.isSuccessful }
 

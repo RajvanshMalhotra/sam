@@ -35,6 +35,13 @@ class PhoneActionsTest {
             Codec.encode(PhoneResult("call", "several", "Rahul", listOf("Rahul Gupta", "Rahul Sharma"))))
     }
 
+    @Test fun theShoppingListOpensEachThingInTheShopsSearch() {
+        assertEquals(PhoneAction("shopping", items = listOf("doodh", "6 ande")),
+            Codec.decode("""{"type":"phone.action","action":"shopping","text":"","items":["doodh","6 ande"]}"""))
+        assertEquals("https://blinkit.com/s/?q=6%20ande", ai.sam.app.phone.ShoppingList.blinkit("6 ande"))
+        assertEquals("https://www.zeptonow.com/search?query=Maggi%20%26%20bread", ai.sam.app.phone.ShoppingList.zepto(" Maggi & bread"))
+    }
+
     @Test fun aWhatsAppMessageOpensWrittenForTheRightNumber() {
         assertEquals("https://wa.me/919876543210?text=Udaipur%20plan%0ADin%201%3A%20City%20Palace",
             PhoneActions.waLink("098765 43210", "Udaipur plan\nDin 1: City Palace"))

@@ -72,6 +72,9 @@
         android:theme="@style/Theme.Sam"
         android:usesCleartextTraffic="true">
         <!-- Settings: opened from the gear on Sam's screen -->
+        <!-- the shopping list, opened from its notification once parked -->
+        <activity android:name=".phone.ShoppingActivity" android:exported="false" android:label="Shopping list"
+            android:screenOrientation="fullSensor" />
         <activity android:name=".MainActivity" android:exported="false" android:label="Sam settings"
             android:screenOrientation="fullSensor" android:windowSoftInputMode="adjustResize" />
         <!-- Sam's screen, the app's one icon: the phone on a mount in a car with no screen, or the app installed on an

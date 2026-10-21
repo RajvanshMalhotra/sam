@@ -25,7 +25,7 @@ object TripStarter {
         val intent = Intent(context, SamService::class.java)
             .putExtra(SamService.EXTRA_URL, prefs.getString("url", BuildConfig.DEFAULT_URL).orEmpty().trim())
             .putExtra(SamService.EXTRA_TOKEN, prefs.getString("token", "").orEmpty().trim())
-            .putExtra(SamService.EXTRA_USER, prefs.getString("user", "driver").orEmpty().ifBlank { "driver" })
+            .putExtra(SamService.EXTRA_USER, ai.sam.app.core.UserId.of(prefs))
             .putExtra(SamService.EXTRA_MODE, prefs.getString("mode", "simple"))
         ContextCompat.startForegroundService(context, intent)
     }

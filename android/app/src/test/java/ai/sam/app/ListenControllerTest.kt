@@ -21,7 +21,7 @@ class ListenControllerTest {
     }
 
     @Test fun wakeStartsStreamingAndSilenceEndsIt() {
-        assertEquals(listOf(Command.Earcon, Command.SendWake), frame(SPEECH, wake = 0.6f))
+        assertEquals(listOf(Command.Earcon, Command.SendWake()), frame(SPEECH, wake = 0.6f))
         assertEquals(State.STREAMING, c.state)
         assertTrue(frame(SPEECH).single() is Command.SendAudio)
         var last = emptyList<Command>()
@@ -31,7 +31,7 @@ class ListenControllerTest {
     }
 
     @Test fun clearHeySamWhileSamIsSpeakingInterruptsHim() {
-        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake),
+        assertEquals(listOf(Command.StopPlayback, Command.Earcon, Command.SendWake()),
             frame(SPEECH, wake = ListenController.BARGE_IN_SCORE, busy = true))
         assertEquals(State.STREAMING, c.state)
     }
@@ -52,7 +52,36 @@ class ListenControllerTest {
         samSpeaksThenStops()
         assertEquals(State.IDLE, c.state)
         repeat(50) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
-        assertEquals(listOf(Command.Earcon, Command.SendWake), frame(SPEECH, wake = 0.6f))
+        assertEquals(listOf(Command.Earcon, Command.SendWake()), frame(SPEECH, wake = 0.6f))
+    }
+
+    @Test fun afterSamAsksSomethingTheReplyNeedsNoHeySam() {
+        // "एक और सुनाऊँ?" ... "haan sunao": the reply goes to the server, flagged as a follow-up for it to judge
+        repeat(5) { frame(QUIET, busy = true) }
+        c.askedBack()                                       // the question's last audio is still playing
+        repeat(5) { assertEquals(emptyList<Command>(), frame(SPEECH, busy = true)) }   // his own voice isn't the reply
+        frame(QUIET)
+        assertEquals(State.FOLLOW_UP, c.state)
+        frame(SPEECH); frame(SPEECH)
+        val start = frame(SPEECH)
+        assertEquals(Command.SendWake(followUp = true), start.first())
+        assertEquals(3, start.count { it is Command.SendAudio })   // the first words aren't lost
+        assertEquals(State.STREAMING, c.state)
+    }
+
+    @Test fun noReplyInTimeMeansHeySamAgain() {
+        c.askedBack()
+        frame(QUIET)
+        repeat(ListenController.FOLLOW_UP_MS / 32 + 1) { frame(QUIET) }
+        assertEquals(State.IDLE, c.state)
+        repeat(20) { assertEquals(emptyList<Command>(), frame(SPEECH)) }
+    }
+
+    @Test fun aLineAfterTheQuestionWaitsForSamToFinish() {
+        c.askedBack()
+        c.saysMore()                                        // another line followed the question
+        frame(QUIET)
+        assertEquals(State.IDLE, c.state)
     }
 
     @Test fun resetForACallEndsAStreamingTurnAndWaitsForHeySamAgain() {

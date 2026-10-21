@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -14,7 +15,7 @@ from sam.modes import Mode, features
 from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
-    AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
+    AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ListenOpen, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
     Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
     DisplaySet, UtteranceText,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
@@ -32,6 +33,7 @@ from sam.triplog import TripLog
 from sam.references import Reference, casting_for
 from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller, all_english
+from sam.shopping import ShoppingLists
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
 from sam.visits import VisitWatch
 from sam.voices import Cloner, Voice, VoicedTts, VoiceStore, voice_note, voices_note
@@ -52,6 +54,20 @@ MAX_LISTEN_S = 50.0  # the phone ends an utterance at 40 s (a 20 s cap cut long 
 ANSWER_TTL_S = 30.0
 RESUME_RETRY_S = 30.0
 _LATENCY_REPORT = object()
+_ANSWERED = object()         # an answer said outside a turn (the phone couldn't do something) is complete
+
+
+# Something told for fun: Sam offers more, in fixed words, so the talk carries on without "Hey Sam". Asked in the
+# prompt alone, Evon ended a joke with an offer 4 times in 9 (2026-10-21, convo eval carry_on).
+_FUN = re.compile(r"(?i)joke|chutkul|चुटकुल|riddle|paheli|पहेली|kahani|kahaani|कहानी|story|shayari|शायरी|"
+                  r"fun fact|interesting fact|मज़ेदार")
+_MORE = re.compile(r"(?i)\b(aur|another|more|haan|han|ha|sunao|chalo|yes|ok)\b|और|हाँ|सुनाओ")
+OFFER, OFFER_EN = "एक और सुनाऊँ?", "Want another one?"
+
+
+def asks(line: str) -> bool:
+    """Sam asked something and waits for the answer: the line ends in a question mark."""
+    return line.rstrip().rstrip("\"'”’ ").endswith(("?", "？"))
 
 
 ENGLISH_TURN = "They spoke English this time: answer in English."
@@ -97,7 +113,8 @@ class Session:
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
                  turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None,
-                 voices: VoiceStore | None = None, cloner: Cloner | None = None, weather: Weather | None = None):
+                 voices: VoiceStore | None = None, cloner: Cloner | None = None, weather: Weather | None = None,
+                 shopping: ShoppingLists | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._voices = voices
         self._voiced = VoicedTts(tts, cloner if voices else None)   # Sam's own voice, or one they added
@@ -116,6 +133,7 @@ class Session:
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
         self._turn_end = turn_end or TurnEnd(None)
         self._english = False      # the last request was in English: what Sam says on its own follows it
+        self._fun = False          # the last answer was told for fun: "haan ek aur" asks for more of it
         self._hint = hint or ToolHint(None, "")
         self._open_request = open_request or OpenRequest(None)
         self._overhearing: asyncio.Task | None = None
@@ -123,7 +141,7 @@ class Session:
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp,
                               user=lambda: self.trip.user_id if self.trip else "", weather=weather,
-                              voices=lambda: [v.name for v in self._voice_list()])
+                              voices=lambda: [v.name for v in self._voice_list()], shopping=shopping)
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
@@ -136,6 +154,7 @@ class Session:
         self._resume: asyncio.Task | None = None
         self._last_resume_at = float("-inf")
         self._speech: asyncio.Queue = asyncio.Queue()
+        self._last_line: tuple[str, str] | None = None     # (utterance id, text) last said, for ListenOpen
         self._epoch = 0  # bumped when the user starts a new turn; the utterance being spoken stops
         self.display = "spoken"            # the language the driver reads Sam's words in (the phone says which)
         self._display = Display(llm)
@@ -433,9 +452,16 @@ class Session:
                 self._tools.said_text = text      # places they name, and stops they ask for, come from their words
                 new = await self._runner.run(system, trim_history(self.history), text, self, context=context,
                                              force_tool=force)
+            reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
+            fun = bool(_FUN.search(text) or (self._fun and _MORE.search(text)))
+            if fun and not asks(reply):     # also after a famous line played for it, which leaves no reply text
+                offer = OFFER_EN if self._english else OFFER
+                await self.speak(offer, Priority.ANSWER)
+                new = new[:-1] + [{**new[-1], "content": f"{reply} {offer}"}] if reply else \
+                    new + [{"role": "assistant", "content": offer}]
+            self._fun = fun
             self.history = trim_history(self.history + new)
             self._unanswered = None
-            reply = new[-1].get("content", "") if new[-1]["role"] == "assistant" else ""
             if reply:   # learned in the background; never holds up the answer
                 self._remembering = asyncio.create_task(self._memory.remember(self.trip.user_id, self._about(text)))
         except asyncio.CancelledError:
@@ -481,6 +507,7 @@ class Session:
         log.info("phone %s: %s", msg.action, msg.reason)
         self.history = trim_history(self.history + [{"role": "assistant", "content": line}])
         await self.speak(line, Priority.ANSWER)
+        await self._speech.put(_ANSWERED)              # "किसे call करूँ?": the name is the reply, no "Hey Sam"
 
     def _on_song(self, msg: NowPlaying) -> None:
         song = f'"{msg.title}"' + (f" by {msg.artist}" if msg.artist else "") + (f" ({msg.app})" if msg.app else "")
@@ -577,7 +604,14 @@ class Session:
         while True:
             item = await self._speech.get()
             try:
-                if item is _LATENCY_REPORT:
+                if item is _LATENCY_REPORT or item is _ANSWERED:
+                    # the answer is all said: a question carries the conversation on, since saying "Hey Sam" again
+                    # just to answer it was a chore (2026-10-21). Only its last line counts: a joke asks things too.
+                    last, self._last_line = self._last_line, None
+                    if last and asks(last[1]):
+                        await self._send(ListenOpen(id=last[0]))
+                    if item is _ANSWERED:
+                        continue
                     if self.timer.marks:
                         log.info("turn latency ms: %s", self.timer.marks)
                         await self._send(Latency(stages=dict(self.timer.marks)))
@@ -598,6 +632,7 @@ class Session:
                 except Exception:
                     log.exception("tts failed for %r", text)
                 await self._send(UtteranceEnd(id=uid))
+                self._last_line = (uid, text) if self._epoch == epoch else None
             except Exception:
                 log.exception("speaker failed")  # e.g. socket closed mid-send; keep the loop alive
             finally:

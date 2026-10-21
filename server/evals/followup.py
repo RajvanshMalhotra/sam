@@ -23,6 +23,7 @@ CAFE = "Cafe Sandoz 0.3 km दूर है, rating 4.8, अभी खुला 
 WEATHER = "Shimla में कल 9 से 17 degree, दोपहर बाद बारिश।"
 EN = "India Gate is 2 km away, rating 4.6."
 ANYTHING_ELSE = "हो गया। और कुछ चाहिए?"
+JOKE = "Teacher: homework kahan hai? Student: ghar pe aaram kar raha hai। एक और सुनाऊँ?"
 
 CASES = [  # (Sam's last line, what the mic heard, answer | done | ignore)
     (STATEMENT, "aur koi sasta wala", "answer"), (STATEMENT, "kitni door hai wahan se", "answer"),
@@ -45,6 +46,10 @@ CASES = [  # (Sam's last line, what the mic heard, answer | done | ignore)
     (SONG, "mujhe nahi pata tu dekh le", "ignore"), (EN, "yeah I'll call you back in five", "ignore"),
     (CAFE, "uh", "ignore"), (ROUTE, "aaj traffic bahut hai bhai bahut", "ignore"),
     (STATEMENT, "mummy ne bola tha jaldi aana", "ignore"), (ANYTHING_ELSE, "papa aap kuch khaoge", "ignore"),
+    # after an offer to go on (2026-10-21): yes is a request, a laugh or no is the end
+    (JOKE, "haan sunao", "answer"), (JOKE, "haan", "answer"), (JOKE, "ek aur", "answer"),
+    (JOKE, "koi riddle sunao ab", "answer"), (JOKE, "nahi bas", "done"), (JOKE, "hahaha", "done"),
+    (JOKE, "nahi abhi nahi", "done"), (JOKE, "bhai sun isne kya joke maara", "ignore"),
 ]
 
 # written after the judge's wording, none of these phrasings in it: the measure that counts
@@ -60,6 +65,8 @@ HELD_OUT = [
     (ROUTE, "haan papa bas nikal gaye hain", "ignore"), (CAFE, "bhai tu bhi kuch le lena", "ignore"),
     (SONG, "o mere dil ke chain", "ignore"), (WEATHER, "gaadi dheere chala na", "ignore"),
     (STATEMENT, "achha sun na kal office mein kya hua", "ignore"), (EN, "no mom I'm fine we're almost there", "ignore"),
+    (JOKE, "haan haan ek aur", "answer"), (JOKE, "chalo sunao", "answer"), (JOKE, "ha ha mast tha bas", "done"),
+    (JOKE, "papa suno kya bola isne", "ignore"),
 ]
 
 

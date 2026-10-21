@@ -59,7 +59,7 @@ class VoiceSection(
         if (ok) startRecording() else status.text = "Sam needs the microphone to record the voice."
     }
 
-    private fun api() = settings().let { (url, token, user) -> VoiceApi(url, token, user.ifBlank { "driver" }) }
+    private fun api() = settings().let { (url, token, user) -> VoiceApi(url, token, user.ifBlank { ai.sam.app.core.UserId.of(activity.getSharedPreferences("sam", android.content.Context.MODE_PRIVATE)) }) }
 
     fun bind() {
         val root = activity.findViewById<LinearLayout>(R.id.voicesSection)
@@ -171,10 +171,16 @@ class VoiceSection(
             tag = "quiet"
             text = if (selected) "Use Sam's own voice" else "Use this voice"; gravity = Gravity.CENTER
             setOnClickListener {
-                if (!SamState.running.value) { status.text = "Start a trip, then pick the voice here or on the car screen."; return@setOnClickListener }
-                SamState.voiceRequests.tryEmit(if (selected) "" else v.name)
+                val pick = if (selected) null else v.name
                 status.text = if (selected) "Sam speaks in his own voice again." else "Sam speaks as ${v.name} now."
-                activity.lifecycleScope.launch { delay(800); refresh() }
+                // on a trip it switches at once; otherwise it's kept for the next one ("start a trip first" was a
+                // dead end, and the voice never got picked: 2026-10-21)
+                if (SamState.running.value) SamState.voiceRequests.tryEmit(pick.orEmpty())
+                activity.lifecycleScope.launch {
+                    val kept = withContext(Dispatchers.IO) { api().select(pick) }
+                    if (!kept && !SamState.running.value) status.text = "Couldn't reach Sam's server. Try again."
+                    delay(800); refresh()
+                }
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1.6f).apply { marginEnd = dp(10) })
         buttons.addView(Button(activity, null, 0, R.style.SamButton_Quiet).apply {
@@ -254,13 +260,16 @@ class VoiceSection(
             val result = withContext(Dispatchers.IO) { api().add(who, rel, isFemale, samples) }
             record.isEnabled = true
             status.text = when (result) {
-                is AddResult.Added -> "$who's voice is ready. On a trip, say “Hey Sam, $who ki awaaz mein bolo”, " +
-                    "or tap the voice on the car screen."
+                is AddResult.Added -> "Sam speaks as $who now. Say “Hey Sam, apni awaaz mein bolo” for Sam's own voice."
                 is AddResult.NotTheLine -> "Sam didn't hear the line, so nothing was kept. Read it again in a quiet place." +
                     if (result.heard.isNotBlank()) "\nHeard: “${result.heard}”" else ""
                 is AddResult.Failed -> result.why
             }
-            if (result is AddResult.Added) { name.setText(""); refresh() }
+            if (result is AddResult.Added) {
+                // the server made it Sam's voice; a trip on now switches at once
+                if (SamState.running.value) SamState.voiceRequests.tryEmit(result.name)
+                name.setText(""); refresh()
+            }
         }
     }
 

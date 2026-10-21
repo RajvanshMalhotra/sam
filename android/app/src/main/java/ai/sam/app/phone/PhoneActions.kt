@@ -57,6 +57,7 @@ object PhoneActions {
                 "note" -> Notes.add(context, a.text)
                 "open_link" -> linkToTap(context, a.url ?: return null, a.text)
                 "whatsapp" -> return whatsapp(context, a.who, a.text)
+                "shopping" -> ShoppingList.show(context, a.items)
             }
             SamState.log("phone: ${a.action} ${a.text}${a.who ?: ""}${a.query ?: ""}")
         } catch (e: Exception) {

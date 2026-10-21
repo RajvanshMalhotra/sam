@@ -31,6 +31,7 @@ from sam.openreq import OpenRequest
 from sam.hint import ToolHint
 from sam.wake import PersonalWake, sounds_like_hey_sam
 from sam.triplog import TripLog
+from sam.shopping import ShoppingLists
 from sam.voices import CONSENT_LINE, CONSENT_LINE_F, MAX_SAMPLE_S, MIN_SAMPLE_S, RELATIONS, Voice, VoiceStore, consent_heard
 from sam.weather import Weather
 from sam.web_search import WebSearch
@@ -76,6 +77,7 @@ class Deps:
     voices: VoiceStore | None = None
     cloner: GnaniCloner | None = None
     weather: Weather | None = None
+    shopping: ShoppingLists | None = None
 
 
 def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | TwilioWhatsApp | None:
@@ -170,6 +172,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 voices=VoiceStore(Path(settings.voices_dir)) if cloner else None,
                 cloner=cloner,
                 weather=Weather(http),
+                shopping=ShoppingLists(Path(settings.shopping_dir)),
             )
             try:
                 yield
@@ -288,6 +291,9 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             raise HTTPException(502, "Gnani couldn't take that voice right now; try again")
         voice = Voice(name=name, relation=relation, gender=gender, embedding=embedding, created=time.time())
         store.save(user_id, voice)
+        # the voice they just recorded is the one they want to hear: it wasn't picked, and Sam stayed in his own
+        # voice trip after trip (2026-10-21)
+        store.select(user_id, name)
 
         async def warm():   # the short lines Sam says while he thinks, ready in this voice before the first trip
             from sam.turn import FILLERS
@@ -299,6 +305,29 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                     return
         request.app.state.warming = asyncio.create_task(warm())
         return {"name": name, "heard": heard}
+
+    @app.put("/voices/selected", status_code=204)
+    async def voices_select(request: Request) -> Response:
+        """Sam's voice from the next trip on, picked in settings with no trip running; null is his own voice."""
+        _, store = voice_store(request)
+        body = await request.json()
+        user_id, name = str(body.get("user_id", "")).strip(), body.get("name")
+        if not user_id:
+            raise HTTPException(400, "user_id")
+        if name is not None and not any(v.name.casefold() == str(name).strip().casefold() for v in store.list(user_id)):
+            raise HTTPException(404)
+        store.select(user_id, str(name).strip() if name else None)
+        return Response(status_code=204)
+
+    @app.delete("/shopping", status_code=204)
+    async def shopping_clear(request: Request, user_id: str) -> Response:
+        """Bought: the list emptied on the phone's list screen."""
+        if not secrets.compare_digest(request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
+                                      request.app.state.deps.access_token):
+            raise HTTPException(401)
+        if request.app.state.deps.shopping is not None and user_id.strip():
+            request.app.state.deps.shopping.clear(user_id.strip())
+        return Response(status_code=204)
 
     @app.delete("/voices", status_code=204)
     async def voices_delete(request: Request, user_id: str, name: str) -> Response:
@@ -327,6 +356,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
             turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
             early_lookups=d.early_lookups, whatsapp=d.whatsapp, voices=d.voices, cloner=d.cloner, weather=d.weather,
+            shopping=d.shopping,
         )
         try:
             while True:

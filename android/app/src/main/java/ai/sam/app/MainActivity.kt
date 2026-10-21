@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
         user = findViewById(R.id.userId)
         url.setText(prefs.getString("url", BuildConfig.DEFAULT_URL))
         token.setText(prefs.getString("token", ""))
-        user.setText(prefs.getString("user", "driver"))
+        user.setText(ai.sam.app.core.UserId.of(prefs))
 
         findViewById<View>(R.id.back).setOnClickListener { save(); finish() }
         findViewById<Button>(R.id.endTrip).setOnClickListener { TripStarter.stop(this) }
@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun save() {
         prefs.edit().putString("url", url.text.toString().trim()).putString("token", token.text.toString().trim())
-            .putString("user", user.text.toString().trim().ifBlank { "driver" }).apply()
+            .putString("user", user.text.toString().trim().ifBlank { ai.sam.app.core.UserId.of(prefs) }).apply()
     }
 
     private fun requestAndStart() {

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     oww_python: str = ""  # openWakeWord's venv python on the HPC; with oww_dir, enables "Teach Sam your voice"
     oww_dir: str = ""     # $SAM_LARGE/oww: hey_sam_model/, background/road, validation_set_features.npy
     wake_dir: str = "var/wake"
+    shopping_dir: str = "var/shopping"  # shopping lists kept while driving, one file per account
     voices_dir: str = "var/voices"   # cloned voices people added, and what was said in them
     laya_url: str = ""    # Laya tool-hint service (infra/hpc/laya/serve.py); empty → no hint, Evon alone
     eou_model_dir: str = ""  # the fine-tuned end-of-turn model (model.onnx, tokenizer.json); empty → the word rule only

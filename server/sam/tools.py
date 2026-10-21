@@ -23,6 +23,7 @@ from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
+from sam.shopping import MAX_ITEMS, ShoppingLists
 from sam.weather import Weather
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp, WhatsAppFailed
@@ -152,6 +153,17 @@ TOOLS: list[dict] = [
          # the phone plays in the app they listen to most; a named one wins (2026-10-21)
          "app": {"type": "string", "description": "Only when they name the app ('YouTube Music pe chalao', 'Spotify "
                                                  "par'): its name. Else leave it out."}},
+        ["action"]),
+    # Blinkit and Zepto take no orders from other apps: Sam keeps the list, the phone opens each item in them
+    _fn("shopping_list",
+        "Their shopping list, for things to buy later: 'doodh aur bread mangwana hai', 'Blinkit se 6 ande order kar "
+        "do', 'Zepto pe Maggi mangwa do', 'list mein chips bhi daal do', 'list mein kya hai'. You can't order or pay: "
+        "once parked they open the list from their notifications and each item opens in Blinkit or Zepto. Never say "
+        "it's ordered.",
+        {"action": {"type": "string", "enum": ["add", "remove", "show", "clear"]},
+         "items": {"type": "array", "items": {"type": "string"},
+                   "description": "For add or remove: each thing, with the amount they said, in their words "
+                                  "('6 ande', '1 litre doodh', 'Maggi')"}},
         ["action"]),
     # "book kar do" got a flat "can't": Sam does everything up to paying, and the user pays (2026-10-17)
     _fn("open_booking",
@@ -385,7 +397,7 @@ class ToolBox:
     def __init__(self, navigator: Navigator, search: WebSearch | None = None,
                  spawn: Callable[[Coroutine], Any] = asyncio.create_task,
                  clock: Callable[[], float] = time.monotonic,
-                 memory: Memory | None = None, user: Callable[[], str] = lambda: "",
+                 memory: Memory | None = None, user: Callable[[], str] = lambda: "", shopping: ShoppingLists | None = None,
                  food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
                  whatsapp: WhatsApp | TwilioWhatsApp | None = None, weather: Weather | None = None,
                  voices: Callable[[], list[str]] = list):
@@ -398,6 +410,7 @@ class ToolBox:
         self._web = search
         self._memory = memory or NoMemory()
         self._user = user
+        self._shopping = shopping
         self._spawn = spawn
         self._clock = clock
         self._last_quote = float("-inf")
@@ -416,6 +429,7 @@ class ToolBox:
             "open_booking": self._open_booking,
             "send_whatsapp": self._send_whatsapp,
             "music": self._music,
+            "shopping_list": self._shopping_list,
             "ask_back": self._ask_back,
             "add_stop": self._add_stop,
             "trip_status": self._trip_status,
@@ -810,6 +824,39 @@ class ToolBox:
             return ToolOutcome({"error": "whatsapp_failed", "reason": e.reason}, say=hi, say_en=en)
         return ToolOutcome({"sent_to_whatsapp": {"places": [p.name for p in places]}},
                            say="WhatsApp पर भेज दिया।", say_en="Sent it to your WhatsApp.")
+
+    async def _shopping_list(self, action: str, items: list | None = None) -> ToolOutcome:
+        """Kept for when they're parked; the phone's notification follows every change. Confirmed in fixed words,
+        ending "और कुछ?" so the next item needs no "Hey Sam"."""
+        if self._shopping is None or not self._user():
+            return ToolOutcome({"error": "unavailable"}, say="Shopping list अभी नहीं चल रही।",
+                               say_en="The shopping list isn't working right now.")
+        user, items = self._user(), [str(i) for i in (items or []) if str(i).strip()][:MAX_ITEMS]
+        before = self._shopping.get(user)
+        if action == "add" and items:
+            now = self._shopping.add(user, items)
+            said = ", ".join(items)
+            if before:
+                hi, en = f"{said} भी डाल दिया, अब {len(now)} चीज़ें हैं। और कुछ?", \
+                    f"Added {said} too; that's {len(now)} things. Anything else?"
+            else:
+                hi = f"List में डाल दिया: {said}। Park करके notification से Blinkit या Zepto पर मँगा लीजिए। और कुछ?"
+                en = f"Added {said} to your list. Once you're parked, open it from your notifications for Blinkit " \
+                     f"or Zepto. Anything else?"
+        elif action == "remove" and items:
+            now = self._shopping.remove(user, items)
+            hi, en = f"{', '.join(items)} हटा दिया।", f"Took {', '.join(items)} off the list."
+        elif action == "clear":
+            now = self._shopping.clear(user)
+            hi, en = "List साफ़ कर दी।", "Cleared the list."
+        elif action == "show":
+            return ToolOutcome({"list": before},
+                               say=f"List में हैं: {', '.join(before)}।" if before else "List अभी खाली है।",
+                               say_en=f"On the list: {', '.join(before)}." if before else "The list is empty.")
+        else:
+            return ToolOutcome({"error": "invalid_arguments"})
+        return ToolOutcome({"list": now, "ordered": False}, say=hi, say_en=en,
+                           phone=PhoneAction(action="shopping", items=now))
 
     async def _music(self, action: str, what: str | None = None, app: str | None = None) -> ToolOutcome:
         """Their music app plays it (the phone picks the one they listen to most, unless they named one); pause and

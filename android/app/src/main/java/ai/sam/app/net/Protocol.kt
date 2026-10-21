@@ -66,6 +66,8 @@ data class UtteranceStart(
 ) : ServerMsg
 
 @Serializable @SerialName("utterance.end") data class UtteranceEnd(val id: String) : ServerMsg
+/** Sam's answer is all said and its last line (id) asked something ("एक और सुनाऊँ?"): the reply needs no "Hey Sam". */
+@Serializable @SerialName("listen.open") data class ListenOpen(val id: String) : ServerMsg
 /** The screen's copy of a line Sam is saying, in the driver's reading language: replaces utterance.start's text. */
 @Serializable @SerialName("utterance.text") data class UtteranceText(val id: String, val text: String) : ServerMsg
 @Serializable data class NavPoint(val lat: Double, val lng: Double, val label: String)
@@ -115,6 +117,7 @@ data class PhoneAction(
     val query: String? = null,
     val url: String? = null,
     val app: String? = null,       // play: the music app they named, if they did
+    val items: List<String> = emptyList(),   // shopping: the whole list after the change
 ) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg

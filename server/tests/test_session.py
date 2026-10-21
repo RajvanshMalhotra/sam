@@ -111,6 +111,53 @@ async def test_messages_before_trip_start_are_rejected():
     await session.close()
 
 
+async def test_a_question_lets_the_reply_come_without_hey_sam():
+    # "एक और सुनाऊँ?" after a joke: the phone listens for the answer; after a plain answer it waits for "Hey Sam"
+    async def ends(reply, said="ek joke sunao"):
+        session, wire = make(llm=FakeLlm([[LlmEvent(text=reply)]]))
+        await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+        await session.handle_text(json.dumps({"type": "debug.text", "text": said}))
+        await session.idle()
+        await session.close()
+        said = [f for f in wire.frames if isinstance(f, dict) and f.get("type") in ("utterance.end", "listen.open")]
+        return [f["type"] for f in said], said[-1]["id"] == said[-2]["id"] if len(said) > 1 else None
+    # only the answer's last line, the offer, opens the mic; the joke's own question doesn't
+    assert await ends("Teacher ne pucha, homework kahan hai? Main bola, ghar pe aaram kar raha hai. एक और सुनाऊँ?") \
+        == (["utterance.end"] * 3 + ["listen.open"], True)
+    assert await ends("Petrol pump paas mein hai.", "petrol pump?") == (["utterance.end"], None)
+
+
+async def test_after_a_joke_sam_offers_another_in_fixed_words():
+    # asked only in the prompt, Evon ended a joke with an offer 4 times in 9 (2026-10-21)
+    async def said(request, reply, fun_before=False):
+        session, wire = make(llm=FakeLlm([[LlmEvent(text=reply)]]))
+        await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+        session._fun = fun_before
+        await session.handle_text(json.dumps({"type": "debug.text", "text": request}))
+        await session.idle()
+        await session.close()
+        lines = [f["text"] for f in wire.frames if isinstance(f, dict) and f.get("type") == "utterance.start"]
+        opened = any(isinstance(f, dict) and f.get("type") == "listen.open" for f in wire.frames)
+        return lines[-2:], session.history[-1]["content"], opened, session._fun
+    joke = "Doctor bola, aapko aaram chahiye. Main bola, isiliye toh aaya hoon!"
+    punch = "Main bola, isiliye toh aaya hoon!"         # said a sentence at a time: the last two lines
+    assert await said("ek joke sunao", joke) == ([punch, "एक और सुनाऊँ?"], f"{joke} एक और सुनाऊँ?", True, True)
+    # "haan ek aur" after a joke wants more of it; an answer that already offered gets no second offer
+    offered = "Pappu bola, kal se jaldi uthunga। एक और सुनाऊँ?"
+    assert (await said("haan ek aur", offered, fun_before=True))[0][-1] == "एक और सुनाऊँ?"
+    assert (await said("haan ek aur", offered, fun_before=True))[1] == offered
+    assert (await said("haan ek aur", joke, fun_before=True))[0] == [punch, "एक और सुनाऊँ?"]
+    # anything else gets no offer, and ends the jokes
+    assert await said("petrol pump kahan hai", "Petrol pump paas mein hai.", fun_before=True) == \
+        (["Petrol pump paas mein hai."], "Petrol pump paas mein hai.", False, False)
+
+
+def test_a_line_asks_when_it_ends_in_a_question_mark():
+    from sam.session import asks
+    assert asks("एक और सुनाऊँ?") and asks("Want another one? ") and asks('"Ek aur?"')
+    assert not asks("Arijit Singh चला रही हूँ।") and not asks("Kya baat hai! Mazaa aa gaya.")
+
+
 async def test_reconnect_resumes_the_same_trip():
     store = MemoryTripStore()
     first, _ = make(store=store)

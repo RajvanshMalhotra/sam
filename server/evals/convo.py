@@ -31,6 +31,7 @@ from sam.memory import NoMemory                           # noqa: E402
 from sam.navigator import Navigator                       # noqa: E402
 from sam.openreq import OpenRequest                       # noqa: E402
 from sam.session import Session                           # noqa: E402
+from sam.shopping import ShoppingLists                    # noqa: E402
 from sam.store import MemoryTripStore                     # noqa: E402
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW        # noqa: E402
 from scenarios import CONVERSATIONS, C, T                 # noqa: E402
@@ -155,7 +156,8 @@ async def run_conversation(conv: C, http: httpx.AsyncClient, settings: Settings,
                       navigator=Navigator(routes, places, settings.corridor_km, clock=sim.clock), clock=sim.clock,
                       now=sim.now, search=web, memory=memory, food=None, turn_timeout=90 if THINK else 15,
                       hint=ToolHint(http, settings.laya_url) if settings.laya_url else None, open_request=open_req,
-                      turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1")
+                      turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1",
+                      shopping=ShoppingLists(Path(tempfile.mkdtemp(prefix="sam-shopping-"))))
     turn_calls: list[tuple[str, dict, dict]] = []
     real_run = session._tools.run
 

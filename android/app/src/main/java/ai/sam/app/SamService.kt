@@ -149,12 +149,13 @@ class SamService : Service(), SamSocket.Listener {
         val detected = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
         val wakeScore = if (talked) 1f else detected
         val speech = vad?.prob(frame) ?: 0f
+        val wasAwaiting = controller.state == ListenController.State.FOLLOW_UP
         for (cmd in controller.onFrame(frame, speech, wakeScore, player.isBusy)) when (cmd) {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
             Command.Earcon -> tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
             is Command.SendWake -> {
-                socket.send(Wake())
-                SamState.log(if (talked) "Talk tapped" else "Hey Sam heard")
+                socket.send(Wake(followUp = cmd.followUp))
+                SamState.log(if (cmd.followUp) "reply heard" else if (talked) "Talk tapped" else "Hey Sam heard")
                 newAnswer = true
                 SamState.status.value = SamStatus.LISTENING
             }
@@ -166,6 +167,11 @@ class SamService : Service(), SamSocket.Listener {
             }
         }
         showStatus()
+        // waiting for the reply to Sam's question shows as listening; no reply in time, back to "Hey Sam"
+        val awaiting = controller.state == ListenController.State.FOLLOW_UP
+        if (awaiting && SamState.status.value == SamStatus.WAITING) SamState.status.value = SamStatus.LISTENING
+        if (wasAwaiting && controller.state == ListenController.State.IDLE &&
+            SamState.status.value == SamStatus.LISTENING) SamState.status.value = SamStatus.WAITING
         when (SamState.status.value) {           // the driver's voice while Sam listens; quiet otherwise unless he speaks
             SamStatus.LISTENING -> SamState.level.value = ai.sam.app.car.scene.Loudness.of(frame)
             SamStatus.SPEAKING -> if (!player.isBusy) SamState.level.value = 0f
@@ -177,6 +183,7 @@ class SamService : Service(), SamSocket.Listener {
     private val answer = mutableListOf<Pair<String, String>>()   // (utterance id, text) of the answer on screen
     @Volatile private var newAnswer = true       // the next line Sam says starts a new answer on the screens
     @Volatile private var lastSpokeAt = 0L
+    @Volatile private var playing: String? = null   // the utterance Sam is saying (not one dropped as stale)
 
     /** Speaking ends when the player goes quiet; a turn Sam doesn't answer stops showing "thinking" after 20 s. */
     private fun showStatus() {
@@ -232,6 +239,8 @@ class SamService : Service(), SamSocket.Listener {
                 gate.cancel()
                 SamState.log("held back (on a call): ${msg.text}")
             } else if (gate.onStart(msg)) {
+                controller.saysMore()
+                playing = msg.id
                 player.begin(msg.sampleRate)
                 SamState.log("Sam: ${msg.text}")
                 // the answer on screen, line by line; a line's text may be replaced by its reading-language copy
@@ -247,6 +256,7 @@ class SamService : Service(), SamSocket.Listener {
                 SamState.log("dropped stale: ${msg.text}")
             }
             is UtteranceEnd -> gate.onEnd(msg.id)
+            is ListenOpen -> if (msg.id == playing) controller.askedBack()   // a question: the reply needs no "Hey Sam"
             is UtteranceText -> {
                 val i = answer.indexOfFirst { it.first == msg.id }
                 if (i >= 0) { answer[i] = msg.id to msg.text; SamState.said.value = answer.joinToString(" ") { it.second } }

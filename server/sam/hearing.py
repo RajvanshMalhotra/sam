@@ -69,7 +69,7 @@ Should Sam reply? Decide who it was said to and whether it asks for anything.
 request - said TO SAM and it wants something: a request, a question, a choice, a correction, or a reply to Sam's
   question. Words like "aur koi", "kitni door", "wahan chalo", "agla gaana", or a short answer to Sam's question.
 closing - said to Sam but wants nothing more: "theek hai", "ok", "thanks", "cool", "accha", "bas", "nahi bas",
-  "that's all", "hmm".
+  "that's all", "hmm", a laugh, or a no to what Sam offered ("rehne do", "no thanks").
 other - not said to Sam: talking to someone else ("mummy", "papa", "beta", "bhai", "yaar"), a phone call, driving
   talk ("left lo"), singing, a sound like "uh".
 Reply with one word: request, closing or other."""

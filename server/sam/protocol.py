@@ -155,6 +155,13 @@ class UtteranceEnd(BaseModel):
     id: str
 
 
+class ListenOpen(BaseModel):
+    """Sam's answer is all said and its last line (id) asked something ("एक और सुनाऊँ?"): once it has played, the
+    phone takes the reply without "Hey Sam". The turn it starts is a follow-up, judged before it is answered."""
+    type: Literal["listen.open"] = "listen.open"
+    id: str
+
+
 class Navigate(BaseModel):
     type: Literal["navigate"] = "navigate"
     destination: NavPoint
@@ -218,15 +225,16 @@ class PhoneAction(BaseModel):
     """Do it with the phone itself: call (who: a contact's name or a number, looked up on the phone; contacts never
     leave it), play (query, in their music app; app when they named one), pause / resume / next / previous (the media app playing), alarm (hour,
     minute, text as its label), timer (seconds, text), calendar (start as local 'YYYY-MM-DDTHH:MM', minutes, text as
-    the title) or note (text)."""
+    the title) or note (text); shopping (items: the list, shown in a notification)."""
     type: Literal["phone.action"] = "phone.action"
     action: Literal["call", "play", "pause", "resume", "next", "previous", "alarm", "timer", "calendar", "note",
-                    "open_link", "whatsapp"]
+                    "open_link", "whatsapp", "shopping"]
     who: str | None = Field(default=None, max_length=80)
     url: str | None = Field(default=None, max_length=600)   # open_link: shown as a notification to tap, never opened
                                                              # over the road while they drive
     query: str | None = Field(default=None, max_length=120)
     app: str | None = Field(default=None, max_length=40)
+    items: list[str] = Field(default_factory=list, max_length=30)   # shopping: the whole list, after the change
     text: str = ""
     hour: int | None = Field(default=None, ge=0, le=23)
     minute: int | None = Field(default=None, ge=0, le=59)

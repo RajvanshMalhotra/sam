@@ -154,6 +154,8 @@ object CarText {
             "timer" -> "Timer set for ${((a.seconds ?: 0) + 59) / 60} min"
             "calendar" -> "Added to your calendar: ${a.text}"
             "note" -> "Saved as a note"
+            "shopping" -> if (a.items.isEmpty()) "Shopping list cleared"
+                else "On your shopping list: ${a.items.size} ${if (a.items.size == 1) "thing" else "things"}, in your notifications"
             "open_link" -> "Sent to your notifications: ${a.text}"
             // written, not sent: it goes when they tap Send
             "whatsapp" -> "WhatsApp message ready${a.who?.let { " for $it" } ?: ""}: tap the notification to send"
