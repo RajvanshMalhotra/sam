@@ -6,7 +6,8 @@
 #
 #   bash /tmp/sam-gpu/borrow-gpu.sh KEY -- python train.py ...         Sam slims down (~22 GB free, Sam keeps working),
 #                                                                      the command runs, then Sam gets it all back
-#   bash /tmp/sam-gpu/borrow-gpu.sh KEY --all -- python train.py ...   Sam stops on the GPU (~82 GB free) meanwhile
+# Sam is never switched off for a borrow: only the lean setup is lent (the owner's choice, 2026-10-21).
+# ~/friend-gpu is the friend's project folder; its run.sh does the borrowing.
 #   bash /tmp/sam-gpu/borrow-gpu.sh KEY status | done                  what's lent now / give it back by hand
 #
 # Start: tmux new-session -d -s gpu-lend "bash infra/hpc/gpu-lend.sh"   (from the project root)
@@ -40,14 +41,10 @@ room_mb() {
   echo $(( $(free_mb) + mine ))
 }
 
-lend() {   # lean | all
-  if [ "$1" = all ]; then
-    state "freeing-all"; gpu stop
-  else
-    state "freeing-lean"; gpu stop laya; gpu stop evon; gpu start lean
-  fi
+lend() {
+  state "freeing-lean"; gpu stop laya; gpu stop evon; gpu start lean
   sleep 5
-  state "lent-$1 $(free_mb) MiB free"
+  state "lent-lean $(free_mb) MiB free"
 }
 
 give_back() {
@@ -73,7 +70,7 @@ while true; do
     else
       now=$(cut -d' ' -f1 "$SHARED/state")
       case "$what" in
-        lean|all) case "$now" in lent-*) say "already lent ($now)";; *) pending=""; lend "$what";; esac ;;
+        lean) case "$now" in lent-*) say "already lent ($now)";; *) pending=""; lend;; esac ;;
         done) pending=done ;;
         *) say "unknown request: $what" ;;
       esac

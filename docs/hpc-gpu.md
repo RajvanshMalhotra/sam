@@ -34,12 +34,12 @@ cache holds only the conversation in progress and is rebuilt on the next request
 ## Lending the GPU to a friend's training run
 
 `tmux new-session -d -s gpu-lend "bash infra/hpc/gpu-lend.sh"` (running since 2026-10-21) watches for a request and
-frees Sam's GPU memory only when one carries the key in `~/.sam-gpu-key`. The friend, as this account or their own HPC
-user, runs inside tmux:
+frees Sam's GPU memory only when one carries the key in `~/.sam-gpu-key`. Only the lean setup is lent (~22 GB free):
+Sam keeps working and is never switched off for a borrow.
 
-    bash /tmp/sam-gpu/borrow-gpu.sh KEY -- python train.py ...         # ~22 GB more free, Sam keeps working (lean)
-    bash /tmp/sam-gpu/borrow-gpu.sh KEY --all -- python train.py ...   # ~82 GB more free, Sam off meanwhile
-    bash /tmp/sam-gpu/borrow-gpu.sh KEY status | done
+The friend's project folder is `~/friend-gpu` (a git repository): code goes in it, and `./run.sh python train.py ...`
+(inside tmux) borrows the GPU, runs the command, and gives the GPU back when it ends. By hand:
+`bash /tmp/sam-gpu/borrow-gpu.sh KEY -- cmd`, `... KEY status`, `... KEY done`.
 
-When the command ends, Sam gets everything back (full setup), as soon as the GPU has room for it; until then Sam
-runs lean if that fits. What happened is in `/tmp/sam-gpu/log`. `DRY=1` makes the watcher only say what it would do.
+Sam gets the full setup back as soon as the GPU has room for it; until then it runs lean. What happened is in
+`/tmp/sam-gpu/log`. `DRY=1` makes the watcher only say what it would do.
