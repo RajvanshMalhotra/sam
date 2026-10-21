@@ -65,8 +65,8 @@ class VoiceSection(
         val root = activity.findViewById<LinearLayout>(R.id.voicesSection)
         val ctx = activity
         root.addView(TextView(ctx).apply {
-            text = "Sam can talk in the voice of someone you love. They record it themselves, here: 12 seconds reading " +
-                "the line below. Only they can give their voice, and you can delete it any time."
+            text = "Sam can talk in the voice of someone you love. They record it themselves, here: one short line, " +
+                "then a few seconds of chatting. Only they can give their voice, and you can delete it any time."
             textSize = 14f; tag = "note"; setPadding(0, dp(4), 0, dp(12))
         })
         list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -225,8 +225,10 @@ class VoiceSection(
                         got += n
                         val left = (samples.size - got) / RATE
                         withContext(Dispatchers.Main) {
-                            status.text = "Recording… read the line now. ${left + 1} s left (tap Stop when done)"
-                            prompt(got.toFloat() / samples.size)
+                            val f = got.toFloat() / samples.size
+                            status.text = if (f < READ_SHARE) "Recording… read the line. ${left + 1} s left"
+                                else "Keep talking: say anything you like. ${left + 1} s left"
+                            prompt(f)
                         }
                     }
                 }
@@ -267,6 +269,6 @@ class VoiceSection(
     private companion object {
         const val RATE = 16000
         const val SECONDS = 12        // Gnani refuses uploads over ~400 KB; 12 s at 16 kHz is 384 KB
-        const val READ_SHARE = 0.85f  // the line is read in the first ~10 of the 12 seconds
+        const val READ_SHARE = 0.55f  // the line is read in the first ~6.5 of the 12 seconds; then free talk
     }
 }

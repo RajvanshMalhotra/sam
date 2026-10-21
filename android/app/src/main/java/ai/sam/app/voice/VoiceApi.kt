@@ -37,9 +37,8 @@ class VoiceApi(private val wsUrl: String, private val token: String, private val
                private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()) {
     companion object {
         // the server's own lines (sam/voices.py), shown before the server has answered
-        const val CONSENT_LINE = "Main apni awaaz Sam ko de raha hoon. Namaste! Aaj hum Mysuru ja rahe hain, raaste mein " +
-            "ek achha dhaba milega, wahan chai peeyenge aur thoda aaram karenge."
-        val CONSENT_LINE_F = CONSENT_LINE.replace("de raha hoon", "de rahi hoon")
+        const val CONSENT_LINE = "Hi Sam! Tum meri awaaz use kar sakte ho. Chalo, aaj Mysuru chalte hain aur raaste mein chai peeyenge."
+        val CONSENT_LINE_F = CONSENT_LINE
         val RELATIONS = listOf("papa" to "Papa", "mummy" to "Mummy", "bhai" to "Brother", "didi" to "Sister",
             "dost" to "Friend", "me" to "Me", "other" to "Someone else")
         private val json = Json { ignoreUnknownKeys = true }

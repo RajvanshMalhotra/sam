@@ -27,6 +27,13 @@ def test_the_consent_line_read_aloud_is_accepted():
     assert consent_heard(heard)
 
 
+def test_the_simple_line_as_prisma_writes_it_is_accepted():
+    from sam.voices import CONSENT_LINE
+    assert "awaaz" in CONSENT_LINE and "Main apni awaaz" not in CONSENT_LINE
+    assert consent_heard("हाय सैम! तुम मेरी आवाज़ यूज़ कर सकते हो। चलो, आज मैसूरु चलते हैं और रास्ते में चाय पीएंगे।")
+    assert consent_heard("Hi Sam, tum meri awaaz use kar sakte ho, chalo aaj Mysuru chalte hain aur raaste mein chai peeyenge")
+
+
 def test_a_clip_of_someone_talking_about_something_else_is_refused():
     # what the first test recording actually held (2026-10-21): talk nearby, not the line
     assert not consent_heard("70.3 को आज 45 डेज़ बचे और आज था मेरा 1st ब्रेकअप रहा आज हम लोग थोड़ा लेट उठे थे")

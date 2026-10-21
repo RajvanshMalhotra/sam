@@ -27,9 +27,10 @@ MIN_SAMPLE_S = 5           # Gnani asks for 5-30 s of speech
 SAMPLE_RATE = 16000        # what the phone records
 
 # Read aloud by the voice's owner. Hindi in Latin letters, as the app shows it; Prisma writes it back in Devanagari.
-CONSENT_LINE = ("Main apni awaaz Sam ko de raha hoon. Namaste! Aaj hum Mysuru ja rahe hain, raaste mein ek achha "
-                "dhaba milega, wahan chai peeyenge aur thoda aaram karenge.")
-CONSENT_LINE_F = CONSENT_LINE.replace("de raha hoon", "de rahi hoon")
+# Simple and friendly, the same for anyone; an earlier "Main apni awaaz Sam ko de raha hoon" read like signing
+# something away (2026-10-21). After the line, the owner keeps talking naturally: more speech, a better clone.
+CONSENT_LINE = "Hi Sam! Tum meri awaaz use kar sakte ho. Chalo, aaj Mysuru chalte hain aur raaste mein chai peeyenge."
+CONSENT_LINE_F = CONSENT_LINE
 _CONSENT = ("आवाज", "awaaz", "awaz")                       # the consent itself: must be heard
 _READ_ALONG = ("सैम", "sam", "मैसूर", "mysuru", "mysore", "रास्ते", "ढाबा", "dhaba", "चाय", "chai", "आराम")
 
