@@ -74,6 +74,23 @@ class MainActivity : AppCompatActivity() {
         }
         safety.bind()
         voices.bind()
+        // the look of this screen: the driver's pick of three, applied at once and to rows added later
+        val looks = mapOf(R.id.lookHome to "home", R.id.lookLight to "light", R.id.lookDark to "dark")
+        val lookGroup = findViewById<RadioGroup>(R.id.lookGroup)
+        val root = findViewById<View>(R.id.settingsRoot)
+        fun showLook(look: String) {
+            root.background = SettingsLook.background(this, look)
+            SettingsLook.apply(root, look)
+        }
+        lookGroup.check(looks.entries.first { it.value == SettingsLook.current(this) }.key)
+        lookGroup.setOnCheckedChangeListener { _, id ->
+            val chosen = looks[id] ?: return@setOnCheckedChangeListener
+            prefs.edit().putString(SettingsLook.KEY, chosen).apply()
+            showLook(chosen)
+        }
+        showLook(SettingsLook.current(this))
+        root.viewTreeObserver.addOnGlobalLayoutListener { SettingsLook.apply(root, SettingsLook.current(this)) }
+
         // the reading language: saved, and sent to Sam's server at once if a trip is running
         val langs = mapOf(R.id.displayHinglish to "hinglish", R.id.displayHindi to "hindi", R.id.displayEnglish to "english")
         val group = findViewById<RadioGroup>(R.id.displayGroup)
@@ -120,6 +137,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWallpaper(done: String?) {
+        if (SettingsLook.current(this) == "home")             // the page shows the wallpaper: follow a new one
+            findViewById<View>(R.id.settingsRoot).background = SettingsLook.background(this, "home")
         val custom = ai.sam.app.car.Wallpaper.custom(this) != null
         findViewById<TextView>(R.id.wallpaperStatus).text = done
             ?: if (custom) "Your own picture, dimmed after sunset so it never glares." else "Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone."

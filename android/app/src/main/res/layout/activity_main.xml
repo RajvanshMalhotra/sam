@@ -2,7 +2,7 @@
 <!-- Settings: opened from the gear on Sam's main screen (CarActivity). Scrolls: a 600 px stereo is short. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@drawable/wallpaper_night">
+    android:id="@+id/settingsRoot" android:orientation="vertical" android:background="@drawable/wallpaper_night">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="64dp"
         android:gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="16dp">
@@ -10,8 +10,8 @@
             android:src="@drawable/ic_back" android:tint="#FFFFFF" android:background="@android:color/transparent"
             android:contentDescription="Back to Sam" />
         <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-            android:text="Settings" android:textSize="24sp" android:textColor="#FFFFFF" android:fontFamily="sans-serif-medium" />
-        <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:tag="header" android:text="Settings" android:textSize="24sp" android:textColor="#FFFFFF" android:fontFamily="sans-serif-medium" />
+        <TextView android:id="@+id/status" android:tag="header" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:textSize="14sp" android:textColor="@color/sam_dim" />
     </LinearLayout>
 
@@ -21,15 +21,15 @@
     android:orientation="vertical" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingBottom="16dp">
 
     <!-- the headline feature first -->
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Give Sam a voice" />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Give Sam a voice" />
         <LinearLayout android:id="@+id/voicesSection" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="vertical" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Language" />
-        <TextView style="@style/SamNote" android:text="The language Sam's words and the screen's labels are shown in. Sam still speaks the way he speaks." />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Language" />
+        <TextView style="@style/SamNote" android:tag="note" android:text="The language Sam's words and the screen's labels are shown in. Sam still speaks the way he speaks." />
         <RadioGroup android:id="@+id/displayGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
             <RadioButton android:id="@+id/displayHinglish" android:layout_width="match_parent" android:layout_height="48dp"
                 android:text="Hinglish  (Mysuru 148 km door hai)" android:textColor="#FFFFFF" android:textSize="16sp" />
@@ -40,52 +40,65 @@
         </RadioGroup>
     </LinearLayout>
 
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Wallpaper" />
-        <TextView android:id="@+id/wallpaperStatus" style="@style/SamNote" android:text="Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone." />
-        <Button android:id="@+id/wallpaperPick" style="@style/SamButton.Accent" android:text="Choose from your photos" />
-        <Button android:id="@+id/wallpaperTurn" style="@style/SamButton.Quiet" android:text="Turn the picture" />
-        <Button android:id="@+id/wallpaperReset" style="@style/SamButton.Quiet" android:text="Use Sam's wallpaper" />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Look" />
+        <TextView style="@style/SamNote" android:tag="note" android:text="How this settings screen looks." />
+        <RadioGroup android:id="@+id/lookGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+            <RadioButton android:id="@+id/lookHome" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="Same as home  (your wallpaper, frosted glass)" android:textSize="16sp" />
+            <RadioButton android:id="@+id/lookLight" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="Light" android:textSize="16sp" />
+            <RadioButton android:id="@+id/lookDark" android:layout_width="match_parent" android:layout_height="48dp"
+                android:text="Dark" android:textSize="16sp" />
+        </RadioGroup>
     </LinearLayout>
 
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Connection" />
-        <TextView style="@style/SamNote" android:text="Sam's server, the access token you were given, and a name for this phone (each phone its own: voices are kept per name)." />
-        <EditText android:id="@+id/serverUrl" style="@style/SamInput" android:hint="Server (wss://…/ws)" android:inputType="textUri" />
-        <EditText android:id="@+id/accessToken" style="@style/SamInput" android:hint="Access token" android:inputType="textPassword" />
-        <EditText android:id="@+id/userId" style="@style/SamInput" android:hint="Your name on Sam, e.g. rahul" android:inputType="text" />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Wallpaper" />
+        <TextView android:id="@+id/wallpaperStatus" style="@style/SamNote" android:tag="note" android:text="Sam's own, darker after sunset. Or choose any picture from your phone: it stays on this phone." />
+        <Button android:id="@+id/wallpaperPick" style="@style/SamButton.Accent" android:tag="primary" android:text="Choose from your photos" />
+        <Button android:id="@+id/wallpaperTurn" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Turn the picture" />
+        <Button android:id="@+id/wallpaperReset" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Use Sam's wallpaper" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Safety" />
-        <TextView style="@style/SamNote" android:text="Emergency contacts, kept only on this phone. Say “Hey Sam, help” or tap SOS: a countdown you can cancel, then they're alerted with your location." />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Connection" />
+        <TextView style="@style/SamNote" android:tag="note" android:text="Sam's server, the access token you were given, and a name for this phone (each phone its own: voices are kept per name)." />
+        <EditText android:id="@+id/serverUrl" style="@style/SamInput" android:tag="input" android:hint="Server (wss://…/ws)" android:inputType="textUri" />
+        <EditText android:id="@+id/accessToken" style="@style/SamInput" android:tag="input" android:hint="Access token" android:inputType="textPassword" />
+        <EditText android:id="@+id/userId" style="@style/SamInput" android:tag="input" android:hint="Your name on Sam, e.g. rahul" android:inputType="text" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Safety" />
+        <TextView style="@style/SamNote" android:tag="note" android:text="Emergency contacts, kept only on this phone. Say “Hey Sam, help” or tap SOS: a countdown you can cancel, then they're alerted with your location." />
         <LinearLayout android:id="@+id/contactsList" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="vertical" />
-        <EditText android:id="@+id/contactNumber" style="@style/SamInput" android:hint="Phone number" android:inputType="phone" />
+        <EditText android:id="@+id/contactNumber" style="@style/SamInput" android:tag="input" android:hint="Phone number" android:inputType="phone" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-            <Button android:id="@+id/addNumber" style="@style/SamButton.Quiet" android:layout_width="0dp" android:layout_weight="1"
+            <Button android:id="@+id/addNumber" style="@style/SamButton.Quiet" android:tag="quiet" android:layout_width="0dp" android:layout_weight="1"
                 android:text="Add number" />
-            <Button android:id="@+id/pickContact" style="@style/SamButton.Quiet" android:layout_width="0dp" android:layout_weight="1"
+            <Button android:id="@+id/pickContact" style="@style/SamButton.Quiet" android:tag="quiet" android:layout_width="0dp" android:layout_weight="1"
                 android:layout_marginStart="10dp" android:text="From contacts" />
         </LinearLayout>
-        <TextView android:id="@+id/safetyStatus" style="@style/SamNote" android:layout_marginTop="10dp" />
-        <Button android:id="@+id/safetyPermissions" style="@style/SamButton.Quiet" android:text="Allow SOS permissions" />
-        <Button android:id="@+id/sos" style="@style/SamButton" android:layout_height="64dp" android:background="@drawable/bg_sos"
+        <TextView android:id="@+id/safetyStatus" style="@style/SamNote" android:tag="note" android:layout_marginTop="10dp" />
+        <Button android:id="@+id/safetyPermissions" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Allow SOS permissions" />
+        <Button android:id="@+id/sos" style="@style/SamButton" android:tag="keep" android:layout_height="64dp" android:background="@drawable/bg_sos"
             android:textColor="#FFFFFF" android:textSize="22sp" android:text="SOS" />
     </LinearLayout>
 
-    <LinearLayout style="@style/SamCard">
-        <TextView style="@style/SamTitle" android:text="Phone apps" />
-        <TextView style="@style/SamNote" android:text="So Sam can call your contacts, play and skip songs, and add things to your calendar." />
-        <Button android:id="@+id/phoneApps" style="@style/SamButton.Quiet" android:text="Let Sam use music, calls and the calendar" />
+    <LinearLayout style="@style/SamCard" android:tag="card">
+        <TextView style="@style/SamTitle" android:tag="title" android:text="Phone apps" />
+        <TextView style="@style/SamNote" android:tag="note" android:text="So Sam can call your contacts, play and skip songs, and add things to your calendar." />
+        <Button android:id="@+id/phoneApps" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Let Sam use music, calls and the calendar" />
     </LinearLayout>
 
     <TextView android:id="@+id/devToggle" android:layout_width="match_parent" android:layout_height="48dp"
         android:gravity="center_vertical" android:paddingStart="4dp" android:text="Developer ▸"
         android:textColor="@color/sam_dim" android:textSize="14sp" />
-    <LinearLayout android:id="@+id/devSection" style="@style/SamCard" android:visibility="gone">
-        <EditText android:id="@+id/debugText" style="@style/SamInput" android:hint="Type to Sam" android:inputType="text" />
-        <Button android:id="@+id/send" style="@style/SamButton.Quiet" android:text="Send" />
+    <LinearLayout android:id="@+id/devSection" style="@style/SamCard" android:tag="card" android:visibility="gone">
+        <EditText android:id="@+id/debugText" style="@style/SamInput" android:tag="input" android:hint="Type to Sam" android:inputType="text" />
+        <Button android:id="@+id/send" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Send" />
         <TextView android:id="@+id/log" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="10dp" android:fontFamily="monospace" android:textSize="12sp"
             android:textColor="@color/sam_dim" android:maxLines="40" />
@@ -93,6 +106,6 @@
 </LinearLayout>
 </ScrollView>
 
-    <Button android:id="@+id/start" style="@style/SamButton.Accent" android:layout_width="match_parent"
+    <Button android:id="@+id/start" style="@style/SamButton.Accent" android:tag="save" android:layout_width="match_parent"
         android:layout_height="64dp" android:layout_margin="16dp" android:textSize="20sp" android:text="Save and start Sam" />
 </LinearLayout>

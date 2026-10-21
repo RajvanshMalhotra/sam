@@ -67,11 +67,12 @@ class VoiceSection(
         root.addView(TextView(ctx).apply {
             text = "Sam can talk in the voice of someone you love. They record it themselves, here: 12 seconds reading " +
                 "the line below. Only they can give their voice, and you can delete it any time."
-            textSize = 14f; setTextColor(Color.parseColor("#A2A8AD")); setPadding(0, dp(4), 0, dp(12))
+            textSize = 14f; tag = "note"; setPadding(0, dp(4), 0, dp(12))
         })
         list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list)
         name = EditText(ctx, null, 0, R.style.SamInput).apply {
+            tag = "input"
             hint = "Whose voice? e.g. Papa"; setSingleLine(); gravity = Gravity.CENTER_VERTICAL
         }
         root.addView(name, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { bottomMargin = dp(10) })
@@ -98,12 +99,12 @@ class VoiceSection(
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         root.addView(TextView(ctx).apply {
-            text = "They read this aloud, in a quiet place:"; textSize = 15f; setTextColor(Color.WHITE)
+            text = "They read this aloud, in a quiet place:"; textSize = 15f; tag = "body"
             setPadding(0, dp(10), 0, dp(8))
         })
         line = TextView(ctx).apply {
             textSize = 20f
-            setTextColor(Color.parseColor("#1A1206"))
+            setTextColor(Color.parseColor("#1A1206")); tag = "keep"
             typeface = ai.sam.app.car.SamType.title(ctx)
             setLineSpacing(0f, 1.15f)
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -111,11 +112,12 @@ class VoiceSection(
         }
         root.addView(line)
         record = Button(ctx, null, 0, R.style.SamButton_Accent).apply {
+            tag = "primary"
             text = "Record their voice (12 s)"; gravity = Gravity.CENTER; setOnClickListener { onRecordTapped() }
         }
         root.addView(record, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(60)).apply { topMargin = dp(12) })
         status = TextView(ctx).apply {
-            textSize = 15f; setTextColor(Color.parseColor("#A2A8AD")); setPadding(0, dp(10), 0, 0)
+            textSize = 15f; tag = "note"; setPadding(0, dp(10), 0, 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         root.addView(status)
@@ -145,7 +147,7 @@ class VoiceSection(
         addView(TextView(activity).apply {
             text = v.name + if (selected) ": Sam speaks in this voice" else ""
             textSize = 18f
-            setTextColor(Color.WHITE)
+            tag = "body"
             typeface = ai.sam.app.car.SamType.title(activity)
         })
         val buttons = LinearLayout(activity)
@@ -154,6 +156,7 @@ class VoiceSection(
         })
         setPadding(0, dp(4), 0, dp(4))
         buttons.addView(Button(activity, null, 0, R.style.SamButton_Quiet).apply {
+            tag = "quiet"
             text = if (selected) "Use Sam's own voice" else "Use this voice"; gravity = Gravity.CENTER
             setOnClickListener {
                 if (!SamState.running.value) { status.text = "Start a trip, then pick the voice here or on the car screen."; return@setOnClickListener }
@@ -163,6 +166,7 @@ class VoiceSection(
             }
         }, LinearLayout.LayoutParams(0, dp(52), 1.6f).apply { marginEnd = dp(10) })
         buttons.addView(Button(activity, null, 0, R.style.SamButton_Quiet).apply {
+            tag = "quiet"
             text = "Delete"; gravity = Gravity.CENTER
             setOnClickListener {
                 AlertDialog.Builder(activity).setTitle("Delete ${v.name}'s voice?")
