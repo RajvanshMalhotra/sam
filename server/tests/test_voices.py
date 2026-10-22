@@ -323,6 +323,20 @@ def test_a_voice_just_added_is_sams_voice_and_can_be_picked_without_a_trip(tmp_p
         assert c.put("/voices/selected", json={"user_id": "u1", "name": None}).status_code == 401
 
 
+def test_a_stuck_gnani_answers_the_phone_in_time_and_keeps_nothing(tmp_path, monkeypatch):
+    # the phone gives up after 60 s and calls it "can't reach Sam": a hung check must come back sooner, as Gnani's
+    import asyncio
+    import sam.app
+    monkeypatch.setattr(sam.app, "VOICE_CHECK_S", 0.05)
+
+    async def stuck(chunks, language_hint=None):
+        await asyncio.sleep(5)
+    with client(tmp_path, "") as c:
+        c.app.state.deps.stt.transcribe = stuck
+        r = c.post("/voices", json=body(), headers=AUTH)
+        assert r.status_code == 502 and VoiceStore(tmp_path).list("u1") == []
+
+
 def test_adding_a_voice_needs_the_token_a_real_name_and_enough_speech(tmp_path):
     with client(tmp_path, "") as c:
         assert c.post("/voices", json=body(), headers={"authorization": "Bearer nope"}).status_code == 401

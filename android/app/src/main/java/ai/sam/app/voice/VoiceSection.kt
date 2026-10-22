@@ -56,7 +56,7 @@ class VoiceSection(
     private var recording: Job? = null
 
     private val micPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startRecording() else status.text = "Sam needs the microphone to record the voice."
+        if (ok) startRecording() else say("Sam needs the microphone to record the voice.")
     }
 
     private fun api() = settings().let { (url, token, user) -> VoiceApi(url, token, user.ifBlank { ai.sam.app.core.UserId.of(activity.getSharedPreferences("sam", android.content.Context.MODE_PRIVATE)) }) }
@@ -172,13 +172,13 @@ class VoiceSection(
             text = if (selected) "Use Sam's own voice" else "Use this voice"; gravity = Gravity.CENTER
             setOnClickListener {
                 val pick = if (selected) null else v.name
-                status.text = if (selected) "Sam speaks in his own voice again." else "Sam speaks as ${v.name} now."
+                say(if (selected) "Sam speaks in his own voice again." else "Sam speaks as ${v.name} now.")
                 // on a trip it switches at once; otherwise it's kept for the next one ("start a trip first" was a
                 // dead end, and the voice never got picked: 2026-10-21)
                 if (SamState.running.value) SamState.voiceRequests.tryEmit(pick.orEmpty())
                 activity.lifecycleScope.launch {
                     val kept = withContext(Dispatchers.IO) { api().select(pick) }
-                    if (!kept && !SamState.running.value) status.text = "Couldn't reach Sam's server. Try again."
+                    if (!kept && !SamState.running.value) say("Couldn't reach Sam's server. Try again.")
                     delay(800); refresh()
                 }
             }
@@ -192,7 +192,7 @@ class VoiceSection(
                     .setPositiveButton("Delete") { _, _ ->
                         activity.lifecycleScope.launch {
                             val ok = withContext(Dispatchers.IO) { runCatching { api().delete(v.name) }.getOrDefault(false) }
-                            status.text = if (ok) "${v.name}'s voice is deleted." else "Couldn't delete it just now. Try again."
+                            say(if (ok) "${v.name}'s voice is deleted." else "Couldn't delete it just now. Try again.")
                             refresh()
                         }
                     }.setNegativeButton("Keep", null).show()
@@ -202,8 +202,8 @@ class VoiceSection(
 
     private fun onRecordTapped() {
         if (recording?.isActive == true) { recording?.cancel(); return }      // tapped again: stop early
-        if (name.text.isBlank()) { status.text = "First, whose voice is it? Type a name, like Papa."; return }
-        if (SamState.running.value) { status.text = "End the trip first: Sam is using the microphone."; return }
+        if (name.text.isBlank()) { say("First, whose voice is it? Type a name, like Papa."); return }
+        if (SamState.running.value) { say("End the trip first: Sam is using the microphone."); return }
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
             startRecording() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
@@ -215,12 +215,17 @@ class VoiceSection(
         val isFemale = female.isChecked
         captured = null
         recording = activity.lifecycleScope.launch {
-            for (n in 3 downTo 1) { status.text = "Get ready… $n"; record.text = "Cancel"; delay(1000) }
+            for (n in 3 downTo 1) { say("Get ready… $n"); record.text = "Cancel"; delay(1000) }
             val samples = ShortArray(SECONDS * RATE)
             var got = 0
             val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, max(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT), RATE))
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release(); record.text = "Record their voice (12 s)"
+                say("Sam couldn't open the microphone. Close any app using it, then try again.")
+                return@launch                                     // captured stays null: nothing is sent
+            }
             try {
                 rec.startRecording()
                 record.text = "Stop"
@@ -232,8 +237,8 @@ class VoiceSection(
                         val left = (samples.size - got) / RATE
                         withContext(Dispatchers.Main) {
                             val f = got.toFloat() / samples.size
-                            status.text = if (f < READ_SHARE) "Recording… read the line. ${left + 1} s left"
-                                else "Keep talking: say anything you like. ${left + 1} s left"
+                            say(if (f < READ_SHARE) "Recording… read the line. ${left + 1} s left"
+                                else "Keep talking: say anything you like. ${left + 1} s left")
                             prompt(f)
                         }
                     }
@@ -241,7 +246,7 @@ class VoiceSection(
             } finally {
                 showLine()                                            // bright again
                 captured = samples.copyOf(got)
-                rec.stop(); rec.release()
+                runCatching { rec.stop() }; rec.release()
                 record.text = "Record their voice (12 s)"
             }
         }
@@ -250,21 +255,30 @@ class VoiceSection(
 
     private var captured: ShortArray? = null
 
+    /**
+     * Every message lands under the Record button, which is often at the bottom edge of the screen: scrolled into
+     * view, or recording looked like "nothing happens" (2026-10-22).
+     */
+    private fun say(text: CharSequence) {
+        status.text = text
+        status.post { status.requestRectangleOnScreen(android.graphics.Rect(0, 0, status.width, status.height), false) }
+    }
+
     private fun upload(who: String, rel: String, isFemale: Boolean) {
         // invokeOnCompletion runs whether Stop was tapped or the 12 s ran out: what was heard so far is sent
         activity.lifecycleScope.launch {
             val samples = captured ?: return@launch      // cancelled before recording started
-            if (samples.size < 5 * RATE) { status.text = "That was too short: record at least 5 seconds."; return@launch }
-            status.text = "Checking it's the line, then making $who's voice… (about 10 s)"
-            record.isEnabled = false
+            if (samples.size < 5 * RATE) { say("That was too short: record at least 5 seconds."); return@launch }
+            say("Checking it's the line, then making $who's voice… (about 10 s)")
+            record.isEnabled = false; record.text = "Making $who's voice…"
             val result = withContext(Dispatchers.IO) { api().add(who, rel, isFemale, samples) }
-            record.isEnabled = true
-            status.text = when (result) {
+            record.isEnabled = true; record.text = "Record their voice (12 s)"
+            say(when (result) {
                 is AddResult.Added -> "Sam speaks as $who now. Say “Hey Sam, apni awaaz mein bolo” for Sam's own voice."
                 is AddResult.NotTheLine -> "Sam didn't hear the line, so nothing was kept. Read it again in a quiet place." +
                     if (result.heard.isNotBlank()) "\nHeard: “${result.heard}”" else ""
                 is AddResult.Failed -> result.why
-            }
+            })
             if (result is AddResult.Added) {
                 // the server made it Sam's voice; a trip on now switches at once
                 if (SamState.running.value) SamState.voiceRequests.tryEmit(result.name)

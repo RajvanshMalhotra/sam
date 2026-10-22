@@ -44,6 +44,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 log = logging.getLogger(__name__)
+VOICE_CHECK_S = 25   # each of Gnani's two steps in adding a voice: the line heard, then the voice taken
 
 
 def _dump_tasks() -> None:
@@ -281,11 +282,16 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
         async def chunks():
             for i in range(0, len(pcm), 3200):
                 yield pcm[i:i + 3200]
-        heard = await d.stt.transcribe(chunks(), language_hint="hi-IN")
+        # bounded, so the phone hears back well inside its 60 s wait instead of timing out as "can't reach Sam"
+        try:
+            heard = await asyncio.wait_for(d.stt.transcribe(chunks(), language_hint="hi-IN"), VOICE_CHECK_S)
+        except Exception as e:
+            log.warning("consent check failed: %s", e.__class__.__name__)
+            raise HTTPException(502, "Gnani couldn't check the recording right now; try again")
         if not consent_heard(heard):
             raise HTTPException(422, {"reason": "consent_not_heard", "heard": heard})
         try:
-            embedding = await d.cloner.embed(pcm)
+            embedding = await asyncio.wait_for(d.cloner.embed(pcm), VOICE_CHECK_S)
         except Exception as e:
             log.warning("voice embedding failed: %s", e.__class__.__name__)
             raise HTTPException(502, "Gnani couldn't take that voice right now; try again")
