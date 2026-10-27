@@ -13,6 +13,7 @@ object TripStarter {
      *  apps (Sam opens Google Maps from the background). */
     fun ready(context: Context): Boolean {
         val prefs = context.getSharedPreferences("sam", Context.MODE_PRIVATE)
+        ai.sam.app.core.Defaults.seed(prefs)
         val granted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION).all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }

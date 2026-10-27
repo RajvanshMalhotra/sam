@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         url = findViewById(R.id.serverUrl)
         token = findViewById(R.id.accessToken)
         user = findViewById(R.id.userId)
+        ai.sam.app.core.Defaults.seed(prefs)
         url.setText(prefs.getString("url", BuildConfig.DEFAULT_URL))
         token.setText(prefs.getString("token", ""))
         user.setText(ai.sam.app.core.UserId.of(prefs))

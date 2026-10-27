@@ -131,6 +131,7 @@ class CarActivity : AppCompatActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         wide = resources.configuration.let { it.screenWidthDp > it.screenHeightDp }
+        ai.sam.app.core.Defaults.seed(prefs)
         SamState.display.value = prefs.getString("display", "hinglish") ?: "hinglish"
         setContentView(build())
         readDebugSun(intent)
