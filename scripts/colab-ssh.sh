@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SSH into the Colab VM that infra/colab/ssh-cell.sh opened, through the HPC's cloudflared (2026-10-27): this Mac
+# SSH into the Colab VM that infra/colab/ssh-setup.sh opened, through the HPC's cloudflared (2026-10-27): this Mac
 # needs nothing but the key ~/.ssh/sam_colab.
 #   bash scripts/colab-ssh.sh NAME.trycloudflare.com [command...]
 set -euo pipefail

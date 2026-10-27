@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # infra/colab/evon.sh: Evon on a Colab GPU while the HPC's H100 is busy with other jobs (2026-10-27).
-# Run on the Colab VM (over the SSH that infra/colab/ssh-cell.sh opens):
+# Run on the Colab VM (over the SSH that infra/colab/ssh-setup.sh opens):
 #
 #   bash evon.sh KEY      installs vLLM 0.31.0 (the HPC's), downloads Evon (~60 GB), serves it with KEY as its
 #                         API key behind an https tunnel, and prints that address for SAM_LLM_BASE_URL on the HPC
@@ -19,8 +19,8 @@ echo "GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader) ($total MiB): ${
 
 if [ ! -x /content/vllm/bin/vllm ]; then
   pip -q install uv
-  uv venv -q /content/vllm --python 3.12
-  VIRTUAL_ENV=/content/vllm uv pip install -q vllm==0.31.0 hf_transfer
+  uv venv /content/vllm --python 3.12
+  VIRTUAL_ENV=/content/vllm uv pip install vllm==0.31.0 hf_transfer
 fi
 /content/vllm/bin/hf download gnani/gnani-evon-v3.3-30B-A3B > /dev/null
 
