@@ -4,6 +4,7 @@
 #   bash infra/hpc/gpu.sh status          what runs, and how much GPU memory each takes
 #   bash infra/hpc/gpu.sh start           Evon + bge-m3 + Laya, the full setup (Evon reserves 72% of the GPU)
 #   bash infra/hpc/gpu.sh start lean      the same, Evon at 68% (a smaller conversation cache) and no Laya: ~22 GB free
+#   bash infra/hpc/gpu.sh start remote    bge-m3 + Laya only, for an Evon served elsewhere (infra/colab/evon.sh)
 #   bash infra/hpc/gpu.sh stop            stop all three: frees ~82 GB (Sam can't answer until `start`)
 #   bash infra/hpc/gpu.sh stop laya       stop only Laya (Sam carries on; Evon picks tools without the hint): +7.9 GB
 #
@@ -53,6 +54,10 @@ case "${1:-status}" in
   start)
     lean="${2:-}"
     running sam-embed || embed
+    if [ "$lean" = remote ]; then   # Evon runs elsewhere (infra/colab/evon.sh): only bge-m3 and Laya here, ~11 GB
+      running sam-laya || laya
+      wait_ready bge-m3 http://127.0.0.1:8001/health; wait_ready Laya http://127.0.0.1:8002/docs; status; exit
+    fi
     if ! running sam-evon; then evon "$([ "$lean" = lean ] && echo $EVON_UTIL_LEAN || echo $EVON_UTIL_FULL)"; fi
     [ "$lean" = lean ] || running sam-laya || laya
     wait_ready bge-m3 http://127.0.0.1:8001/health
@@ -62,5 +67,5 @@ case "${1:-status}" in
   stop)
     for s in ${2:-sam-evon sam-embed sam-laya}; do s="sam-${s#sam-}"; running "$s" && tmux kill-session -t "$s" && echo "stopped $s"; done
     sleep 5; status ;;
-  *) echo "usage: gpu.sh status | start [lean] | stop [evon|embed|laya]" >&2; exit 2 ;;
+  *) echo "usage: gpu.sh status | start [lean|remote] | stop [evon|embed|laya]" >&2; exit 2 ;;
 esac
