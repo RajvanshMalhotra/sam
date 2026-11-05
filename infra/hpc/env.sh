@@ -1,10 +1,11 @@
-# Sourced on the HPC. SAM_LARGE holds everything big (SDKs, caches, venvs, model weights).
-# /home is 99% full and shared; /data/research_1 is used once the admin creates it.
-if [ -d /data/research_1 ] && [ -w /data/research_1 ]; then
-  export SAM_LARGE=/data/research_1
-else
-  export SAM_LARGE=/tmp/research_1
+# The HPC's owner can stop SAM (2026-11-05, ~/SAM_STOPPED.md): while that note is there, only ~/SAM_ALLOWED lets it run
+if [ -f "$HOME/SAM_STOPPED.md" ] && [ ! -f "$HOME/SAM_ALLOWED" ]; then
+  echo "SAM is stopped on this server by the owner. See ~/SAM_STOPPED.md" >&2
+  return 1 2>/dev/null || exit 1
 fi
+# Sourced on the HPC. SAM_LARGE holds everything big (SDKs, caches, venvs, model weights).
+# Kept in home: the temp cleaner wiped /tmp/research_1 twice (2026-10-21, 2026-11-05). /data is root-only.
+export SAM_LARGE="$HOME/sam-large"
 export JAVA_HOME="$SAM_LARGE/jdk-17"
 export ANDROID_HOME="$SAM_LARGE/android-sdk"
 export GRADLE_USER_HOME="$SAM_LARGE/gradle-home"
