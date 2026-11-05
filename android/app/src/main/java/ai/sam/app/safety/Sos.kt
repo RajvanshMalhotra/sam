@@ -13,14 +13,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * SOS mode. [trigger] is the one entry point: the SOS button, a spoken SOS (sos.request) and, later,
- * a crash detector all call it. It opens the SOS screen and runs a 10-second countdown; unless
- * cancelled it then texts every emergency contact the location and calls the first one (see SosActions).
- * Runs on the main thread, independent of whether a trip is on.
+ * SOS mode. The SOS button and a spoken SOS (sos.request) call [trigger]: the SOS screen and a 10-second
+ * countdown; unless cancelled it then texts every emergency contact the location and calls the first one (see
+ * SosActions). The crash detector calls [crashCheck]: the same screen, but 20 seconds of "आप ठीक हैं?" first, where
+ * any sign of life cancels (a voice, a tap on "I'm OK"); unanswered, the family is alerted in their language and
+ * the phone tells bystanders, loud, what happened (spec §6.5). Runs on the main thread, trip or no trip.
  */
 object Sos {
     private val main = Handler(Looper.getMainLooper())
-    private val countdown = SosCountdown()
+    private var countdown = SosCountdown()
+    /** True while the countdown is a crash's voice check, and after it fired: the screen says so. */
+    private val _crash = MutableStateFlow(false)
+    val crash: StateFlow<Boolean> = _crash
+    private var announcer: Announcer? = null
     private val _state = MutableStateFlow<SosCountdown.State>(SosCountdown.State.Idle)
     val state: StateFlow<SosCountdown.State> = _state
     /** What has been done so far, in plain words, for the SOS screen. */
@@ -31,21 +36,38 @@ object Sos {
 
     fun trigger(context: Context, reason: String) {
         val app = context.applicationContext
-        main.post { start(app, reason) }
+        main.post { start(app, reason, crash = false) }
     }
 
-    fun cancel() = main.post {
+    /** An impact at speed, then a stop (CrashDetector): ask first, alert only if nobody answers. */
+    fun crashCheck(context: Context) {
+        val app = context.applicationContext
+        main.post { start(app, "crash", crash = true) }
+    }
+
+    /** "I'm OK", a voice in the car during a crash check, or Cancel. */
+    fun cancel(why: String = "cancel") = main.post {
         if (countdown.cancel()) {
             _state.value = countdown.state
-            note("Cancelled. Nobody was alerted.")
-            SamState.log("SOS cancelled")
+            note(if (_crash.value) "Glad you're OK ($why). Nobody was alerted." else "Cancelled. Nobody was alerted.")
+            SamState.log("SOS cancelled ($why)")
+            announcer?.stop()
         }
     }
 
+    /** Listening for an answer to "आप ठीक हैं?": a crash check is on and the phone isn't saying it right now. */
+    val checking: Boolean get() = _crash.value && countdown.state is SosCountdown.State.Counting &&
+        announcer?.speaking != true
+
+    fun stopAnnouncing() = main.post { announcer?.stop() }
+
     internal fun note(line: String) = _report.update { it + line }
 
-    private fun start(app: Context, reason: String) {
-        if (!countdown.start(SystemClock.elapsedRealtime())) return
+    private fun start(app: Context, reason: String, crash: Boolean) {
+        if (countdown.state is SosCountdown.State.Counting) return
+        countdown = SosCountdown(if (crash) CRASH_CHECK_MS else 10_000)
+        countdown.start(SystemClock.elapsedRealtime())
+        _crash.value = crash
         _report.value = emptyList()
         lastBeep = -1
         _state.value = countdown.state
@@ -55,6 +77,11 @@ object Sos {
         } catch (e: Exception) {
             SamState.log("SOS screen could not open: ${e.message}")
         }
+        if (crash) {
+            val a = announcer ?: Announcer(app).also { announcer = it }
+            a.say(CHECK_HI)
+            a.say(CHECK_EN, Announcer.INDIAN_ENGLISH, queue = true)
+        }
         tick(app)
     }
 
@@ -63,8 +90,16 @@ object Sos {
         val now = countdown.state
         _state.value = now
         if (fire) {
-            SosActions(app).fire()
+            SosActions(app, crash = _crash.value).fire()
+            if (_crash.value) {                     // bystander mode: whoever is nearby hears what to do
+                val a = announcer ?: Announcer(app).also { announcer = it }
+                a.repeat(Bystander.lines(SafetyPrefs(app).bloodGroup))
+                note("Telling people nearby, loud, to call 112. Tap Stop announcement to end it.")
+            }
             return
+        }
+        if (_crash.value && now is SosCountdown.State.Counting && now.secondsLeft == 10 && lastBeep != 10) {
+            announcer?.say(CHECK_HI)                // asked again halfway
         }
         if (now !is SosCountdown.State.Counting) return
         if (now.secondsLeft != lastBeep) {   // one beep a second, so it's heard even with the screen out of sight
@@ -73,6 +108,10 @@ object Sos {
         }
         main.postDelayed({ tick(app) }, 200)
     }
+
+    private const val CRASH_CHECK_MS = 20_000L
+    private const val CHECK_HI = "क्या आप ठीक हैं? ठीक हैं तो बोलिए, मैं ठीक हूँ, या screen पर I'm OK दबाइए।"
+    private const val CHECK_EN = "Are you okay? Say I'm okay, or tap I'm OK."
 
     private fun beep() {
         try {

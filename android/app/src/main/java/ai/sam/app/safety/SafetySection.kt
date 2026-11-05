@@ -59,6 +59,25 @@ class SafetySection(private val activity: AppCompatActivity) {
             }
         }
         activity.findViewById<Button>(R.id.safetyPermissions).setOnClickListener { askForPermissions() }
+        val prefs = SafetyPrefs(activity)
+        val language = activity.findViewById<Button>(R.id.familyLanguage)
+        fun showLanguage() {
+            language.text = "Family's language: " + (SosText.LANGUAGES.firstOrNull { it.first == prefs.familyLanguage }?.second ?: "हिन्दी")
+        }
+        showLanguage()
+        language.setOnClickListener {          // one tap: the next language
+            val codes = SosText.LANGUAGES.map { it.first }
+            prefs.familyLanguage = codes[(codes.indexOf(prefs.familyLanguage) + 1) % codes.size]
+            showLanguage()
+        }
+        val blood = activity.findViewById<EditText>(R.id.bloodGroup)
+        blood.setText(prefs.bloodGroup)
+        blood.setOnFocusChangeListener { _, focused -> if (!focused) prefs.bloodGroup = blood.text.toString() }
+        // the demo and a first try: the real voice check, as after a crash; "I'm OK" or a voice stops it
+        activity.findViewById<Button>(R.id.testCrash).setOnClickListener {
+            prefs.bloodGroup = blood.text.toString()
+            Sos.crashCheck(activity)
+        }
         refresh()
     }
 

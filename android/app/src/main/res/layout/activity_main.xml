@@ -81,6 +81,11 @@
             <Button android:id="@+id/pickContact" style="@style/SamButton.Quiet" android:tag="quiet" android:layout_width="0dp" android:layout_weight="1"
                 android:layout_marginStart="10dp" android:text="From contacts" />
         </LinearLayout>
+        <TextView style="@style/SamNote" android:tag="note" android:layout_marginTop="10dp"
+            android:text="Crash check: after an impact at speed and a stop, Sam asks if you're OK. No answer in 20 s and your family gets an SMS in their language, then people nearby are told to call 112." />
+        <Button android:id="@+id/familyLanguage" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Family's language: हिन्दी" />
+        <EditText android:id="@+id/bloodGroup" style="@style/SamInput" android:tag="input" android:hint="Your blood group (for bystanders), e.g. B+" android:inputType="textCapCharacters" android:maxLength="4" />
+        <Button android:id="@+id/testCrash" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Try the crash check" />
         <TextView android:id="@+id/safetyStatus" style="@style/SamNote" android:tag="note" android:layout_marginTop="10dp" />
         <Button android:id="@+id/safetyPermissions" style="@style/SamButton.Quiet" android:tag="quiet" android:text="Allow SOS permissions" />
         <Button android:id="@+id/sos" style="@style/SamButton" android:tag="keep" android:layout_height="64dp" android:background="@drawable/bg_sos"

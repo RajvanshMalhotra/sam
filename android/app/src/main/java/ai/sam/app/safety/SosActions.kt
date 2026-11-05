@@ -21,7 +21,7 @@ import androidx.core.content.ContextCompat
  * §6.5: only when the user asks), so the SOS screen offers it as a button. Every step degrades to a
  * one-tap screen if its permission was refused, and says so.
  */
-class SosActions(private val context: Context) {
+class SosActions(private val context: Context, private val crash: Boolean = false) {
     fun fire() {
         AutoAnswer.answerEveryCallForAWhile(context)
         val contacts = EmergencyContacts.of(context).all()
@@ -32,7 +32,8 @@ class SosActions(private val context: Context) {
         }
         val loc = bestLocation()
         val ageMs = loc?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000 }
-        sendSms(contacts, SosText.sms(loc?.latitude, loc?.longitude, ageMs))
+        // in the family's language: a crash says Sam noticed it and got no answer (spec §6.5)
+        sendSms(contacts, SosText.sms(loc?.latitude, loc?.longitude, ageMs, SafetyPrefs(context).familyLanguage, crash))
         call(contacts.first())
         Sos.note("For the next 30 minutes Sam answers every incoming call for you.")
     }

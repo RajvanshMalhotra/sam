@@ -16,7 +16,12 @@ import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.phone.PhoneActions
 import ai.sam.app.net.*
 import ai.sam.app.safety.CallGuard
+import ai.sam.app.safety.CrashDetector
 import ai.sam.app.safety.Sos
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import ai.sam.app.wake.WakeWord
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -64,7 +69,19 @@ class SamService : Service(), SamSocket.Listener {
     private val locationListener = LocationListener {
         lastLocation = it; SamState.lastLocation = it
         SamState.speedKmh.value = if (it.hasSpeed()) it.speed * 3.6f else 0f
+        crashes.onSpeed(SamState.speedKmh.value, android.os.SystemClock.elapsedRealtime())
     }
+    // crash check (spec §6.5): an impact at speed, then a stop; then Sos.crashCheck asks before anyone is alerted
+    private val crashes = CrashDetector()
+    private var sensors: SensorManager? = null
+    private val accel = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val (x, y, z) = e.values
+            crashes.onAccel(kotlin.math.sqrt(x * x + y * y + z * z), android.os.SystemClock.elapsedRealtime())
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+    @Volatile private var speechFrames = 0    // a voice during the crash check is a sign of life
     private val callGuard = CallGuard()
     @Volatile private var onCall = false
     private lateinit var audioManager: AudioManager
@@ -101,6 +118,9 @@ class SamService : Service(), SamSocket.Listener {
         socket.connect(url, intent.getStringExtra(EXTRA_TOKEN) ?: "")
         mic = MicLoop(512, ::onFrame).also { it.start() }
         startLocation()
+        sensors = getSystemService(SensorManager::class.java)?.also { sm ->
+            sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(accel, it, SensorManager.SENSOR_DELAY_GAME) }
+        }
         scope.launch { SamState.debugText.collect { socket.send(DebugText(it)) } }
         scope.launch { SamState.modeRequests.collect { socket.send(SetMode(it)) } }
         scope.launch { SamState.nowPlaying.collect { sendSong() } }
@@ -114,6 +134,10 @@ class SamService : Service(), SamSocket.Listener {
             while (isActive) {
                 delay(2000)
                 sendContext()
+                if (crashes.crashed(android.os.SystemClock.elapsedRealtime())) {
+                    SamState.log("impact at speed, then a stop: asking if they're OK")
+                    Sos.crashCheck(this@SamService)
+                }
             }
         }
         audioManager = getSystemService(AudioManager::class.java)
@@ -149,6 +173,10 @@ class SamService : Service(), SamSocket.Listener {
         val detected = wake?.detected(frame)  // fed every frame; the controller decides what a wake means
         val wakeScore = if (talked) 1f else detected
         val speech = vad?.prob(frame) ?: 0f
+        if (Sos.checking) {                       // ~1 s of voice in the car answers "आप ठीक हैं?"
+            speechFrames = if (speech > 0.6f) speechFrames + 1 else maxOf(0, speechFrames - 1)
+            if (speechFrames >= 30) { speechFrames = 0; Sos.cancel("a voice answered") }
+        }
         val wasAwaiting = controller.state == ListenController.State.FOLLOW_UP
         for (cmd in controller.onFrame(frame, speech, wakeScore, player.isBusy)) when (cmd) {
             Command.StopPlayback -> { gate.cancel(); player.stop(); SamState.log("interrupted Sam") }
@@ -333,6 +361,7 @@ class SamService : Service(), SamSocket.Listener {
             vad?.close()
             player.release()
             locationManager?.removeUpdates(locationListener)
+            sensors?.unregisterListener(accel)
         }
         scope.cancel()
         tone.release()
