@@ -16,11 +16,14 @@ from sam.navigator import Navigator
 from sam.persona import Journey, journey_note, system_prompt
 from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ListenOpen, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
-    Overheard, PhoneAction, PhoneResult, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
+    Overheard, PhoneAction, PhoneResult, PlaceCard, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
     DisplaySet, UtteranceText,
     SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
 )
 from sam.endpointing import TurnEnd
+from sam.guardian import TURN_HOLD_S, MEAL_HI, Guardian, hours_said, is_no, is_yes, km_said, meal_time
+from sam.pickups import Pickups, PickupWatch
+from sam.taste import Taste
 from sam.openreq import OpenRequest
 from sam.hint import ToolHint, hint_note
 from sam.speech import TurnTimer
@@ -45,6 +48,9 @@ from sam.whatsapp import TwilioWhatsApp, WhatsApp
 log = logging.getLogger(__name__)
 REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
 HOW_WAS_IT = "{name} कैसा लगा?"
+SUGGESTION_TTL_S = 180.0    # an unasked line waits this long for a calm moment, then is dropped
+BREAK_TTL_S = 600.0
+OFFER_WINDOW_S = 60.0       # "haan" this soon after "add करूँ?" or "आ गए?" answers it
 ANSWER_WINDOW_S = 60.0  # a reply this soon after "कैसा लगा?" is about that place
 CONTINUE_WINDOW_S = 30.0
 HOLD_WINDOW_S = 15.0
@@ -114,7 +120,8 @@ class Session:
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
                  turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None,
                  voices: VoiceStore | None = None, cloner: Cloner | None = None, weather: Weather | None = None,
-                 shopping: ShoppingLists | None = None):
+                 shopping: ShoppingLists | None = None, taste: Taste | None = None,
+                 pickups: Pickups | None = None, guardian_scale: float = 1.0):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._voices = voices
         self._voiced = VoicedTts(tts, cloner if voices else None)   # Sam's own voice, or one they added
@@ -128,6 +135,13 @@ class Session:
         self._memory = memory or NoMemory()
         self._remembering: asyncio.Task | None = None
         self._visits = VisitWatch(clock=clock)
+        self._guardian = Guardian(clock=clock, now=now, scale=guardian_scale)   # when Sam may speak unasked; when a break is due
+        self._taste, self._pickups = taste, pickups
+        self._pickup_watch = PickupWatch(clock=clock)
+        self.companions: list[str] = []                    # who joined, by the driver's yes at a pickup
+        self._offer: tuple[str, float] | None = None       # (place_id, when) after "… add करूँ?"
+        self._asked_pickup: tuple[str, float] | None = None   # (person, when) after "Priya आ गए?"
+        self._suggesting: set[asyncio.Task] = set()
         self._asked_about: tuple[str, float] | None = None   # (place, when) after "कैसा लगा?"
         self._unanswered: tuple[str, float] | None = None     # a request Sam hasn't answered yet, and when
         self._held: tuple[str, float] | None = None           # a request that paused on "toh", "aur", "jahan"…
@@ -141,7 +155,8 @@ class Session:
         self._triplog = triplog
         self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp,
                               user=lambda: self.trip.user_id if self.trip else "", weather=weather,
-                              voices=lambda: [v.name for v in self._voice_list()], shopping=shopping)
+                              voices=lambda: [v.name for v in self._voice_list()], shopping=shopping,
+                              pickups=pickups)
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
@@ -198,6 +213,8 @@ class Session:
             self._start_turn(self._run_turn(msg.text))
         elif isinstance(msg, Context):
             self._on_context(msg)
+            self._guardian.update(msg.speed_kmh, msg.heading)
+            await self._look_after_the_drive(msg)
             for name, minutes in self._tools.due_reminders():
                 self._log("reminder_fired", place=name)
                 await self.speak(REMINDER.format(name=name, minutes=minutes), Priority.ANSWER)
@@ -267,7 +284,144 @@ class Session:
             self._remembering = asyncio.create_task(self._memory.note(self.trip.user_id, f"Stopped at {place.name}{to}"))
         elif self.mode is Mode.TRIP:
             self._asked_about = (place.name, self._clock())
-            await self.speak(HOW_WAS_IT.format(name=speakable(place.name)), Priority.SUGGESTION)
+            self._suggest(HOW_WAS_IT.format(name=speakable(place.name)))
+
+    # ---- Guardian: what Sam says unasked ---------------------------------------
+
+    def _suggest(self, text: str, ttl: float = SUGGESTION_TTL_S, then: Callable[[], None] | None = None,
+                 history: bool = False) -> None:
+        """An unasked line waits for a calm moment (spec §6.4): not above 90 km/h, not in a turn, not over a
+        conversation, not a minute after the last line. Dropped once stale: the café is behind them by then."""
+        async def wait_and_say():
+            deadline = self._clock() + ttl
+            while self._clock() < deadline:
+                busy = (self._turn and not self._turn.done()) or self._audio is not None or not self._speech.empty()
+                if self._guardian.calm() and not busy:
+                    if then:
+                        then()
+                    if history:
+                        self.history = trim_history(self.history + [{"role": "assistant", "content": text}])
+                    await self.speak(text, Priority.SUGGESTION)
+                    await self._speech.put(_ANSWERED)    # a question ("add करूँ?") takes the reply without "Hey Sam"
+                    return
+                await asyncio.sleep(1.0)
+            log.info("suggestion dropped: no calm moment in %.0f s", ttl)
+        task = asyncio.create_task(wait_and_say())
+        self._suggesting.add(task)
+        task.add_done_callback(self._suggesting.discard)
+
+    async def _look_after_the_drive(self, msg: Context) -> None:
+        """Each GPS fix: a friend's pickup, a break after hours at the wheel, a stop at meal time (Trip mode)."""
+        if self._pickups and self.trip:
+            if who := self._pickup_watch.update((msg.lat, msg.lng), msg.speed_kmh, self._pickups.all(self.trip.user_id)):
+                self._asked_pickup = (who, self._clock())
+                self._suggest(f"{who} joined?" if self._english else f"{who} आ गए?")
+        if self._suggesting:
+            return                                       # one unasked line at a time
+        if self._guardian.break_due():
+            self._guardian.nudged()
+            self._spawn_offer(self._break_nudge())
+        elif self.mode is Mode.TRIP and self._on_route() and self._guardian.offer_due() and meal_time(self._now()):
+            self._guardian.offered()
+            self._spawn_offer(self._meal_offer())
+
+    def _on_route(self) -> bool:
+        return self._nav.route is not None and not self._nav.arrived and self._nav.position is not None
+
+    def _spawn_offer(self, coro: Coroutine) -> None:
+        task = asyncio.create_task(coro)
+        self._suggesting.add(task)
+        task.add_done_callback(self._suggesting.discard)
+
+    async def _stop_ahead(self, category: str, query: str | None = None) -> "PlaceAhead | None":
+        """A place to stop a few km ahead: far enough to slow down for, near enough to matter."""
+        if not self._on_route():
+            return None
+        try:
+            ahead = await self._nav.find_ahead(category, query, limit=8)
+        except Exception as e:
+            log.info("no stop looked up: %s", e.__class__.__name__)
+            return None
+        ahead = [a for a in ahead if 2 <= a.km_ahead <= 30 and a.place.open_now is not False]
+        good = [a for a in ahead if (a.place.rating or 0) >= 4.0]
+        return (good or ahead or [None])[0]
+
+    async def _offer_stop(self, hit, line: str) -> None:
+        name = hit.place.name.split(" | ")[0].strip() or hit.place.name
+        await self.show(Places(title=name, places=[PlaceCard(
+            place_id=hit.place.id, name=name, lat=hit.place.location[0], lng=hit.place.location[1],
+            rating=hit.place.rating, area=hit.place.address, open_now=hit.place.open_now, km=hit.km_ahead)]))
+        self._suggest(line, then=lambda: setattr(self, "_offer", (hit.place.id, self._clock())), history=True)
+
+    async def _break_nudge(self) -> None:
+        """Fatigue (spec §6.4): after two hours at the wheel (ninety minutes at night), a concrete stop ahead."""
+        minutes, en = self._guardian.driving_minutes, self._english
+        self._log("break_nudge", minutes=minutes)
+        hit = await self._stop_ahead("coffee") or await self._stop_ahead("food")
+        if hit is None:
+            line = (f"You've been driving {hours_said(minutes, True)}: take a short break at the next good place."
+                    if en else f"{hours_said(minutes)} से drive कर रहे हैं, अगली अच्छी जगह पर थोड़ा break ले लीजिए।")
+            self._suggest(line, ttl=BREAK_TTL_S)
+            return
+        name, km = speakable(hit.place.name.split(" | ")[0]), km_said(hit.km_ahead)
+        line = (f"You've been driving {hours_said(minutes, True)}. {name} is {km} km ahead: shall I add a break there?"
+                if en else f"{hours_said(minutes)} से drive कर रहे हैं। {name} {km} km आगे है, वहाँ break add करूँ?")
+        await self._offer_stop(hit, line)
+
+    async def _meal_offer(self) -> None:
+        """Trip mode (spec §6.4): around a meal or chai time, one good place on the road ahead, offered once."""
+        meal, category = meal_time(self._now())
+        hit = await self._stop_ahead(category, None if category == "coffee" else meal)
+        if hit is None:
+            return
+        self._log("stop_offered", kind=meal)
+        name, km = speakable(hit.place.name.split(" | ")[0]), km_said(hit.km_ahead)
+        rating = f", rated {hit.place.rating:g}" if hit.place.rating else ""
+        rating_hi = f", rating {hit.place.rating:g}" if hit.place.rating else ""
+        line = (f"It's almost {meal} time: {name} is {km} km ahead{rating}. Shall I add it as a stop?" if self._english
+                else f"{MEAL_HI[meal]} का time हो रहा है: {name} {km} km आगे है{rating_hi}। Stop add करूँ?")
+        await self._offer_stop(hit, line)
+
+    async def _answer_offer(self, text: str) -> bool:
+        """"haan" to "… add करूँ?" or "Priya आ गए?": done in fixed steps, no Evon turn. Anything else is a request."""
+        now = self._clock()
+        offer, self._offer = self._offer, None
+        pickup, self._asked_pickup = self._asked_pickup, None
+        if offer and now - offer[1] <= OFFER_WINDOW_S and (is_yes(text) or is_no(text)):
+            if is_no(text):
+                await self.speak("Okay." if self._english else "ठीक है।", Priority.ANSWER)
+                return True
+            out = await self._tools.run(ToolCall(id="offer", name="add_stop", arguments={"place_id": offer[0]}))
+            if out.navigate is None:
+                return False
+            await self.navigate(out.navigate)
+            name = speakable(out.result.get("added", ""))
+            await self.speak(f"Added {name} as a stop." if self._english else f"{name} stop में add कर दिया।",
+                             Priority.ANSWER)
+            return True
+        if pickup and now - pickup[1] <= OFFER_WINDOW_S and (is_yes(text) or is_no(text)):
+            if is_no(text):
+                await self.speak("Okay." if self._english else "ठीक है।", Priority.ANSWER)
+                return True
+            await self._picked_up(pickup[0])
+            return True
+        return False
+
+    async def _picked_up(self, who: str) -> None:
+        """v2 §7: they joined. Trip mode, and the songs the two of them played together, in Spotify."""
+        if who not in self.companions:
+            self.companions.append(who)
+        self._log("pickup", companions=len(self.companions))
+        await self.mode_changed(Mode.TRIP)
+        songs = self._taste.together(self.trip.user_id, who) if self._taste and self.trip else []
+        if songs:
+            await self.phone(PhoneAction(action="play", query=songs[0], app="Spotify"))
+            line = (f"Trip mode on! Playing what you two listen to: {songs[0]}." if self._english
+                    else f"Trip mode on! आप दोनों वाले गाने चला रही हूँ: {songs[0]}।")
+        else:
+            line = (f"Trip mode on! I'll remember the songs you play with {who}." if self._english
+                    else f"Trip mode on! {who} के साथ जो गाने बजेंगे, वो मैं याद रखूँगी।")
+        await self.speak(line, Priority.ANSWER)
 
     # ---- turns ---------------------------------------------------------------
 
@@ -403,6 +557,10 @@ class Session:
             await self._sos()
             await self._speech.put(_LATENCY_REPORT)
             return
+        if (self._offer or self._asked_pickup) and await self._answer_offer(text):
+            self._unanswered = None
+            await self._speech.put(_LATENCY_REPORT)
+            return
         if is_hush(text):                                # "bas karo" over Sam: he already stopped
             log.info("hushed")
             await self._speech.put(_LATENCY_REPORT)
@@ -434,7 +592,10 @@ class Session:
             self._english = all_english(text)
             if self._english:   # the persona's "reply in English" lost to its Hinglish examples half the time
                 context += "\n" + ENGLISH_TURN
-            for note in (voices_note(self._voice_list(), self._voiced.voice), voice_note(self._voiced.voice)):
+            taste = self._taste.note(self.trip.user_id, self._now()) if self._taste else None
+            together = f"In the car with them: {', '.join(self.companions)}." if self.companions else None
+            for note in (voices_note(self._voice_list(), self._voiced.voice), voice_note(self._voiced.voice),
+                         taste, together):
                 if note:
                     context += "\n" + note
             async with asyncio.timeout(self._turn_timeout):
@@ -516,6 +677,12 @@ class Session:
                 self._songs[0] = (self._songs[0][0], False)    # paused or stopped
             return
         self._songs = [(song, msg.playing)] + [(s, False) for s, _ in self._songs if s != song][:2]
+        if msg.playing and self._taste and self.trip:     # learnt for next time: what plays, when, and with whom
+            try:
+                self._taste.record(self.trip.user_id, msg.title, msg.artist, self.trip.id, self._now(),
+                                   tuple(self.companions))
+            except OSError:
+                log.exception("song not kept")
 
     def _music(self) -> tuple[str, ...]:
         """What is playing and what played before: the mood of the drive, from the songs themselves."""
@@ -617,6 +784,11 @@ class Session:
                         await self._send(Latency(stages=dict(self.timer.marks)))
                     continue
                 text, priority, cast = item
+                if priority is Priority.ANSWER and self._guardian.turning:   # the road first, then the answer
+                    held_until = self._clock() + TURN_HOLD_S
+                    while self._guardian.turning and self._clock() < held_until:
+                        await asyncio.sleep(0.5)
+                self._guardian.spoke()
                 uid = uuid.uuid4().hex[:8]
                 await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
                                                 text=text, sample_rate=self._tts.sample_rate))
@@ -670,11 +842,13 @@ class Session:
         for task in (self._turn, self._resume, self._remembering):
             if task:
                 await asyncio.gather(task, return_exceptions=True)
+        while self._suggesting:                           # an offer looks a stop up, then waits for a calm moment
+            await asyncio.gather(*list(self._suggesting), return_exceptions=True)
         await self._speech.join()
 
     async def close(self) -> None:
         tasks = [t for t in (self._turn, self._overhearing, self._barging, self._resume, self._watching, self._speaker) if t]
-        tasks += list(self._rendering)
+        tasks += list(self._rendering) + list(self._suggesting)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

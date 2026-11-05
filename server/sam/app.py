@@ -36,6 +36,8 @@ from sam.voices import CONSENT_LINE, CONSENT_LINE_F, MAX_SAMPLE_S, MIN_SAMPLE_S,
 from sam.weather import Weather
 from sam.web_search import WebSearch
 from sam.whatsapp import TwilioWhatsApp, WhatsApp
+from sam.pickups import Pickups
+from sam.taste import Taste
 
 WEB_DIR = Path(__file__).parent / "web"
 ASSETS = Path(__file__).parents[2] / "android/app/src/main/assets"  # same models as the phone
@@ -79,6 +81,9 @@ class Deps:
     cloner: GnaniCloner | None = None
     weather: Weather | None = None
     shopping: ShoppingLists | None = None
+    taste: Taste | None = None
+    pickups: Pickups | None = None
+    guardian_scale: float = 1.0
 
 
 def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | TwilioWhatsApp | None:
@@ -174,6 +179,9 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 cloner=cloner,
                 weather=Weather(http),
                 shopping=ShoppingLists(Path(settings.shopping_dir)),
+                taste=Taste(Path(settings.taste_dir)),
+                pickups=Pickups(Path(settings.pickups_dir)),
+                guardian_scale=settings.guardian_scale,
             )
             try:
                 yield
@@ -362,7 +370,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
             turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
             early_lookups=d.early_lookups, whatsapp=d.whatsapp, voices=d.voices, cloner=d.cloner, weather=d.weather,
-            shopping=d.shopping,
+            shopping=d.shopping, taste=d.taste, pickups=d.pickups, guardian_scale=d.guardian_scale,
         )
         try:
             while True:

@@ -23,6 +23,7 @@ from sam.references import REFERENCES, Reference
 from sam.swiggy import SwiggyFood, SwiggyUnavailable
 from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
+from sam.pickups import Pickups
 from sam.shopping import MAX_ITEMS, ShoppingLists
 from sam.weather import Weather
 from sam.web_search import WebSearch
@@ -189,6 +190,12 @@ TOOLS: list[dict] = [
          "place_ids": {"type": "array", "items": {"type": "string"},
                        "description": "place_ids from search for the places in it, in order"}},
         ["to", "text"]),
+    # v2 §7: a friend's pickup is spotted from a place saved as theirs; nothing else about them is kept
+    _fn("save_pickup",
+        "Save where the car is now as the place they pick someone up ('ye Priya ka ghar hai', 'yahan se Rahul ko "
+        "pick karta hoon'). Next time the car stops there briefly and drives off, you'll ask if that person joined.",
+        {"person": {"type": "string", "description": "Who they pick up here, as they said it ('Priya', 'Mummy')"}},
+        ["person"]),
     _fn("phone",
         "The phone's clock, calendar and notes: set an alarm or a timer, add an event to the calendar, or save a note "
         "or a trip plan for the driver on this phone (a note is never sent to anyone). A reminder at a time ('6 baje yaad dilana') "
@@ -400,8 +407,9 @@ class ToolBox:
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "", shopping: ShoppingLists | None = None,
                  food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
                  whatsapp: WhatsApp | TwilioWhatsApp | None = None, weather: Weather | None = None,
-                 voices: Callable[[], list[str]] = list):
+                 voices: Callable[[], list[str]] = list, pickups: Pickups | None = None):
         self._nav = navigator
+        self._pickups = pickups
         self._weather = weather
         self._voices = voices       # names of the voices this account added
         self._whatsapp = whatsapp
@@ -441,6 +449,7 @@ class ToolBox:
             "remind_before_stop": self._remind_before_stop,
             "what_i_remember": self._what_i_remember,
             "forget_memory": self._forget_memory,
+            "save_pickup": self._save_pickup,
         }
 
     def harmless(self, call: ToolCall) -> bool:
@@ -746,6 +755,16 @@ class ToolBox:
         if not question:
             return ToolOutcome({"error": "invalid_arguments"})
         return ToolOutcome({"asked": question}, say=question)
+
+    async def _save_pickup(self, person: str) -> ToolOutcome:
+        person = " ".join((person or "").split())[:40]
+        if not person:
+            return ToolOutcome({"error": "invalid_arguments", "note": "whose place it is"})
+        if self._pickups is None or self._nav.position is None:
+            return ToolOutcome({"error": "unavailable", "note": "no GPS fix yet: ask them to try once the car has one"})
+        person = self._pickups.save(self._user(), person, self._nav.position)
+        return ToolOutcome({"saved": person}, say=f"ठीक है, ये {person} की जगह याद रख ली।",
+                           say_en=f"Got it, I'll remember this as {person}'s place.")
 
     async def _call(self, who: str) -> ToolOutcome:
         """The phone's dialer calls; the name is looked up in its contacts there, never sent anywhere else."""

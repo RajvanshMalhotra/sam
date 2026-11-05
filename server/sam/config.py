@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     oww_dir: str = ""     # $SAM_LARGE/oww: hey_sam_model/, background/road, validation_set_features.npy
     wake_dir: str = "var/wake"
     shopping_dir: str = "var/shopping"  # shopping lists kept while driving, one file per account
+    guardian_scale: float = 1.0   # demo only: 0.025 makes the 2 h break nudge come after 3 minutes of driving
+    taste_dir: str = "var/taste"        # songs their music app played, by time of day and company, one file per account
+    pickups_dir: str = "var/pickups"    # places saved as someone's pickup ("ye Priya ka ghar hai"), one file per account
     voices_dir: str = "var/voices"   # cloned voices people added, and what was said in them
     laya_url: str = ""    # Laya tool-hint service (infra/hpc/laya/serve.py); empty → no hint, Evon alone
     eou_model_dir: str = ""  # the fine-tuned end-of-turn model (model.onnx, tokenizer.json); empty → the word rule only
