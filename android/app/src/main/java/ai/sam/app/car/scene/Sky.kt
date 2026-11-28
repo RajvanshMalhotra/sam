@@ -11,6 +11,12 @@ import kotlin.math.sin
 object SunClock {
     data class Sun(val elevation: Double, val morning: Boolean)
 
+    /** The sun where the car is (Bengaluru until the first GPS fix), now. */
+    fun now(): Sun {
+        val loc = ai.sam.app.core.SamState.lastLocation
+        return at(loc?.latitude ?: 12.97, loc?.longitude ?: 77.59, System.currentTimeMillis())
+    }
+
     fun at(lat: Double, lng: Double, epochMillis: Long): Sun {
         val d = epochMillis / 86_400_000.0 - 10_957.5                    // days since J2000.0
         val g = rad((357.529 + 0.98560028 * d) % 360)

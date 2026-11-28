@@ -7,7 +7,7 @@ from sam.adapters.base import ToolCall
 from sam.google_places import Place
 from sam.navigator import UnknownPlace
 from sam.tools import TOOLS, ToolBox
-from sam.whatsapp import GRAPH_URL, TWILIO_URL, TwilioWhatsApp, WhatsApp
+from sam.whatsapp import GRAPH_URL, TWILIO_URL, TwilioWhatsApp, WhatsApp, WhatsAppFailed
 
 SEND_URL = f"{GRAPH_URL}/1358891653975595/messages"
 HOTEL = Place(id="ChIJ-hotel", name="Nidhivan Sarovar Portico", location=(27.58, 77.69), rating=4.3, open_now=True,
@@ -19,6 +19,9 @@ class Known:
         if place_id != HOTEL.id:
             raise UnknownPlace(place_id)
         return HOTEL
+
+    def known_places(self):
+        return [HOTEL]
 
 
 def call(**args):
@@ -49,7 +52,8 @@ async def test_an_expired_token_is_said_plainly_not_reported_as_sent():
     async with httpx.AsyncClient() as http:
         box = ToolBox(Known(), whatsapp=WhatsApp(http, "EAA-OLD", "1358891653975595", "919876543210"))
         out = await box.run(call(text="plan"))
-    assert out.result == {"error": "whatsapp_failed", "reason": "token_expired"}
+    assert (out.result["error"], out.result["reason"]) == ("whatsapp_failed", "token_expired")
+    assert out.phone.action == "whatsapp"                    # still reaches them: written in their own WhatsApp
     assert "expire" in out.say and "bhej diya" not in out.say
 
 
@@ -112,8 +116,9 @@ TWILIO = TWILIO_URL.format(sid="AC123")
 @respx.mock
 async def test_twilio_sends_the_plan_to_the_drivers_whatsapp_from_the_sandbox():
     route = respx.post(TWILIO).mock(return_value=httpx.Response(201, json={"sid": "SM1", "status": "queued"}))
+    respx.get(TWILIO.replace(".json", "/SM1.json")).mock(return_value=httpx.Response(200, json={"status": "delivered"}))
     async with httpx.AsyncClient() as http:
-        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "secret", "+91 98765 43210"))
+        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "secret", "+91 98765 43210", poll_s=0))
         out = await box.run(call(text="Vrindavan plan", place_ids=[HOTEL.id]))
     sent = route.calls.last.request
     assert sent.headers["Authorization"].startswith("Basic ")
@@ -126,7 +131,7 @@ async def test_twilio_sends_the_plan_to_the_drivers_whatsapp_from_the_sandbox():
 @respx.mock
 async def test_twilio_failures_are_said_plainly():
     async with httpx.AsyncClient() as http:
-        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "wrong", "919876543210"))
+        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "wrong", "919876543210", poll_s=0))
         respx.post(TWILIO).mock(return_value=httpx.Response(401, json={"code": 20003, "message": "Authenticate"}))
         out = await box.run(call(text="plan"))
         assert out.result["reason"] == "login_failed" and "Twilio" in out.say
@@ -146,3 +151,51 @@ def test_the_server_picks_its_whatsapp_sender_from_settings():
     assert isinstance(whatsapp_from(Settings(**base, whatsapp_provider="meta"), http), WhatsApp)
     assert whatsapp_from(Settings(**base, whatsapp_provider="phone"), http) is None   # the phone writes it
     assert whatsapp_from(Settings(**{**base, "twilio_auth_token": ""}, whatsapp_provider="twilio"), http) is None
+
+
+# ---- to their contacts, through Sam's own WhatsApp (Twilio), 2026-11-09 -----------------------------------------------
+
+@respx.mock
+async def test_twilio_checks_a_message_was_delivered_and_tells_one_never_joined():
+    # the sandbox accepts a message for someone who never joined, and fails it a second later (63015)
+    respx.post(TWILIO).mock(return_value=httpx.Response(201, json={"sid": "SM9", "status": "queued"}))
+    status = respx.get(TWILIO_URL.format(sid="AC123").replace(".json", "/SM9.json"))
+    async with httpx.AsyncClient() as http:
+        wa = TwilioWhatsApp(http, "AC123", "secret", "919876543210", poll_s=0)
+        status.mock(return_value=httpx.Response(200, json={"status": "failed", "error_code": 63015}))
+        try:
+            await wa.send("hi", to="98765 00000")
+            raise AssertionError("should have failed")
+        except WhatsAppFailed as e:
+            assert e.reason == "not_joined"
+        sent = dict(x.split("=", 1) for x in respx.calls[0].request.content.decode().split("&"))
+        assert sent["To"] == "whatsapp%3A%2B919876500000"            # a 10-digit Indian number gets 91
+        status.mock(return_value=httpx.Response(200, json={"status": "delivered"}))
+        await wa.send("hi", to="+91 98765 00000")
+
+
+@respx.mock
+async def test_a_contact_gets_it_from_sams_whatsapp_once_the_phone_finds_their_number():
+    route = respx.post(TWILIO).mock(return_value=httpx.Response(201, json={"sid": "SM1", "status": "queued"}))
+    async with httpx.AsyncClient() as http:
+        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "secret", "919876543210", poll_s=0))
+        out = await box.run(call(to="Priya", text="10 minute mein pahunch raha hoon"))
+    assert not route.called                                   # the number is on the phone: it answers with it
+    assert (out.phone.action, out.phone.who) == ("whatsapp", "Priya") and out.phone.send_id
+    assert "Priya" in out.say and "भेज दिया" not in out.say
+    held = box.take_whatsapp(out.phone.send_id)
+    assert held == ("10 minute mein pahunch raha hoon", "Priya")
+    assert box.take_whatsapp(out.phone.send_id) is None      # sent once, never again with the same id
+
+
+@respx.mock
+async def test_an_unverified_twilio_account_writes_it_on_the_phone_and_says_why():
+    # "Primary compliance profile is not approved" (20003) until Twilio's KYC is done (2026-11-10)
+    respx.post(TWILIO).mock(return_value=httpx.Response(401, json={
+        "code": 20003, "message": "Primary compliance profile is not approved. Please refer to documentation"}))
+    async with httpx.AsyncClient() as http:
+        box = ToolBox(Known(), whatsapp=TwilioWhatsApp(http, "AC123", "secret", "919876543210", poll_s=0))
+        out = await box.run(call(text="Vrindavan plan", place_ids=[HOTEL.id]))
+    assert out.result["reason"] == "not_verified"
+    assert out.phone is not None and out.phone.action == "whatsapp" and out.phone.who is None
+    assert "Send" in out.say and "भेज दिया" not in out.say

@@ -33,7 +33,15 @@ class SosActions(private val context: Context, private val crash: Boolean = fals
         val loc = bestLocation()
         val ageMs = loc?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000 }
         // in the family's language: a crash says Sam noticed it and got no answer (spec §6.5)
-        sendSms(contacts, SosText.sms(loc?.latitude, loc?.longitude, ageMs, SafetyPrefs(context).familyLanguage, crash))
+        val language = SafetyPrefs(context).familyLanguage
+        val help = SosText.sms(loc?.latitude, loc?.longitude, ageMs, language, crash)
+        val hospitals = SosText.hospitals(loc?.latitude, loc?.longitude, language)
+        if (granted(Manifest.permission.SEND_SMS)) {           // the alert stays one SMS; the hospitals follow it
+            sendSms(contacts, help)
+            hospitals?.let { sendSms(contacts, it, report = false) }
+        } else {                                               // one messages screen, both texts in it
+            sendSms(contacts, listOfNotNull(help, hospitals).joinToString("\n"))
+        }
         call(contacts.first())
         Sos.note("For the next 30 minutes Sam answers every incoming call for you.")
     }
@@ -61,7 +69,7 @@ class SosActions(private val context: Context, private val crash: Boolean = fals
         return fixes.maxByOrNull { it.elapsedRealtimeNanos }
     }
 
-    private fun sendSms(contacts: List<EmergencyContact>, text: String) {
+    private fun sendSms(contacts: List<EmergencyContact>, text: String, report: Boolean = true) {
         if (!granted(Manifest.permission.SEND_SMS)) {
             val to = contacts.joinToString(";") { it.number }
             open(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$to")).putExtra("sms_body", text))
@@ -75,7 +83,7 @@ class SosActions(private val context: Context, private val crash: Boolean = fals
             runCatching { sms.sendMultipartTextMessage(it.number, null, parts, null, null) }.isSuccess
         }
         // "sending", not "delivered": Android hands it to the network; there is no delivery report here
-        if (sent.isNotEmpty()) Sos.note("SMS with your location sending to ${sent.joinToString { it.name }}.")
+        if (sent.isNotEmpty() && report) Sos.note("SMS with your location sending to ${sent.joinToString { it.name }}.")
         if (failed.isNotEmpty()) Sos.note("SMS failed for ${failed.joinToString { it.name }}.")
         SamState.log("SOS SMS: ${sent.size} sent, ${failed.size} failed")
     }

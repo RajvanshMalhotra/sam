@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 EVENTS = frozenset({"trip_started", "trip_ended", "destination_set", "reminder_fired",
-                    "safety_alert"})
+                    "safety_alert", "phone_action"})   # a call, a song: the kind of action only, never who or what
 _GENESIS = "0" * 64
 
 

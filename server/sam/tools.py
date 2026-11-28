@@ -3,8 +3,9 @@ import json
 import logging
 import re
 import time
+import uuid
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from difflib import SequenceMatcher
@@ -25,8 +26,13 @@ from sam.memory import Memory, NoMemory, search_topic
 from sam.towns import nearest_town, town_named
 from sam.pickups import Pickups
 from sam.shopping import MAX_ITEMS, ShoppingLists
+from sam.taste import Taste
+from sam.instamart import Basket, Instamart, said
+from sam.zomato import Meal, Zomato, said as meal_said
+from sam.guardian import is_no
 from sam.weather import Weather
 from sam.web_search import WebSearch
+from sam.telegram import TelegramFailed
 from sam.whatsapp import TwilioWhatsApp, WhatsApp, WhatsAppFailed
 
 log = logging.getLogger(__name__)  # quiet unless SAM_LOG_TOOLS: tool arguments are conversation content
@@ -61,9 +67,15 @@ TOOLS: list[dict] = [
         "journey: along the route ahead while driving one, around the car otherwise (with Swiggy for food), or "
         "around another town if you give in_town. Results come with what you know about them that fits: use it to "
         "choose among the results and say why, never to change what they asked for.",
+        # "places to visit" was the example, and "thrilling" and "shaant si jagah" both became it (2026-11-10). A mood
+        # means different places at different hours: at 3 am a thrill is a haunted fort or a night drive, in the
+        # evening go-karting; so Evon reads the moment, nothing here fixes what a mood is.
         {"what": {"type": "string", "description": "What they want, in a few English words: 'temple', 'washroom', "
-                                                   "'petrol pump', 'hotel', 'biryani', 'places to visit', or the "
-                                                   "name they said ('Starbucks', 'IndianOil')."},
+                                                   "'petrol pump', 'hotel', 'biryani', or the name they said "
+                                                   "('Starbucks'). For an outing with a mood (thrilling, calm, "
+                                                   "romantic, fun), the kind of place that mood means right now: "
+                                                   "for this time of day, open at this hour, and here. Never just "
+                                                   "'places to visit'."},
          # "raaste mein dhaba" while driving to Chandigarh became near=Chandigarh, widened three times: thinking read
          # a field called "near" as "say where", and the destination was the place in mind (2026-10-17)
          "in_town": {"type": "string", "description": "Only when they want something in another town or near a "
@@ -103,6 +115,16 @@ TOOLS: list[dict] = [
     _fn("what_i_remember", "List what Sam remembers about the user from past trips: when they ask what you remember, "
         "or when their request points to something from before that you need first ('pichli baar wala dhaba', "
         "'mera favourite cafe').", {}, []),
+    _fn("song_memory",
+        "Which song played at a place or on a day of their past drives, or where they were when a song played: "
+        "'kal us waterfall pe kaunsa gaana chal raha tha', 'where were we when Roobaroo played', 'take me where we "
+        "played Roobaroo yesterday' (then start_navigation to the destination it gives), 'play the song we played at "
+        "that fort yesterday' (then music play with its title and artist). Sam keeps this itself, so they don't have "
+        "to remember the song or the place.",
+        {"song": {"type": "string", "description": "Part of the song's name, if they said one"},
+         "place": {"type": "string", "description": "The place or town they mean, if they named one ('Kempty Falls')"},
+         "when": {"type": "string", "description": "'today', 'yesterday' or a date like 2026-11-08, if they said when"}},
+        []),
     _fn("forget_memory",
         "Forget one remembered fact (by id from what_i_remember) or everything, when the user asks.",
         {"memory_id": {"type": "string"}, "everything": {"type": "boolean"}}, []),
@@ -156,11 +178,34 @@ TOOLS: list[dict] = [
                                                  "par'): its name. Else leave it out."}},
         ["action"]),
     # Blinkit and Zepto take no orders from other apps: Sam keeps the list, the phone opens each item in them
+    _fn("order_groceries",
+        "Order groceries now from Swiggy Instamart to their home when they want them ordered ('ghar ke liye doodh "
+        "aur bread mangwa do', 'order kar do Maggi aur ande', 'instamart se mangwa do'). Fills the cart and returns "
+        "it: it never orders by itself. Then read back the items, total, address and cash on delivery and ask if you "
+        "should order.",
+        {"items": {"type": "array", "items": {"type": "string"},
+                   "description": "Each thing, with the amount they said, in their words ('1 litre doodh', 'bread')"}},
+        ["items"]),
+    _fn("place_grocery_order",
+        "Place the Instamart order from order_groceries, only right after they said yes to it ('haan', 'order kar "
+        "do'). Cash on delivery.", {}, []),
+    # cooked food from a restaurant, delivered home: Zomato, read back and ordered on their yes (2026-11-14)
+    _fn("order_food",
+        "Order cooked food from a restaurant on Zomato, delivered to their home ('Behrouz se biryani mangwa do', "
+        "'ghar pe do paneer roll order kar do', 'zomato se pizza mangwao'). Builds the cart and returns it: it never "
+        "orders by itself. Then read back the restaurant, dishes, total and arrival time, and ask if you should "
+        "order. Not for groceries, and not for finding a place to eat on the way (that's search).",
+        {"dishes": {"type": "array", "items": {"type": "string"},
+                    "description": "Each dish with the number they said, in their words ('2 paneer roll', 'veg biryani')"},
+         "restaurant": {"type": "string", "description": "Only when they name the restaurant: its name. Else leave it out."}},
+        ["dishes"]),
+    _fn("place_food_order",
+        "Place the Zomato order from order_food, only right after they said yes to it ('haan', 'order kar do'). "
+        "Cash on delivery.", {}, []),
     _fn("shopping_list",
-        "Their shopping list, for things to buy later: 'doodh aur bread mangwana hai', 'Blinkit se 6 ande order kar "
-        "do', 'Zepto pe Maggi mangwa do', 'list mein chips bhi daal do', 'list mein kya hai'. You can't order or pay: "
-        "once parked they open the list from their notifications and each item opens in Blinkit or Zepto. Never say "
-        "it's ordered.",
+        "Their shopping list, for things to buy later: 'list mein chips bhi daal do', 'yaad rakhna doodh lena hai', "
+        "'list mein kya hai', or 'Blinkit pe' / 'Zepto pe' by name. Once parked they open the list from their "
+        "notifications and each item opens in Blinkit or Zepto. Never say it's ordered.",
         {"action": {"type": "string", "enum": ["add", "remove", "show", "clear"]},
          "items": {"type": "array", "items": {"type": "string"},
                    "description": "For add or remove: each thing, with the amount they said, in their words "
@@ -190,6 +235,27 @@ TOOLS: list[dict] = [
          "place_ids": {"type": "array", "items": {"type": "string"},
                        "description": "place_ids from search for the places in it, in order"}},
         ["to", "text"]),
+    _fn("send_telegram",
+        "Send the driver a message on their own Telegram, from Sam's bot, straight away: a trip plan, a shortlist of "
+        "hotels or places, a place's details. Only to the driver: for anyone else use WhatsApp or email. Places from "
+        "your searches go in place_ids and get their Google Maps links added.",
+        {"text": {"type": "string", "description": "The message, written to be read: short lines, in their language. "
+                                                   "No links of your own"},
+         "place_ids": {"type": "array", "items": {"type": "string"},
+                       "description": "place_ids from search for the places in it, in order"}},
+        ["text"]),
+    _fn("send_email",
+        "Write an email for the driver or one of their contacts: a trip plan, a shortlist of hotels or places, a "
+        "place's details. Their phone opens it in their mail app, written, and it goes when they tap Send. Places "
+        "from your searches go in place_ids and get their Google Maps links added.",
+        {"to": {"type": "string", "description": "Who it is for, as they said it: 'me' when it's for the driver, or "
+                                                 "the person's name ('Rahul', 'Mummy')"},
+         "subject": {"type": "string", "description": "A short subject line"},
+         "text": {"type": "string", "description": "The email, written to be read: short lines, in their language. "
+                                                   "No links of your own"},
+         "place_ids": {"type": "array", "items": {"type": "string"},
+                       "description": "place_ids from search for the places in it, in order"}},
+        ["to", "subject", "text"]),
     # v2 §7: a friend's pickup is spotted from a place saved as theirs; nothing else about them is kept
     _fn("save_pickup",
         "Save where the car is now as the place they pick someone up ('ye Priya ka ghar hai', 'yahan se Rahul ko "
@@ -205,7 +271,9 @@ TOOLS: list[dict] = [
                                                   "it comes, or 'YYYY-MM-DD HH:MM'"},
          "minutes": {"type": "integer", "description": "For a timer: how long. For an event: how long it lasts "
                                                       "(default 60)"},
-         "text": {"type": "string", "description": "The alarm's label, the event's title, or the note"}},
+         "text": {"type": "string", "description": "The alarm's label, the event's title, or the note, as the driver "
+                                                   "would write it for themselves, with its day and time ('Kal 6 baje "
+                                                   "Prem Mandir, prasad lena'): never 'User wants to…'"}},
         ["action"]),
 ]
 
@@ -244,6 +312,17 @@ def asks_to_suit_up(text: str) -> bool:
     return bool(_SUIT_UP.search(text))
 
 
+# "note kar lo", "likh lo", "नोट कर लो", "take a note": Evon sometimes said it back and saved nothing (2026-11-10)
+_NOTE = re.compile(r"\bnote\s*(kar|kr|bana)\s*(lo|lijiye|do|dena)\b|\blikh\s*(lo|lijiye|do|dena)\b|"
+                   r"\btake\s+(a\s+)?note\b|\bnote\s+(this|that|down)\b|\bmake\s+a\s+note\b|"
+                   r"नोट\s*(कर|बना)\s*(लो|दो|लीजिए)|लिख\s*(लो|लीजिए|दो)",   # no \b: it breaks on Devanagari vowel signs
+                   re.IGNORECASE)
+
+
+def asks_for_note(text: str) -> bool:
+    return bool(_NOTE.search(text))
+
+
 def asks_for_reminder(text: str) -> bool:
     """'Mannat aane se 10 minute pehle bata dena', 'remind karva dena', 'yaad dila dena'."""
     return bool(_REMINDER.search(text))
@@ -267,6 +346,10 @@ def spoken_minutes(text: str) -> int | None:
     return int(word) if word.isdigit() else _NUMBER_WORDS[word]
 
 
+# Google's daily quota used up (429): said as that, never as a place that doesn't exist (2026-11-10)
+MAPS_BUSY = {"error": "maps_busy", "note": "Google Maps' daily limit is used up for now: say so plainly, that "
+             "routes and places work again after about 12:30 pm, and don't guess distances"}
+HELD_S = 300            # a WhatsApp message waits this long for the phone to find the contact's number
 QUOTE_COOLDOWN_S = 300  # one famous line per five minutes at most; more gets annoying fast
 _BY_ID = {r.id: r for r in REFERENCES}
 
@@ -280,15 +363,34 @@ _FILLER_WORDS = {"yaar", "yar", "mein", "main", "me", "hum", "ham", "abhi", "kal
                  "ke", "ka", "ko", "se", "par", "pe", "na", "jaldi", "and", "i", "am", "we", "are"}
 _NOT_A_PLACE = {"ghar", "aage", "peeche", "wapas", "bahar", "andar", "washroom", "toilet", "bathroom", "upar", "neeche",
                 "office", "raaste", "rasta", "jaldi", "khaane", "khana"}
+# a kind of place asked for, not one place: the search picks it ("thrilling places lekar chalo" became a route to
+# "thrilling places lekar", a homestay that Google matched by name, 2026-11-09)
+_A_KIND = {"places", "place", "jagah", "jagahon", "jagahein", "jaghah", "spot", "spots", "kahin", "kahi", "koi", "kuch",
+           "something", "somewhere", "thrilling", "adventure", "adventurous", "offbeat", "mazedaar", "achhi", "acchi",
+           "badhiya", "nice", "cool", "fun", "ghumne", "ghoomne", "wali", "wala", "type"}
+_TAKE_ME = {"lekar", "leke", "le", "kar", "ke"}       # "X lekar chalo" / "X le chalo": take me to X
+
+
+def trip_time(minutes: int) -> tuple[str, str]:
+    """How long a drive takes, as said aloud: "5 घंटे 25 minute" / "5 h 25 min", not "325 minute"."""
+    h, m = divmod(max(1, minutes), 60)
+    if not h:
+        return f"{m} minute", f"{m} minutes"
+    hi = f"{h} {'घंटा' if h == 1 else 'घंटे'}" + (f" {m} minute" if m else "")
+    en = (f"{h} h {m} min" if m else f"{h} hour" + ("s" if h > 1 else ""))
+    return hi, en
 
 
 def going_to(text: str) -> str | None:
     if not (m := _GOING.search(text)):
         return None
-    words = m.group(1).split()[-3:]
+    words = m.group(1).split()
+    while words and words[-1].lower() in _TAKE_ME:
+        words.pop()
+    words = words[-3:]
     while words and words[0].lower() in _FILLER_WORDS:
         words.pop(0)
-    if not words or any(w.lower() in _NOT_A_PLACE for w in words):
+    if not words or any(w.lower() in _NOT_A_PLACE | _A_KIND for w in words):
         return None
     return " ".join(words)
 
@@ -308,7 +410,7 @@ _MEDIA_SAID = {"pause": ("Music रोक दिया।", "Paused."), "resume"
 
 _ME = {"me", "myself", "mujhe", "mujh", "main", "self", "driver", "user", "मुझे", "मैं", "मेरे"}
 # "rahul ko bhi whatsapp kar do", "papa ko bhej do": a person, not "isko" (this) or "mujhko" (me)
-_FOR_SOMEONE = re.compile(r"\b(\w+)\s+ko\s+(?:\w+\s+){0,4}?(?:whats\s*app|bhej|send|message|forward)", re.I)
+_FOR_SOMEONE = re.compile(r"\b(\w+)\s+ko\s+(?:\w+\s+){0,4}?(?:whats\s*app|bhej|send|message|forward|e?-?mail)", re.I)
 _NOT_A_PERSON = _ME | {"isko", "usko", "inko", "unko", "ise", "use", "mujhko", "mereko", "humko", "hamko", "apne",
                        "plan", "details", "ye", "yeh", "wo", "woh", "sab", "isse"}
 _WHATSAPP_FAILED = {
@@ -325,6 +427,10 @@ _WHATSAPP_FAILED = {
     "not_joined": ("WhatsApp पर नहीं गया: पहले Twilio sandbox को join वाला message भेज दीजिए।",
                    "It didn't go through: send the join message to the Twilio sandbox first."),
     "unavailable": ("अभी WhatsApp पर नहीं भेज पाई।", "I couldn't send it to WhatsApp just now."),
+    "not_verified": ("Sam का WhatsApp number अभी verify नहीं हुआ है, इसलिए message आपके WhatsApp में तैयार है: "
+                     "notification खोलकर Send दबा दीजिए।",
+                     "Sam's WhatsApp number isn't verified yet, so the message is written in your WhatsApp: open the "
+                     "notification and tap Send."),
 }
 _WHATSAPP_FAILED["undeliverable"] = _WHATSAPP_FAILED["unavailable"]
 
@@ -363,6 +469,55 @@ def road_need(what: str) -> str | None:
 
 _MEMORY_TOPICS = {"food": {"food", "diet"}, "stay": {"stay"}, "sights": {"sights"}}
 _GENERIC_TYPES = {"point_of_interest", "establishment", "store", "food"}
+# An outing asked for ("thrilling places", "ghumne ki jagah"): Maps matches the words in business names, and offered
+# "Thrilling 22" (a cafe) and "Motel Banyan" for haunted places on a real drive (2026-11-09). Food and beds aren't
+# outings unless they asked for one.
+_OUTING = re.compile(r"\b(thrill\w*|adventur\w*|haunted|offbeat|sights?|sightseeing|places?\s+to\s+(?:visit|see)|ghum\w*|"
+                     r"ghoom\w*|tourist|picnic|sunset|viewpoints?|trek\w*|waterfalls?)\b", re.IGNORECASE)
+_NOT_AN_OUTING = {"restaurant", "cafe", "coffee_shop", "bakery", "bar", "meal_takeaway", "meal_delivery",
+                  "fast_food_restaurant", "food_court", "lodging", "hotel", "motel", "guest_house", "hostel",
+                  "bed_and_breakfast", "inn", "cottage", "resort_hotel", "extended_stay_hotel", "farmstay"}
+
+
+_SIGHT_TYPES = {"tourist_attraction", "park", "museum", "historical_landmark", "historical_place", "monument",
+                "amusement_park", "amusement_center", "water_park", "zoo", "aquarium", "hiking_area", "national_park",
+                "state_park", "natural_feature", "place_of_worship", "hindu_temple", "church", "mosque", "gurudwara",
+                "campground", "adventure_sports_center", "observation_deck", "garden", "botanical_garden", "beach",
+                "lake", "scenic_spot", "cultural_landmark", "art_gallery", "go_karting_venue", "skateboard_park"}
+
+
+def outings_first(places: list, what: str, topic: str | None, place_of=lambda x: x) -> list:
+    """For an outing, the real sights when Maps found any: a print shop had come back with the monuments."""
+    if topic != "sights" and not _OUTING.search(what):
+        return places
+    sights = [x for x in places if set(place_of(x).types) & _SIGHT_TYPES]
+    return sights or places
+
+
+# A mood or an idea, not an errand: Maps matches such words in names ("Thrilling 22" was a cafe), the web knows what a
+# place is known for (2026-11-10). Ideas come from the web, then each is found on Maps for distance, hours and a route.
+_DISCOVERY = re.compile(r"\b(thrill\w*|adventur\w*|haunted|spooky|offbeat|romantic|peaceful|calm|quiet|serene|scenic|"
+                        r"sunset|sunrise|viewpoints?|fun|exciting|hidden|unique|picnic|trek\w*|night\s*drive|"
+                        r"things\s+to\s+do|places?\s+to\s+(?:visit|see)|sights?|sightseeing|ghum\w*|ghoom\w*)\b",
+                        re.IGNORECASE)
+WEB_IDEAS = 3           # places from the web looked up on Maps: each is a paid Places call
+IDEAS = """A driver asked for "{what}" near {town}; it is {when}. From these web results, name up to {n} specific real
+places in or near {town} that fit, and that make sense to go to {when}. One per line, as: Place name | what it is known
+for, in under 8 words. Only places named in the results; nothing else.
+
+{results}"""
+
+
+def daypart(hour: int) -> str:
+    return ("late at night" if hour < 5 else "in the morning" if hour < 12 else "in the afternoon" if hour < 17
+            else "in the evening" if hour < 21 else "at night")
+
+
+def outing_fits(place: Place, what: str, topic: str | None) -> bool:
+    """False for a cafe, restaurant or place to sleep offered for an outing they asked for."""
+    if topic != "sights" and not _OUTING.search(what):
+        return True
+    return not (set(place.types) & _NOT_AN_OUTING)
 WATCH_EVERY_KM = 20      # a route search returns a few places; further ones are found as the car gets nearer
 
 
@@ -395,6 +550,71 @@ def thin(points: list, most: int = 400) -> list:
     return points[::step] if (len(points) - 1) % step == 0 else points[::step] + [points[-1]]
 
 
+# "chalao", "baja do", "play it": asked to play, not "kaunsa chala tha" (which played)
+_PLAY_ASKED = re.compile(r"(?i)\b(chalao|chala\s*do|chalaiye|chalaye|bajao|baja\s*do|bajaiye|lagao|laga\s*do|sunao|"
+                         r"suna\s*do|play)\b|चलाओ|चला दो|बजाओ|बजा दो|लगाओ|लगा दो|सुनाओ")
+_SAYS_SUIT_UP = re.compile(r"(?i)\bsuit|mission|सूट|मिशन")
+_SAYS_MAIL = re.compile(r"(?i)\b(e-?mail|mail|gmail)\b|ईमेल|मेल")
+_SAYS_WHATSAPP = re.compile(r"(?i)whats\s*app|व्हाट्सएप|व्हाट्सऐप")
+GROCERY_NOTE = ("Nothing is ordered yet. Say it in this order, briefly: the items with prices (which are their usual), "
+                "anything not found, the total; then, if they_usually_also_buy has things, offer one or two by name "
+                "('aapka usual X bhi daal doon?'); and end with it going to their Home address, cash on delivery, and "
+                "whether to order ('Home pe, cash on delivery. Order kar doon?'). If they want more added, call "
+                "order_groceries again with everything; call place_grocery_order after they say yes.")
+FOOD_NOTE = ("Nothing is ordered yet. Say it briefly: the restaurant, the dishes with prices, anything not on its "
+             "menu, the total and when it arrives; end with it going to their Home address, cash on delivery, and "
+             "whether to order ('Home pe, cash on delivery. Order kar doon?'). If they change dishes, call order_food "
+             "again with everything; call place_food_order after they say yes.")
+_ORDER_ASKED = re.compile(r"(?i)mang\w*\s*(do|dena|dijiye|na)|order\s*(kar|karo|kardo)|मंग\w*\s*(दो|देना)|ऑर्डर")
+_FOR_LATER = re.compile(r"(?i)blinkit|zepto|list|लिस्ट|baad\s*mein|बाद में|yaad\s*rakh")
+BASKET_S = 600            # a cart read back ten minutes ago is not the one they mean now
+_CONFIRM = re.compile(r"(?i)\b(haan|han|haa|hanji|ji|yes|yeah|ok|okay|theek|confirm|bilkul|zaroor|chalo)\b|"
+                      r"\b(order|place)\s*(kar|karo|kardo|kar\s*do)|mangwa\s*do|हाँ|हां|जी|ठीक|कर दो|मंगवा दो")
+
+
+def _confirmed(text: str) -> bool:
+    return bool(_CONFIRM.search(text or "")) and not is_no(text or "")
+
+
+SONG_NOTE = ("Sam kept these itself, from the songs their music app played. Name the song and artist; to play it "
+             "again, music play with its title and artist; to go back there, start_navigation to its destination.")
+SONG_NONE = "Nothing like that in the songs Sam kept: say so plainly, and never guess a song or a place."
+
+
+# words that say nothing about which song or where: Evon passes them as the song ("gaana", "kal fort pe")
+_SONG_FILLER = frozenset("gaana gana gaane song songs music kal aaj parso yesterday today the that this when where "
+                         "which what wala wali wale woh jo jab tha thi the hum humne gaye chala chalao chal raha play "
+                         "played playing bajao baja kaunsa kaun bahut accha achha yaar wahan wapas take place".split())
+
+
+def _words(text: str | None) -> set[str]:
+    return {w for w in re.findall(r"\w{3,}", (text or "").casefold()) if w not in _SONG_FILLER}
+
+
+def _songs_meant(plays: list[dict], song: str | None, place: str | None, said: str) -> list[dict]:
+    """The plays they mean: a song named in their words first; else a place or town they named ("fort", "Lodhi");
+    else, when they named neither, all of them. Evon's own `song` counts only if they said it."""
+    said_low = said.casefold()
+    title = _words(song) if song and (not said or song.casefold() in said_low) else set()
+    if title:
+        by_title = [p for p in plays if title & _words(p.get("title"))]
+        if by_title:
+            return by_title
+    where = _words(place) | _words(said) | _words(song)
+    by_place = [p for p in plays if where & _words(f"{p.get('place') or ''} {p.get('town') or ''}")]
+    if by_place:
+        return by_place
+    return [] if title or place or (song and _words(song)) else plays
+
+
+def _song_destination(play: dict) -> str | None:
+    """Where a play happened, as start_navigation takes it: the place and town, the town, or the spot itself."""
+    named = ", ".join(n for n in (play.get("place"), play.get("town")) if n)
+    if named:
+        return named
+    return f"{play['at'][0]},{play['at'][1]}" if play.get("at") else None
+
+
 def speakable(name: str) -> str:
     """ALL-CAPS names ("CHAI AND COFFEE HOUSE") get spelled out letter by letter by Timbre."""
     return name.title() if name.isupper() else name
@@ -406,13 +626,21 @@ class ToolBox:
                  clock: Callable[[], float] = time.monotonic,
                  memory: Memory | None = None, user: Callable[[], str] = lambda: "", shopping: ShoppingLists | None = None,
                  food: SwiggyFood | None = None, llm: Any = None, now: Callable[[], datetime] = datetime.now,
-                 whatsapp: WhatsApp | TwilioWhatsApp | None = None, weather: Weather | None = None,
-                 voices: Callable[[], list[str]] = list, pickups: Pickups | None = None):
+                 whatsapp: WhatsApp | TwilioWhatsApp | None = None, telegram=None, weather: Weather | None = None,
+                 voices: Callable[[], list[str]] = list, pickups: Pickups | None = None, taste: Taste | None = None,
+                 groceries: Instamart | None = None, meals: Zomato | None = None):
         self._nav = navigator
+        self._groceries = groceries
+        self._meals = meals
+        self._meal: tuple[Meal, float] | None = None       # the Zomato cart read back to them, and when
+        self._basket: tuple[Basket, float] | None = None   # the Instamart cart read back to them, and when
+        self._taste = taste         # the songs they played, with when and where
         self._pickups = pickups
         self._weather = weather
         self._voices = voices       # names of the voices this account added
         self._whatsapp = whatsapp
+        self._telegram = telegram
+        self._held: dict[str, tuple[str, str, float]] = {}   # WhatsApp messages waiting for a contact's number
         self._llm = llm             # says what kind of search it is: food, a stay, sights or other
         self._food = food
         self._web = search
@@ -429,6 +657,7 @@ class ToolBox:
         self.said_minutes: int | None = None   # from the user's own words this turn; beats the model's number
         self.said_destination: str | None = None   # "X ja raha hoon" in this turn's words
         self.said_text: str = ""                    # this turn's words: places named in them are ones they know
+        self._noted_in: str | None = None   # the request a note was already saved for
         self._handlers = {
             "start_navigation": self._start_navigation,
             "search": self._search,
@@ -436,6 +665,8 @@ class ToolBox:
             "call": self._call,
             "open_booking": self._open_booking,
             "send_whatsapp": self._send_whatsapp,
+            "send_email": self._send_email,
+            "send_telegram": self._send_telegram,
             "music": self._music,
             "shopping_list": self._shopping_list,
             "ask_back": self._ask_back,
@@ -449,13 +680,18 @@ class ToolBox:
             "remind_before_stop": self._remind_before_stop,
             "what_i_remember": self._what_i_remember,
             "forget_memory": self._forget_memory,
+            "song_memory": self._song_memory,
+            "order_groceries": self._order_groceries,
+            "place_grocery_order": self._place_grocery_order,
+            "order_food": self._order_food,
+            "place_food_order": self._place_food_order,
             "save_pickup": self._save_pickup,
         }
 
     def harmless(self, call: ToolCall) -> bool:
         """Only reads: safe to start before Evon has decided (TurnRunner's early lookups). A search can start the
         route to where they said they're going, so that one waits."""
-        if call.name in ("web_search", "trip_status", "what_i_remember"):
+        if call.name in ("web_search", "trip_status", "what_i_remember", "song_memory"):
             return True
         if call.name == "search":
             going = self.said_destination if self._nav.route is None else None
@@ -486,6 +722,8 @@ class ToolBox:
             return ToolOutcome({"error": "no_active_route"})
         except UnknownPlace:
             return ToolOutcome({"error": "unknown_place_id"})
+        except httpx.HTTPStatusError as e:
+            return ToolOutcome(MAPS_BUSY if e.response.status_code == 429 else {"error": "maps_unavailable"})
         except httpx.HTTPError:
             return ToolOutcome({"error": "maps_unavailable"})
 
@@ -524,15 +762,18 @@ class ToolBox:
         if suggestions:
             result["suggested_stops"] = suggestions  # offered, not added: add_stop needs the user's yes
             return ToolOutcome(result, navigate=self._navigate())
-        say = (f"{result['destination']} का रास्ता Maps में खोल दिया, {result['distance_km']} km, "
-               f"लगभग {result['duration_minutes']} minute।")
-        say_en = (f"Route to {result['destination']} is open in Maps: {result['distance_km']} km, about "
-                  f"{result['duration_minutes']} minutes.")
+        hi, en = trip_time(result["duration_minutes"])
+        say = f"{result['destination']} का रास्ता मैप पर, {result['distance_km']} km, लगभग {hi}।"
+        say_en = f"Route to {result['destination']} is on the map: {result['distance_km']} km, about {en}."
         return ToolOutcome(result, navigate=self._navigate(), say=say, say_en=say_en)
 
     async def _start_route_or_say_why(self, destination: str) -> ToolOutcome:
         try:
             return await self._start_navigation(destination)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                return ToolOutcome(MAPS_BUSY | {"destination": destination})
+            return ToolOutcome({"error": "maps_unavailable", "destination": destination})
         except (RouteNotFound, httpx.HTTPError):
             return ToolOutcome({"error": "destination_not_found", "destination": destination})
 
@@ -652,6 +893,8 @@ class ToolBox:
         navigate = None
         # what Sam knows is read while Maps searches, then narrowed to this search's topic
         known_facts = asyncio.create_task(self._memory.about(self._user(), set().union(*_MEMORY_TOPICS.values())))
+        ideas = (asyncio.create_task(self._web_ideas(what, near, within))
+                 if not need and self._web is not None and self._llm is not None and _DISCOVERY.search(what) else None)
         if not destination and self._nav.route is None:
             destination = self.said_destination
         if destination and not self._already_at(destination):
@@ -663,25 +906,35 @@ class ToolBox:
                 return ToolOutcome({**result, "error": "place_not_found", "near": near}, navigate=navigate)
             found, topic = await asyncio.gather(self._nav.find_near(text, min(within, 30), limit=8, center=center),
                                                 self._topic(what, need))
+            found = outings_first([(p, d) for p, d in found if outing_fits(p, what, topic)], what, topic, lambda x: x[0])
             result["near"] = near
             result["where"] = f"around {near}"
             places = [self._place(p, area=p.address) for p, _ in found]
         elif self._on_the_way():
             ahead, topic = await asyncio.gather(self._nav.find_ahead(need or "", None if need else what, limit=5),
                                                 self._topic(what, need))
+            ahead = outings_first([a for a in ahead if outing_fits(a.place, what, topic)], what, topic, lambda a: a.place)
             places = [self._place(a.place, km_ahead=a.km_ahead, minutes=a.minutes) for a in ahead]
             result["where"] = f"along the road ahead to {self._nav.route.label}"
         else:
             found, topic = await asyncio.gather(self._nav.find_near(text, within, limit=8), self._topic(what, need))
+            found = outings_first([(p, km) for p, km in found if outing_fits(p, what, topic)], what, topic, lambda x: x[0])
             places = [self._place(p, km_away=km) for p, km in found]
             result["where"] = "around the car"
             if topic == "food" and (restaurants := await self._swiggy(what)):
                 result["restaurants"] = restaurants
             result["note"] = "km_away is straight from the car."
+        if ideas is not None:     # what the web knows to suit the mood, first; then Maps' own
+            from_web = await ideas
+            seen = {p["place_id"] for p in from_web}
+            places = from_web + [p for p in places if p["place_id"] not in seen]
         # by name ("kal Brahma Sarovar gaya") or by the place_id just read out ("three more", 2026-10-17)
         known = [_squash(x) for x in (exclude or []) if len(_squash(x)) >= 3]
         places = [p for p in places if p["place_id"] not in (exclude or [])
-                  and not any(k in _squash(p["name"]) for k in known)][:5]
+                  and not any(k in _squash(p["name"]) for k in known)]
+        # the hour decides what's on offer: at 3 am a closed theme park led "thrilling" (2026-11-10). Open first, then
+        # unknown, then closed, each kept in Maps' order
+        places = sorted(places, key=lambda p: {True: 0, None: 1, False: 2}[p.get("open_now")])[:5]
         restaurants = result.pop("restaurants", None)
         if not (places or restaurants):
             return ToolOutcome({**result, "places": [], "note": "nothing found; say so, or try once wider"},
@@ -699,7 +952,9 @@ class ToolBox:
         # "give me the top five cafes" got two: "one or two" won over their own number (2026-10-17, convo eval)
         result["choose"] = (f"{known_line}Suggest the ones that suit them best right now, given that, the time and "
                             f"the mood, and say why in a few words: as many as they asked for, else one or two; "
-                            f"don't read out the whole list.")
+                            f"don't read out the whole list."
+                            + (" Ones with open_now false are closed at this hour: suggest them only to say so."
+                               if any(p.get("open_now") is False for p in places) else ""))
         result["places"] = places
         if restaurants:
             result["restaurants"] = restaurants
@@ -729,8 +984,14 @@ class ToolBox:
     @staticmethod
     def _place(p: Place, **where: Any) -> dict[str, Any]:
         kind = next((t.replace("_", " ") for t in p.types if t not in _GENERIC_TYPES), None)
+        # under a kilometre in metres: 0.05 km was said as "0 km" (2026-11-10)
+        for key, metres in (("km_away", "metres_away"), ("km_ahead", "metres_ahead")):
+            km = where.get(key)
+            if km is not None and km < 1:
+                where = {k: v for k, v in where.items() if k != key} | {metres: int(max(10, round(km * 1000, -1 if km < 0.1 else -2)))}
         return {"place_id": p.id, "name": speakable(p.name), **({"kind": kind} if kind else {}), **where,
-                "open_now": p.open_now, "rating": p.rating}
+                "open_now": p.open_now, "rating": p.rating, **({"reviews": p.reviews} if p.reviews else {}),
+                **({"price": p.price} if p.price else {})}
 
     async def _swiggy(self, what: str) -> list[dict[str, Any]]:
         pos = self._nav.position
@@ -806,26 +1067,26 @@ class ToolBox:
         """The phone's own WhatsApp opens it, written, for one tap on Send: to anyone in their contacts, with no
         business account. The Cloud API (when on) sends to the driver's own number by itself. Links come from Maps'
         own place ids, never from Evon's words."""
-        who = " ".join((to or "me").split())[:40]
-        named = _FOR_SOMEONE.search(self.said_text)   # their own words beat Evon's "me" (1 run in 4, 2026-10-20)
-        if who.casefold() in _ME and named and named.group(1).casefold() not in _NOT_A_PERSON:
-            who = named.group(1).title()
-        me = who.casefold() in _ME
+        if _SAYS_MAIL.search(self.said_text) and not _SAYS_WHATSAPP.search(self.said_text):
+            # "mujhe mail kar do" went to WhatsApp once in two (2026-11-10): their word wins
+            subject = " ".join(text.split())[:60].rstrip(" ,.:") or "From Sam"
+            return await self._send_email(to=to, subject=subject, text=text, place_ids=place_ids)
+        who, me = self._recipient(to)
         text = (text or "").strip()[:3000]
         if not text:
             return ToolOutcome({"error": "invalid_arguments", "note": "the message"})
-        places = []
-        for place_id in (place_ids or [])[:8]:
-            try:
-                places.append(self._nav.place(place_id))
-            except UnknownPlace:
-                continue
-        parts = [text]
-        for p in places:
-            line = p.name + (f" ⭐ {p.rating}" if p.rating else "") + (f"\n{p.address}" if p.address else "")
-            link = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": p.name, "query_place_id": p.id})
-            parts.append(f"{line}\n{link}")
-        message = "\n\n".join(parts)
+        message, places = self._with_places(text, place_ids)
+        if not me and getattr(self._whatsapp, "reaches_contacts", False):
+            # from Sam's WhatsApp (Twilio), no tap: the phone finds their number and answers with it (2026-11-09)
+            send_id = uuid.uuid4().hex[:12]
+            now = time.monotonic()
+            self._held = {k: v for k, v in self._held.items() if now - v[2] < HELD_S}
+            self._held[send_id] = (message, who, now)
+            return ToolOutcome(
+                {"sending_on_whatsapp": {"to": who, "places": [p.name for p in places]},
+                 "note": "Sam's WhatsApp sends it once the phone finds their number; you'll be told if it went"},
+                phone=PhoneAction(action="whatsapp", who=who, text=message, send_id=send_id),
+                say=f"{who} को WhatsApp भेज रही हूँ।", say_en=f"Sending it to {who} on WhatsApp.")
         if not (me and self._whatsapp):
             # not sent until they tap Send: Sam says it's ready, never that it went (2026-10-20)
             return ToolOutcome(
@@ -840,11 +1101,136 @@ class ToolBox:
             await self._whatsapp.send(message)
         except WhatsAppFailed as e:
             hi, en = _WHATSAPP_FAILED.get(e.reason, _WHATSAPP_FAILED["unavailable"])
-            return ToolOutcome({"error": "whatsapp_failed", "reason": e.reason}, say=hi, say_en=en)
+            # whatever stopped Sam's number, the message still reaches them: written in their own WhatsApp
+            return ToolOutcome({"error": "whatsapp_failed", "reason": e.reason,
+                                "note": "written in WhatsApp on their phone instead; it goes when they tap Send"},
+                               phone=PhoneAction(action="whatsapp", who=None, text=message), say=hi, say_en=en)
         return ToolOutcome({"sent_to_whatsapp": {"places": [p.name for p in places]}},
                            say="WhatsApp पर भेज दिया।", say_en="Sent it to your WhatsApp.")
 
+    async def _web_ideas(self, what: str, near: str | None, within: int) -> list[dict[str, Any]]:
+        """Places the web suggests for this mood, here and at this hour, each found on Maps: [] if anything fails."""
+        pos = self._nav.position
+        town = near or (nearest_town(*pos) if pos else None)
+        if not town:
+            return []
+        when = daypart(self._now().hour)
+        try:
+            async with asyncio.timeout(6.0):
+                found = await self._web.search(f"{what} in {town} {when}")
+                results = "\n".join(f"- {r.get('title', '')}: {r.get('snippet', '')}" for r in found.get("results", []))
+                if not results:
+                    return []
+                reply = "".join([e.text async for e in self._llm.stream([{"role": "user", "content": IDEAS.format(
+                    what=what, town=town, when=when, n=WEB_IDEAS, results=results)}], [])])
+        except Exception as e:
+            log.info("web ideas skipped: %s", e.__class__.__name__)
+            return []
+        reply = re.sub(r"(?s)<think>.*?</think>", "", reply)
+        named = []
+        for line in reply.splitlines():
+            name, _, why = line.strip(" -*•").partition("|")
+            if len(name.strip()) >= 3:
+                named.append((name.strip(), why.strip()))
+        center = await self._locate(near) if near and not self._in_town(near) else None
+
+        async def on_maps(name: str, why: str) -> dict[str, Any] | None:
+            try:
+                hits = await self._nav.find_near(f"{name} {town}", max(within, 60), limit=1, center=center)
+            except Exception:
+                return None
+            for p, km in hits:
+                if _squash(name)[:6] in _squash(p.name) or _squash(p.name)[:6] in _squash(name):
+                    # around another town: where it is, as the other results say (km there is from its centre)
+                    where = {"area": p.address} if center is not None else {"km_away": km}
+                    return self._place(p, **where) | ({"known_for": why[:80]} if why else {})
+            return None
+        got = await asyncio.gather(*(on_maps(n, w) for n, w in named[:WEB_IDEAS]))
+        return [g for g in got if g is not None]
+
+    def _recipient(self, to: str | None) -> tuple[str, bool]:
+        """Who a message is for, and whether that's the driver: their own words beat Evon's "me" (1 run in 4,
+        2026-10-20)."""
+        who = " ".join((to or "me").split())[:40]
+        named = _FOR_SOMEONE.search(self.said_text)
+        if who.casefold() in _ME and named and named.group(1).casefold() not in _NOT_A_PERSON:
+            who = named.group(1).title()
+        return who, who.casefold() in _ME
+
+    def _with_places(self, text: str, place_ids: list[str] | None) -> tuple[str, list[Place]]:
+        """The message with each place's name, rating, address and Google Maps link: links from Maps' own place ids,
+        never from Evon's words. Places it found that the text names come with their links even if Evon left the
+        ids out (an email had the best hotel's name but no link, 2026-11-10)."""
+        if not place_ids:
+            place_ids = [p.id for p in self._nav.known_places() if len(p.name) >= 4 and p.name.casefold() in text.casefold()]
+        places = []
+        for place_id in (place_ids or [])[:8]:
+            try:
+                places.append(self._nav.place(place_id))
+            except UnknownPlace:
+                continue
+        parts = [text]
+        for p in places:
+            line = p.name + (f" ⭐ {p.rating}" if p.rating else "") + (f"\n{p.address}" if p.address else "")
+            link = "https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": p.name, "query_place_id": p.id})
+            parts.append(f"{line}\n{link}")
+        return "\n\n".join(parts), places
+
+    async def _send_telegram(self, text: str, place_ids: list[str] | None = None, to: str | None = None) -> ToolOutcome:
+        """Straight to their own Telegram from Sam's bot: no tap, no business verification."""
+        text = (text or "").strip()[:3000]
+        if not text:
+            return ToolOutcome({"error": "invalid_arguments", "note": "the message"})
+        if self._telegram is None:
+            return ToolOutcome({"error": "telegram_not_set_up"}, say="Telegram अभी set up नहीं है।",
+                               say_en="Telegram isn't set up yet.")
+        message, places = self._with_places(text, place_ids)
+        try:
+            await self._telegram.send(message)
+        except TelegramFailed as e:
+            hi, en = {
+                "not_started": ("Telegram पर नहीं गया: पहले Sam के bot को एक बार /start भेज दीजिए।",
+                                "It didn't go: send Sam's bot /start once on Telegram first."),
+                "bad_token": ("Telegram bot का token गलत है, server पर देखना होगा।",
+                              "The Telegram bot's token is wrong; it needs checking on the server."),
+            }.get(e.reason, ("अभी Telegram पर नहीं भेज पाई।", "I couldn't send it to Telegram just now."))
+            return ToolOutcome({"error": "telegram_failed", "reason": e.reason}, say=hi, say_en=en)
+        return ToolOutcome({"sent_to_telegram": {"places": [p.name for p in places]}},
+                           say="Telegram पर भेज दिया।", say_en="Sent it to your Telegram.")
+
+    async def _send_email(self, to: str, subject: str, text: str, place_ids: list[str] | None = None) -> ToolOutcome:
+        """Written in the phone's mail app for one tap on Send: the contact's address is found on the phone, the
+        driver's own is theirs to fill in or already set in their mail app."""
+        who, me = self._recipient(to)
+        text = (text or "").strip()[:3000]
+        if not text:
+            return ToolOutcome({"error": "invalid_arguments", "note": "the email"})
+        body, places = self._with_places(text, place_ids)
+        subject = " ".join((subject or "From Sam").split())[:140]
+        return ToolOutcome(
+            {"written_in_mail_app": {"to": "me" if me else who, "places": [p.name for p in places]},
+             "note": "written in their mail app; it goes when they tap Send"},
+            phone=PhoneAction(action="email", who=None if me else who, text=body, subject=subject),
+            say="Email तैयार है: notification खोलकर Send दबा दीजिए।" if me else
+                f"{who} के लिए email तैयार है: notification खोलकर Send दबा दीजिए।",
+            say_en="Your email is ready: open the notification and tap Send." if me else
+                   f"The email for {who} is ready: open the notification and tap Send.")
+
+    def take_whatsapp(self, send_id: str) -> tuple[str, str] | None:
+        """The message held for this id and who it's for, once: a repeated or stale id sends nothing."""
+        held = self._held.pop(send_id, None)
+        if held is None or time.monotonic() - held[2] > HELD_S:
+            return None
+        return held[0], held[1]
+
     async def _shopping_list(self, action: str, items: list | None = None) -> ToolOutcome:
+        if (action == "add" and items and self._groceries is not None and _ORDER_ASKED.search(self.said_text)
+                and not _FOR_LATER.search(self.said_text)):
+            # "doodh aur bread mangwa do" stayed on the list with Instamart connected (2026-11-10): they want it now
+            return await self._order_groceries(items)
+        return await self._kept_list(action, items)
+
+    async def _kept_list(self, action: str, items: list | None = None) -> ToolOutcome:
         """Kept for when they're parked; the phone's notification follows every change. Confirmed in fixed words,
         ending "और कुछ?" so the next item needs no "Hey Sam"."""
         if self._shopping is None or not self._user():
@@ -921,6 +1307,9 @@ class ToolBox:
                      text: str | None = None) -> ToolOutcome:
         """The phone's own clock, calendar and notes do it, so it works even if Sam is closed."""
         text = (text or "").strip()[:200]
+        if action != "note" and asks_for_note(self.said_text):
+            # "note kar lo … 11 baje" is a note with a time in it, not an alarm (2026-11-10)
+            action = "note"
         if action == "timer":
             if not minutes or not 0 < int(minutes) <= 24 * 60:
                 return ToolOutcome({"error": "invalid_arguments", "note": "a timer needs minutes"})
@@ -928,6 +1317,17 @@ class ToolBox:
         elif action == "note":
             if not text:
                 return ToolOutcome({"error": "invalid_arguments", "note": "a note needs its text"})
+            # the time Evon put in its own field was dropped: "kal subah 6 baje Prem Mandir" saved as "Prem Mandir"
+            when = _when(time or "", self._now()) if time else None
+            if when is not None:
+                # a day only when Evon gave one: "06:00" guessed as today at 3 am read "आज" for their "kal" (2026-11-10)
+                dated = bool(re.match(r"\s*\d{4}-\d{2}-\d{2}", time or ""))
+                text = f"{text} ({when:%d %b %H:%M})" if dated else f"{text} ({when:%H:%M})"
+                text = text[:200]
+            if self._noted_in is not None and self._noted_in == self.said_text:
+                # one note a request: Evon followed "note" with an "alarm" for the same thing (2026-11-10)
+                return ToolOutcome({"done": "already saved as a note", "note": "say nothing more about it"})
+            self._noted_in = self.said_text
             msg = PhoneAction(action="note", text=text)
         elif action in ("alarm", "calendar"):
             when = _when(time or "", self._now())
@@ -988,9 +1388,116 @@ class ToolBox:
     async def _what_i_remember(self) -> ToolOutcome:
         return ToolOutcome({"memories": [{"id": i, "fact": f} for i, f in await self._memory.list(self._user())]})
 
+    async def _song_memory(self, song: str | None = None, place: str | None = None,
+                           when: str | None = None) -> ToolOutcome:
+        if self._taste is None:
+            return ToolOutcome({"error": "song_memory_unavailable"})
+        found = _songs_meant(self._taste.recall(self._user(), self._now(), day=when), song, place, self.said_text)[:5]
+        if not found:
+            return ToolOutcome({"songs": [], "note": SONG_NONE})
+        songs = [{"title": p["title"], "artist": p["artist"], "when": p["when"], "destination": _song_destination(p),
+                  "stopped_there": p["stopped"]} for p in found]
+        if _PLAY_ASKED.search(self.said_text):     # "woh gaana chalao": found and played, not only named (2026-11-10)
+            top = found[0]
+            what = " ".join(filter(None, (top["title"], top["artist"])))
+            return ToolOutcome({"songs": songs, "playing": top["title"],
+                                "note": "It is playing now on their phone: say which song and where it played, briefly."},
+                               phone=PhoneAction(action="play", query=what))
+        return ToolOutcome({"songs": songs, "note": SONG_NOTE})
+
+    async def _order_groceries(self, items: list | None = None) -> ToolOutcome:
+        """Instamart's cart, filled and read back; without a Swiggy login, the list for Blinkit and Zepto."""
+        wanted = [str(i) for i in (items or []) if str(i).strip()]
+        if not wanted:
+            return ToolOutcome({"error": "invalid_arguments", "note": "which things"})
+        if self._groceries is not None:
+            try:
+                basket = await self._groceries.fill(wanted)
+            except SwiggyUnavailable as e:
+                log.warning("instamart unavailable: %s", e)
+            else:
+                if not basket.items:
+                    return ToolOutcome({"cart": said(basket), "ordered": False,
+                                        "note": "Instamart has none of these in stock there: say so plainly."})
+                self._basket = (basket, self._clock())
+                return ToolOutcome({"cart": said(basket), "ordered": False, "note": GROCERY_NOTE})
+        listed = await self._kept_list("add", wanted)
+        return replace(listed, result={**listed.result, "ordered": False,
+                                       "note": "Instamart isn't connected: they're on the list for Blinkit and Zepto."})
+
+    async def _place_grocery_order(self) -> ToolOutcome:
+        """Only the cart they just heard, only on their own yes, only once, and only cash on delivery."""
+        if self._groceries is None or self._basket is None or self._clock() - self._basket[1] > BASKET_S:
+            self._basket = None
+            return ToolOutcome({"error": "no_cart", "note": "Nothing is waiting to be ordered: fill it first."})
+        basket = self._basket[0]
+        if not _confirmed(self.said_text):
+            return ToolOutcome({"error": "not_confirmed", "note": "Ask them plainly whether to order it, and wait."})
+        if basket.warning:
+            self._basket = None
+            return ToolOutcome({"error": "cart_problem", "problem": basket.warning, "note": "Say what's wrong; no order."})
+        if not basket.cash_on_delivery:
+            self._basket = None
+            return ToolOutcome({"error": "no_cash_on_delivery",
+                                "note": "Cash on delivery isn't offered for this cart: they can pay in the Swiggy app."})
+        self._basket = None                          # one checkout per cart, whatever happens next
+        try:
+            placed = await self._groceries.order(basket)
+        except SwiggyUnavailable as e:
+            log.warning("instamart checkout failed: %s", e)
+            return ToolOutcome({"ordered": False, "note": "It didn't go through. Don't try again: they can check the "
+                                                          "Swiggy app to see if it was placed."})
+        return ToolOutcome({"ordered": True, "order_id": placed.get("orderId"), "status": placed.get("status"),
+                            "pay": "cash on delivery", "total": basket.total,
+                            "note": "Ordered on Instamart, cash on delivery: say so in a few words."})
+
+    async def _order_food(self, dishes: list | None = None, restaurant: str | None = None) -> ToolOutcome:
+        """Zomato's cart for their dishes, read back; ordered only by place_food_order on their yes."""
+        wanted = [str(d) for d in (dishes or []) if str(d).strip()]
+        if not wanted:
+            return ToolOutcome({"error": "invalid_arguments", "note": "which dishes"})
+        if self._meals is None:
+            return ToolOutcome({"ordered": False, "note": "Food ordering isn't connected: say so."})
+        self._meal = None
+        try:
+            meal = await self._meals.fill(wanted, restaurant)
+        except SwiggyUnavailable as e:
+            log.warning("zomato unavailable: %s", e)
+            return ToolOutcome({"ordered": False, "note": "Zomato isn't connected or didn't answer: say so plainly, "
+                                                          "nothing is ordered."})
+        if not meal.items:
+            return ToolOutcome({"order": meal_said(meal), "ordered": False,
+                                "note": "No restaurant delivering home has these: say so plainly."})
+        self._meal = (meal, self._clock())
+        return ToolOutcome({"order": meal_said(meal), "ordered": False, "note": FOOD_NOTE})
+
+    async def _place_food_order(self) -> ToolOutcome:
+        """Only the cart they just heard, only on their own yes, only once, and only cash on delivery."""
+        if self._meals is None or self._meal is None or self._clock() - self._meal[1] > BASKET_S:
+            self._meal = None
+            return ToolOutcome({"error": "no_order", "note": "Nothing is waiting to be ordered: build it first."})
+        meal = self._meal[0]
+        if not _confirmed(self.said_text):
+            return ToolOutcome({"error": "not_confirmed", "note": "Ask them plainly whether to order it, and wait."})
+        self._meal = None                            # one checkout per cart, whatever happens next
+        if not meal.cash_on_delivery:
+            return ToolOutcome({"error": "no_cash_on_delivery",
+                                "note": "Cash on delivery isn't offered here: they can order in the Zomato app."})
+        try:
+            placed = await self._meals.order(meal)
+        except SwiggyUnavailable as e:
+            log.warning("zomato checkout failed: %s", e)
+            return ToolOutcome({"ordered": False, "note": "It didn't go through. Don't try again: they can check the "
+                                                          "Zomato app to see if it was placed."})
+        return ToolOutcome({"ordered": True, "order_id": placed.get("order_id"), "restaurant": meal.restaurant,
+                            "pay": "cash on delivery", "total": meal_said(meal)["total"], "arrives_in": meal.eta,
+                            "note": "Ordered on Zomato, cash on delivery: say so in a few words, with when it arrives."})
+
     async def _forget_memory(self, memory_id: str | None = None, everything: bool = False) -> ToolOutcome:
         if everything:
             await self._memory.forget(self._user())
+            if self._taste:
+                self._taste.forget(self._user())
             return ToolOutcome({"forgotten": "everything"})
         if not memory_id:
             return ToolOutcome({"error": "say_which_or_everything"})
@@ -1026,6 +1533,9 @@ class ToolBox:
     async def _suit_up(self, destination: str | None = None) -> ToolOutcome:
         """Trip mode, the route if they named a place, then what's ahead, looked up together: the weather where they're
         going and one food stop on the way. Fuel is left out: Sam can't read the car's tank."""
+        if self.said_text and not _SAYS_SUIT_UP.search(self.said_text):   # "wahan wapas le chalo" got one (2026-11-10)
+            return ToolOutcome({"error": "not_asked", "note": "They didn't ask to suit up: do what they asked. To go "
+                                "somewhere, start_navigation there."})
         navigate = None
         if destination and not self._in_town(destination):
             started = await self._start_route_or_say_why(destination)

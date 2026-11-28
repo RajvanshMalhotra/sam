@@ -2,7 +2,7 @@
 <!-- Settings: opened from the gear on Sam's main screen (CarActivity). Scrolls: a 600 px stereo is short. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:id="@+id/settingsRoot" android:orientation="vertical" android:background="@drawable/wallpaper_night">
+    android:id="@+id/settingsRoot" android:orientation="vertical" android:background="@drawable/wallpaper_star">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="64dp"
         android:gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="16dp">

@@ -115,14 +115,14 @@ object CarText {
     fun placesTitle(title: String, count: Int): String =
         (title.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Places" }) + ": $count found"
 
-    /** Done, in words that say only what happened: Maps opened, not "you're on your way". */
+    /** Done, in words that say only what happened: the route is on the map, not "you're on your way". */
     fun routeLine(nav: Navigate, lang: String = "english"): String {
         val stops = nav.waypoints.size
         val dest = nav.destination.label
         return when (lang) {
-            "hindi" -> "$dest का रास्ता Maps में खुला"
-            "hinglish" -> "$dest ka raasta Maps mein khula"
-            else -> "Route to $dest opened in Maps"
+            "hindi" -> "$dest का रास्ता मैप पर"
+            "hinglish" -> "$dest ka raasta map par"
+            else -> "Route to $dest on the map"
         } + if (stops > 0) " ($stops stop${if (stops > 1) "s" else ""})" else ""
     }
 
@@ -208,6 +208,8 @@ object Words {
         "thinking" to Triple("Thinking…", "सोच रहे हैं…", "Soch rahe hain…"),
         "hint" to Triple("Say “Hey Sam”, or tap anywhere for your apps", "“Hey Sam” बोलिए, या ऐप्स के लिए कहीं भी छुइए",
             "“Hey Sam” boliye, ya apps ke liye kahin bhi tap kijiye"),
+        "idle" to Triple("Say “Hey Sam”: where to, a song, a call, anything", "“Hey Sam” बोलिए: कहाँ जाना है, गाना, कॉल, कुछ भी",
+            "“Hey Sam” boliye: kahan jaana hai, gaana, call, kuch bhi"),
         "start" to Triple("Start Sam", "Sam शुरू करें", "Sam shuru karein"),
         "setup" to Triple("Set up Sam", "Sam सेट करें", "Sam set up karein"),
         "welcome" to Triple("Then say “Hey Sam”. He listens for nothing else.", "फिर “Hey Sam” बोलिए। Sam बस यही सुनते हैं।",
@@ -216,6 +218,7 @@ object Words {
         "thereNow" to Triple("There now: %s", "वहाँ अभी: %s", "Wahan abhi: %s"),
         "stopHere" to Triple("Stop here", "यहाँ रुकें", "Yahan rukein"),
         "go" to Triple("Go", "चलें", "Chalein"),
+        "stop" to Triple("Stop", "रोकें", "Roko"),
         "starting" to Triple("Starting…", "शुरू हो रहा है…", "Shuru ho raha hai…"),
         "holdSos" to Triple("Hold SOS for a second to call for help", "मदद के लिए SOS को एक सेकंड दबाए रखें",
             "Madad ke liye SOS ko ek second dabaaye rakhein"),

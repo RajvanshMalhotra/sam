@@ -77,6 +77,13 @@ class NowPlaying(BaseModel):
     playing: bool = True
 
 
+class WhatsAppTo(BaseModel):
+    """The number of the contact a held WhatsApp message is for, found on the phone (contacts never leave it)."""
+    type: Literal["whatsapp.to"] = "whatsapp.to"
+    id: str = Field(max_length=16)
+    number: str = Field(max_length=24)
+
+
 class PhoneResult(BaseModel):
     """A phone action that couldn't be done as asked: no such contact, several of them (choices), no permission,
     or no app for it. Sam says so; a done action sends nothing."""
@@ -108,7 +115,7 @@ class DisplaySet(BaseModel):
 
 PhoneMessage = Annotated[
     Union[TripStart, TripEnd, Wake, Stop, Barge, Trigger, AudioEnd, Context, DebugText, SetMode, NowPlaying,
-          PhoneResult, PlaceChosen, VoiceSet, DisplaySet],
+          PhoneResult, PlaceChosen, VoiceSet, DisplaySet, WhatsAppTo],
     Field(discriminator="type"),
 ]
 _phone_adapter: TypeAdapter[PhoneMessage] = TypeAdapter(PhoneMessage)
@@ -228,12 +235,16 @@ class PhoneAction(BaseModel):
     the title) or note (text); shopping (items: the list, shown in a notification)."""
     type: Literal["phone.action"] = "phone.action"
     action: Literal["call", "play", "pause", "resume", "next", "previous", "alarm", "timer", "calendar", "note",
-                    "open_link", "whatsapp", "shopping"]
+                    "open_link", "whatsapp", "shopping", "email"]
     who: str | None = Field(default=None, max_length=80)
     url: str | None = Field(default=None, max_length=600)   # open_link: shown as a notification to tap, never opened
                                                              # over the road while they drive
     query: str | None = Field(default=None, max_length=120)
     app: str | None = Field(default=None, max_length=40)
+    # whatsapp to a contact through Sam's own WhatsApp (Twilio): the phone answers with the contact's number under this
+    # id (whatsapp.to), and the server sends what it holds for it; without it, the phone writes it for a tap on Send
+    send_id: str | None = Field(default=None, max_length=16)
+    subject: str | None = Field(default=None, max_length=140)   # email: written in their mail app for a tap on Send
     items: list[str] = Field(default_factory=list, max_length=30)   # shopping: the whole list, after the change
     text: str = ""
     hour: int | None = Field(default=None, ge=0, le=23)

@@ -99,15 +99,15 @@ def test_a_fathers_voice_speaks_as_a_man_and_calls_them_beta():
 class StubCloner:
     sample_rate = 16000
 
-    def __init__(self, fail=False, delay=0.0):
-        self.asked, self.fail, self.delay = [], fail, delay
+    def __init__(self, fail=False, delay=0.0, seconds=0.25):
+        self.asked, self.fail, self.delay, self.seconds = [], fail, delay, seconds
 
     async def speak(self, text, embedding, key):
         self.asked.append(text)
         await asyncio.sleep(self.delay)
         if self.fail:
             raise RuntimeError("gnani down")
-        return b"\x01\x00" * 4000
+        return b"\x01\x00" * int(self.sample_rate * self.seconds)
 
 
 async def collect(tts, text, **kw):
@@ -141,6 +141,18 @@ async def test_a_clone_too_slow_falls_back_to_sams_voice():
     tts = VoicedTts(FakeTts(), StubCloner(delay=1.0), clone_timeout_s=0.05)
     tts.use(PAPA)
     assert await collect(tts, "हाँ बोलो")
+
+
+async def test_a_clone_far_longer_than_its_words_is_babble_and_said_in_sams_own_voice():
+    # Gnani's clone of "हम्म…" came back as 5.1 s and 5.3 s of mumbling on a real drive (2026-11-09)
+    tts = VoicedTts(FakeTts(), StubCloner(seconds=5.1))
+    tts.use(PAPA)
+    assert await collect(tts, "हम्म…") != b"\x01\x00" * int(16000 * 5.1)
+    # a real sentence at a real pace stays in their voice
+    tts = VoicedTts(FakeTts(), StubCloner(seconds=4.5))
+    tts.use(PAPA)
+    line = "वृंदावन का रास्ता मैप पर, तीन सौ पच्चीस किलोमीटर, लगभग साढ़े पाँच घंटे"
+    assert await collect(tts, line) == b"\x01\x00" * int(16000 * 4.5)
 
 
 async def test_a_famous_line_keeps_its_cast_voice():
@@ -376,3 +388,35 @@ async def test_the_cloner_asks_gnani_one_sentence_at_a_time_and_retries_a_429(tm
         assert most == 1 and a and b and c
         assert calls == ["एक", "एक", "दो", "तीन"]          # the 429 was asked again, and the order kept
         assert await cloner.speak("दो", {}, "v1") == b and len(calls) == 4   # said before: from disk
+
+
+# ---- the drive for Sam's own map ----------------------------------------------------------------------------------
+
+def test_the_phone_gets_its_route_turn_by_turn(tmp_path):
+    from sam.app import Deps, create_app
+    from sam.google_routes import Route, RouteNotFound, Step
+    from sam.store import MemoryTripStore
+
+    asked = []
+
+    class Routes:
+        async def compute(self, origin, destination, label, via=(), steps=False):
+            asked.append((origin, destination, list(via), steps))
+            if destination == (0.0, 0.0):
+                raise RouteNotFound(label)
+            return Route(label=label, destination=destination, distance_m=900, duration_s=180,
+                         points=[(12.97, 77.59), (12.98, 77.6)],
+                         steps=(Step((12.97, 77.59), 900, "TURN_RIGHT", "Turn right onto 6th Ave"),))
+
+    deps = Deps(stt=FakeStt(""), llm=FakeLlm([]), tts=FakeTts(), store=MemoryTripStore(), routes=Routes(),
+                places=None, access_token="t" * 16)
+    with TestClient(create_app(deps)) as c:
+        assert c.get("/route", params={"start": "12.97,77.59", "end": "12.98,77.6"}).status_code == 401
+        r = c.get("/route", params={"start": "12.97,77.59", "end": "12.98,77.6", "via": ["12.975,77.595"]}, headers=AUTH)
+        assert r.status_code == 200
+        assert r.json() == {"distance_m": 900, "duration_s": 180, "points": [[12.97, 77.59], [12.98, 77.6]],
+                            "steps": [{"lat": 12.97, "lng": 77.59, "distance_m": 900, "maneuver": "TURN_RIGHT",
+                                       "instruction": "Turn right onto 6th Ave"}]}
+        assert asked[-1] == ((12.97, 77.59), (12.98, 77.6), [(12.975, 77.595)], True)
+        assert c.get("/route", params={"start": "x", "end": "12.98,77.6"}, headers=AUTH).status_code == 400
+        assert c.get("/route", params={"start": "12.97,77.59", "end": "0,0"}, headers=AUTH).status_code == 404

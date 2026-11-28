@@ -126,6 +126,52 @@ def test_songs_with_a_friend_are_kept_with_them(tmp_path):
     assert len(taste.plays("u")) == 3
 
 
+def test_a_song_is_kept_with_where_and_when_it_played(tmp_path):
+    taste = Taste(tmp_path)
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), at=(30.4567891, 78.0712345),
+                 town="Mussoorie", place="Kempty Falls", stopped=True)
+    p = taste.plays("u")[-1]
+    assert p["on"] == "2026-11-09T17:40" and p["at"] == [30.4568, 78.0712]
+    assert p["town"] == "Mussoorie" and p["place"] == "Kempty Falls" and p["stopped"] is True
+
+
+def test_the_songs_from_a_place_or_a_day_come_back_newest_first(tmp_path):
+    taste = Taste(tmp_path)
+    taste.record("u", "Kesariya", "Arijit Singh", "t0", datetime(2026, 11, 8, 20, 0), at=(28.6, 77.2), town="Delhi")
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), at=(30.45, 78.07),
+                 town="Mussoorie", place="Kempty Falls", stopped=True)
+    taste.record("u", "Ilahi", "Arijit Singh", "t1", datetime(2026, 11, 9, 18, 5), at=(30.46, 78.08), town="Mussoorie")
+    now = datetime(2026, 11, 10, 9, 0)
+    yesterday = taste.recall("u", now, day="yesterday")
+    assert [p["title"] for p in yesterday] == ["Ilahi", "Roobaroo"]
+    assert yesterday[1]["when"] == "yesterday evening" and yesterday[1]["place"] == "Kempty Falls"
+    assert [p["title"] for p in taste.recall("u", now, place="kempty")] == ["Roobaroo"]
+    assert [p["title"] for p in taste.recall("u", now, place="mussoorie")] == ["Ilahi", "Roobaroo"]
+    where = taste.recall("u", now, song="roobaroo")
+    assert where[0]["at"] == [30.45, 78.07] and where[0]["town"] == "Mussoorie"
+    assert taste.recall("u", now, song="roobaroo", day="today") == []
+    assert taste.recall("u", now, day="2026-11-08")[0]["title"] == "Kesariya"
+
+
+def test_plays_kept_before_places_were_still_recall_by_song(tmp_path):
+    taste = Taste(tmp_path)
+    taste.record("u", "Kesariya", "Arijit Singh", "t0", datetime(2026, 11, 8, 20, 0))
+    found = taste.recall("u", datetime(2026, 11, 10, 9, 0), song="kesariya")
+    assert found[0]["title"] == "Kesariya" and found[0]["at"] is None and found[0]["when"] == "Sun 8 Nov, evening"
+
+
+async def test_a_song_is_kept_with_where_the_car_was(tmp_path):
+    taste = Taste(tmp_path)
+    session, wire = make(taste=taste, now=lambda: datetime(2026, 11, 9, 17, 40))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 12.9716, "lng": 77.5946, "speed_kmh": 0}')
+    await session.handle_text('{"type": "now_playing", "title": "Roobaroo", "artist": "A.R. Rahman"}')
+    p = taste.plays("u1")[-1]
+    assert p["at"] == [12.9716, 77.5946] and p["stopped"] is True and p["on"] == "2026-11-09T17:40"
+    assert "Bengaluru" in p["town"] or "Bangalore" in p["town"]
+    await session.close()
+
+
 # ---- Pickups -----------------------------------------------------------------
 
 def test_a_short_stop_at_a_saved_place_then_driving_off_is_a_pickup(tmp_path):
@@ -286,4 +332,17 @@ async def test_evon_hears_their_usual_music(tmp_path):
     await session.idle()
     notes = "\n".join(m["content"] for m in llm.received[0] if m["role"] == "system")
     assert "usually play Arijit Singh" in notes
+    await session.close()
+
+
+async def test_a_song_on_arriving_where_they_drove_is_kept_with_that_place(tmp_path):
+    taste = Taste(tmp_path)
+    session, wire = make(taste=taste, routes=StubRoutes(), now=lambda: datetime(2026, 11, 9, 17, 40))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "context", "lat": 0.0, "lng": 0.0, "speed_kmh": 0}')
+    await session._nav.start("Hubli")
+    end = session._nav.route.destination
+    await session.handle_text(json.dumps({"type": "context", "lat": end[0], "lng": end[1], "speed_kmh": 0}))
+    await session.handle_text('{"type": "now_playing", "title": "Roobaroo", "artist": "A.R. Rahman"}')
+    assert taste.plays("u1")[-1]["place"] == session._nav.route.label
     await session.close()

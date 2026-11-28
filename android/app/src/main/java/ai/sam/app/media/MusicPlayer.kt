@@ -52,11 +52,33 @@ object MusicPlayer {
                 val before = session.title()
                 session.search(query)
                 main.postDelayed({ if (!session.took(before)) open(app, pkg, query, name, later) }, CHECK_MS)
+            } else if (canSeeSessions(app)) {
+                // not running (Spotify refuses Sam's browser and only opened on its search page, 2026-11-09): the
+                // play key starts its player behind Sam's screen, then its session is asked for the song
+                pressPlay(app, pkg)
+                awaitSession(app, pkg, System.currentTimeMillis()) { c ->
+                    if (c == null) browse(app, pkg, query) { open(app, pkg, query, name, later) }
+                    else {
+                        val before = c.title()
+                        c.search(query)
+                        main.postDelayed({ if (!c.took(before)) open(app, pkg, query, name, later) }, CHECK_MS)
+                    }
+                }
             } else {
                 browse(app, pkg, query) { open(app, pkg, query, name, later) }
             }
         }
         return null
+    }
+
+    /** Its session, once the play key has started the app, or null after a few seconds. */
+    private fun awaitSession(app: Context, pkg: String, since: Long, then: (MediaController?) -> Unit) {
+        val c = sessions(app).firstOrNull { it.packageName == pkg }
+        when {
+            c != null -> then(c)
+            System.currentTimeMillis() - since > WAKE_MS -> then(null)
+            else -> main.postDelayed({ awaitSession(app, pkg, since, then) }, POLL_MS)
+        }
     }
 
     private fun MediaController.search(query: String) = transportControls.playFromSearch(query, Bundle())
@@ -118,11 +140,15 @@ object MusicPlayer {
             ?: app.packageManager.getLaunchIntentForPackage(pkg) ?: return later(PhoneResult("play", "no_app", app = name))
         val before = SamState.nowPlaying.value?.title
         try {
-            app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // the driver stays on Sam (2026-11-10): the app is started with its search and Sam is put straight back
+            // on top in the same moment, no animation either way, so it plays behind Sam and is never seen
+            app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            backToSam(app)
         } catch (e: Exception) {
             SamState.log("music: couldn't open $name: ${e.message}")
             return later(PhoneResult("play", "failed", app = name))
         }
+        main.postDelayed({ backToSam(app) }, BACK_MS)            // and again, should it have come up over Sam after all
         if (!canSeeSessions(app)) return              // can't tell; the app opened with the search, as before
         val started = System.currentTimeMillis()
         fun poll() {
@@ -135,14 +161,45 @@ object MusicPlayer {
                     SamState.log("music: $name didn't play it")
                     later(PhoneResult("play", "failed", app = name))
                 }
-                // up: give the search a moment to start the song itself, else ask the session
+                // up: give the search a moment to start the song itself, else ask the session; then Sam's own
+                // screen comes back, as the app had to come up over it
                 else -> main.postDelayed({
                     if (!c.playing() || c.title() == before) c.search(query)
+                    backToSam(app)
                 }, SETTLE_MS)
             }
         }
         poll()
     }
+
+    /** A music app on the dock, tapped: it plays (or carries on) where it left off, behind Sam's screen, through its
+     *  media session if it has one, else the media key every player listens for. The app never comes up. */
+    fun resume(context: Context, pkg: String) {
+        sessions(context).firstOrNull { it.packageName == pkg }?.let { it.transportControls.play(); return }
+        pressPlay(context, pkg)
+    }
+
+    /** The play key, sent to one app as a car's steering-wheel button sends it: its player starts in the background. */
+    private fun pressPlay(context: Context, pkg: String) {
+        val t = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+            context.sendBroadcast(Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
+                .putExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent(t, t, action, android.view.KeyEvent.KEYCODE_MEDIA_PLAY, 0)))
+        }
+    }
+
+    private fun backToSam(app: Context) = runCatching {
+        app.startActivity(Intent(app, ai.sam.app.car.CarActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }
+
+    /** Sam may see what's playing and control it: the phone's notification access, granted in its settings. */
+    fun allowed(context: Context): Boolean =
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    /** A music app: one that plays searches, a known one, or one that offers its library to car screens. */
+    fun isMusic(context: Context, pkg: String): Boolean = pkg in playable(context) ||
+        context.packageManager.queryIntentServices(Intent("android.media.browse.MediaBrowserService").setPackage(pkg), 0).isNotEmpty()
 
     /** Apps that can play a search, and the known music apps (some play searches only through their session). */
     fun playable(context: Context): Set<String> {
@@ -183,5 +240,7 @@ object MusicPlayer {
     private const val CONNECT_MS = 4_000L
     private const val OPEN_MS = 10_000L
     private const val POLL_MS = 500L
+    private const val WAKE_MS = 4_000L       // a player started by its play key has its session up within a second or two
     private const val SETTLE_MS = 2_500L
+    private const val BACK_MS = 800L          // long enough for the app to take its search, short enough not to be seen
 }

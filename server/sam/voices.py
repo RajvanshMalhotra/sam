@@ -208,6 +208,12 @@ class Cloner(Protocol):
     async def speak(self, text: str, embedding: dict[str, Any], key: str) -> bytes: ...
 
 
+def babble(text: str, seconds: float) -> bool:
+    """Far longer than the words take to say: the clone mumbled. Gnani's clone of "हम्म…" (5 letters) came back as
+    5.1 s and 5.3 s of babble on a real drive, while real lines run at 12-16 letters a second (2026-11-09)."""
+    return seconds > 1.2 + 0.18 * len(spell_numbers(text).strip(" .…"))
+
+
 class VoicedTts:
     """Sam's speech for one session: Timbre, or the chosen voice through the cloner. A sentence is cloned as soon as
     it is queued (prepare), so it's ready by the time the one before it has played."""
@@ -255,6 +261,10 @@ class VoicedTts:
             finally:
                 if task.done():
                     self._ready.pop(key, None)
+            if pcm and babble(text, len(pcm) / 2 / self._cloner.sample_rate):
+                log.warning("cloned voice babbled (%.1f s for %d letters): said in Sam's own voice",
+                            len(pcm) / 2 / self._cloner.sample_rate, len(text))
+                pcm = None
             if pcm:
                 log.info("cloned line ready after %.0f ms of waiting", (time.perf_counter() - started) * 1000)
                 for i in range(0, len(pcm), 9600):

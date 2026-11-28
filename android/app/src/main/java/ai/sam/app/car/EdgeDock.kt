@@ -87,7 +87,7 @@ class EdgeDock(private val context: Context) {
         if (!expanded) {
             expanded = true
             handle.visibility = View.GONE; face.visibility = View.GONE
-            val dk = Dock(context, editable = false, onSam = { openHome() }, onOpened = { collapse() })
+            val dk = Dock(context, editable = false, onSam = { openHome() }, onOpened = { collapse() }, onMaps = { openHome() })
             dock = dk
             box.addView(dk, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = (10 * d).toInt() })

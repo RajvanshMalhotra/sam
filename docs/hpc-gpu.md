@@ -31,6 +31,11 @@ cache holds only the conversation in progress and is rebuilt on the next request
 | Lean: Evon at 68% + no Laya | ~22 GB |
 | Everything stopped | ~82 GB |
 
+**Quantised (2026-11-09):** `bash infra/hpc/gpu.sh start quantised` serves Evon from an FP8 checkpoint made once on
+the CPU (`infra/hpc/evon_fp8.py`, experts in FP8, everything else as it was): 31.5 GiB weights + 4.2 GiB conversation
+cache at `--gpu-memory-utilization 0.40`, with bge-m3 and Laya: ~43 GB for all of Sam. vLLM's own
+`--quantization fp8` is not used: it loads all 60 GB in bf16 first and ran out of memory beside other jobs.
+
 ## Lending the GPU to a friend's training run
 
 `tmux new-session -d -s gpu-lend "bash infra/hpc/gpu-lend.sh"` (running since 2026-10-21) watches for a request and

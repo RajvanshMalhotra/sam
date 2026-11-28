@@ -11,8 +11,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A song from the phone's media apps. */
-data class Song(val title: String, val artist: String, val app: String, val playing: Boolean)
+/** A song from the phone's media apps; `pkg` is the app's package, to open it from the music card. */
+data class Song(val title: String, val artist: String, val app: String, val playing: Boolean, val pkg: String = "")
 
 /** What Sam is doing, for the screens. */
 enum class SamStatus { OFF, WAITING, LISTENING, THINKING, SPEAKING }
@@ -31,6 +31,10 @@ object SamState {
     val callState = MutableStateFlow("IDLE")
     /** What the phone is playing, kept by NowPlayingListener; Sam reads the mood of the drive from it. */
     val nowPlaying = MutableStateFlow<Song?>(null)
+    /** The playing song's cover, when its app gives one. */
+    val nowPlayingArt = MutableStateFlow<android.graphics.Bitmap?>(null)
+    /** Where Sam is taking the driver: the map on Sam's own screen routes to it; null when there's no drive. */
+    val drive = MutableStateFlow<ai.sam.app.net.Navigate?>(null)
     val status = MutableStateFlow(SamStatus.OFF)
     /** What the driver said last, and Sam's last line. */
     val heard = MutableStateFlow("")
@@ -43,6 +47,8 @@ object SamState {
     val places = MutableStateFlow<Places?>(null)
     /** "Talk to Sam" on a screen: the next mic frame starts a turn as if "Hey Sam" was heard. */
     val talk = AtomicBoolean(false)
+    /** Stop on a screen while Sam speaks: the next mic frame silences him and tells the server. */
+    val hush = AtomicBoolean(false)
     /** A place tapped on a screen, for the service to send (the server starts the route). */
     val chosen = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** Whose voice Sam speaks in (null: his own) and the voices this account added. */

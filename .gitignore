@@ -12,3 +12,6 @@ server/var/
 *.jks
 server/sam/web/vosk/
 .claude/
+.DS_Store
+.impeccable/
+fcse_*/

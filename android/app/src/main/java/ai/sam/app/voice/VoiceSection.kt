@@ -151,6 +151,14 @@ class VoiceSection(
                 showLine()
                 for (v in l.voices) list.addView(row(v, selected = l.selected == v.name.lowercase()))
             }
+            // a failed list was silent, so a wrong address or token looked like "voices do nothing" (2026-11-08)
+            got.onFailure { e ->
+                say(when (e.message) {
+                    "server said 401" -> "The access token in setup isn't right, so voices can't be added."
+                    "server said 503" -> "Voices aren't set up on this server yet."
+                    else -> "Couldn't reach Sam's server at ${settings().first.ifBlank { "(no address)" }}. Check the address above."
+                })
+            }
         }
     }
 

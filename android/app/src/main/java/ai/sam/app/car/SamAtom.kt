@@ -25,6 +25,9 @@ class SamAtom(context: Context, private val disc: Int = 0) : View(context) {
     var voiceName: String? = null
     /** Voice loudness 0..1 while Sam speaks: the electrons quicken with it. */
     var level = 0f
+    /** On Sam's dark glass the atom is drawn light. */
+    var onDark = false
+        set(v) { field = v; invalidate() }
 
     private val d = resources.displayMetrics.density
     private val motion = ValueAnimator.areAnimatorsEnabled()
@@ -51,16 +54,18 @@ class SamAtom(context: Context, private val disc: Int = 0) : View(context) {
             val speed = when (status) { SamStatus.LISTENING -> 2.4; SamStatus.THINKING -> 1.4; else -> 1.8 + 2.2 * level }
             phase += dt * speed
         }
+        val bright = if (onDark) LIGHT else INK
+        val grey = if (onDark) LIGHT_GREY else GREY
         val ink = when {
-            status == SamStatus.OFF -> GREY
-            muted -> GREY
-            else -> INK
+            status == SamStatus.OFF -> grey
+            muted -> grey
+            else -> bright
         }
         val electron = when {
-            status == SamStatus.OFF || muted -> GREY
-            status == SamStatus.LISTENING -> COOL
+            status == SamStatus.OFF || muted -> grey
+            status == SamStatus.LISTENING -> if (onDark) COOL_LIGHT else COOL
             status == SamStatus.SPEAKING -> WARM
-            else -> INK
+            else -> bright
         }
         val rx = r * 0.86f; val ry = r * 0.33f
         orbit.strokeWidth = maxOf(1.2f * d, r * 0.055f)
@@ -90,5 +95,8 @@ class SamAtom(context: Context, private val disc: Int = 0) : View(context) {
         val GREY = 0xFF8C8592.toInt()
         val WARM = 0xFFF58A3A.toInt()
         val COOL = 0xFF2F8CFF.toInt()
+        val LIGHT = 0xFFF4F6FB.toInt()
+        val LIGHT_GREY = 0xFFA3ACC4.toInt()
+        val COOL_LIGHT = 0xFF7CC0FF.toInt()
     }
 }

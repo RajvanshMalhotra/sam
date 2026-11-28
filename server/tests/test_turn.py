@@ -98,7 +98,7 @@ async def test_out_of_lookups_answers_from_what_it_found_instead_of_giving_up():
     assert sink.spoken[-1] == "Bas 5 km bacha hai."
     assert llm.tools_seen[-1] == []          # the last round may only answer
     assert "tool_calls" not in new[-1]
-    assert len(tools.calls) == 2
+    assert len(tools.calls) == 1             # the same lookup again in one turn gets the first answer (2026-11-10)
 
 
 async def test_timer_marks_llm_and_sentence_stages():

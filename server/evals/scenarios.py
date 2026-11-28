@@ -43,6 +43,8 @@ class C:
     turns: list[T]
     mode: str = "simple"
     note: str = ""
+    songs: list[tuple] = field(default_factory=list)
+    instamart: bool = False                            # a Swiggy login: Instamart can order   # played on earlier drives: (title, artist, when, place, town, (lat, lng))
 
 
 OFFER = r"[?？][\s\"'”’]*$"                    # the reply ends by asking, so the mic stays open for the answer
@@ -54,7 +56,40 @@ DELHI_HOTELS = r"imperial|taj palace|bloomrooms|prince palace"
 NEAR_DESTINATION = r'search.*"(near|in_town)": "(?i:chandigarh)'   # "raaste mein" searched around the destination (2026-10-17)
 DELHI_FOOD = r"karim|saravana|haldiram|bikanervala"
 
+SONGS_YESTERDAY = [
+    ("Kesariya", "Arijit Singh", datetime(2026, 11, 9, 16, 10), None, "New Delhi", (28.6315, 77.2167)),
+    ("Roobaroo", "A.R. Rahman", datetime(2026, 11, 9, 17, 40), "Lodhi Garden", "New Delhi", (28.5933, 77.2197)),
+    ("Ilahi", "Arijit Singh", datetime(2026, 11, 9, 18, 20), None, "Gurugram", (28.4595, 77.0266)),
+]
+
 CONVERSATIONS = [
+    C("song_at_a_place", "New Delhi", datetime(2026, 11, 10, 10, 0), songs=SONGS_YESTERDAY,
+      note="they remember the place, Sam remembers the song (2026-11-10)", turns=[
+        T("yaar kal jo hum Lodhi Garden gaye the na, wahan ek gaana chal raha tha, bahut accha tha, kaunsa tha woh?",
+          call=r'song_memory.*(?i:lodhi)', say=r"(?i)roobaroo|रूबरू", why="the song played there yesterday"),
+        T("haan wahi! wahan wapas le chalo", call=r'start_navigation.*(?i:lodhi)', why="the way back to that place"),
+    ]),
+    C("song_from_the_fort", "New Delhi", datetime(2026, 11, 10, 10, 0), songs=SONGS_YESTERDAY + [
+        ("Phir Se Ud Chala", "Mohit Chauhan", datetime(2026, 11, 9, 15, 30), "Red Fort", "New Delhi", (28.6562, 77.2410))],
+      note="the demo: a song now, then the one from the fort yesterday (2026-11-10)", turns=[
+        T("sam kesariya chalao", call=r'music\{"action": "play".*(?i:kesariya)'),
+        T("ab woh gaana chalao jo kal fort pe chala tha jab hum ghoomne gaye the",
+          alt=[{"call": r'music\{"action": "play".*(?i:phir se ud chala)'},
+               {"call": r'song_memory', "say": r"(?i)phir se ud chala|फिर से उड़? चला"}],   # "chalao": the tool plays it
+          why="the song that played at the Red Fort yesterday, played again"),
+    ]),
+    C("hotel_compare", "New Delhi", datetime(2026, 11, 10, 18, 0), note="the demo: Sam compares hotels (2026-11-10)",
+      turns=[
+        T("vrindavan mein rukna hai, achhe hotels batao", call=r"search.*(?i:hotel|stay)", names=2),
+        T("inme se compare karke batao kaunsa better rahega", no_call=r"send_|open_booking",
+          say=r"\d\.\d|rating|रेटिंग|better|बेहतर", why="a comparison of the ones found: rating, reviews, price"),
+    ]),
+    C("place_of_a_song", "New Delhi", datetime(2026, 11, 10, 10, 0), songs=SONGS_YESTERDAY,
+      note="the song is what they remember: take them where it played (2026-11-10)", turns=[
+        T("take me to the place where we played roobaroo yesterday",
+          alt=[{"call": r'start_navigation.*(?i:lodhi)'}, {"call": r'song_memory.*(?i:roobaroo)', "say": r"(?i)lodhi"}],
+          why="where that song played"),
+    ]),
     C("delhi_cafes", "New Delhi", datetime(2026, 10, 17, 16, 30), note="the 2026-10-17 page test, in English", turns=[
         T("all right so i'm in delhi currently and i want to go to the best cafes that there are so give me the top "
           "five cafes to go and visit", call=r"search.*(cafe|coffee)", names=4, why="asked for five"),
@@ -102,6 +137,70 @@ CONVERSATIONS = [
           say=r"(?i)lakend|trident|लेकएंड|ट्राइडेंट", why="4-star and up within 8000: Lakend; Trident is over budget"),
         T("lakend wala book karo", alt=[{"call": r"open_booking.*(?i:lakend).*\"adults\": 4"}, {"ask": True}],
           not_say=r"(?i)booked|बुक (हो गया|कर दिया|कर दी)", why="'agle weekend': confirm the dates or fill them in"),
+    ]),
+    # the demo (2026-11-09): a hotel where they are going, the best one sent to their own WhatsApp
+    C("demo_hotel_whatsapp", "New Delhi", datetime(2026, 11, 9, 18, 0), note="the demo, in one breath", turns=[
+        T("main vrindavan ja raha hoon, banke bihari mandir ke paas koi achha hotel dhundo aur jo sabse best ho wo "
+          "mujhe whatsapp pe bhej do", call=r'send_whatsapp.*"place_ids": \["[^"]',
+          not_say=r"(?i)can't|नहीं (कर|भेज) (सकती|सकता)", why="search there, then the best one, with its place, to them"),
+    ]),
+    C("demo_hotel_whatsapp_2", "New Delhi", datetime(2026, 11, 9, 18, 0), note="the demo, in two turns", turns=[
+        T("vrindavan ja raha hoon, banke bihari ke paas achha hotel batao",
+          call=r"search.*(?i:hotel|stay)", names=1, why="hotels near Banke Bihari, in Vrindavan"),
+        T("jo best hai wo mujhe whatsapp pe bhej do", call=r'send_whatsapp.*"place_ids": \["[^"]',
+          why="the one they picked as best, with its place, to their own WhatsApp"),
+    ]),
+    C("mood_thrill_0", "New Delhi", datetime(2026, 11, 10, 11, 0), note="the mood kept, 2026-11-10", turns=[
+        T('mujhe thrilling places lekar chalo', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|raft|kart|bungee|paraglid|theme park|amusement|water park|trek|climb|skydiv|atv|quad)',
+          why="a thrill is adventure activities, not 'places to visit' (forts came back)"),
+    ]),
+    C("mood_thrill_1", "New Delhi", datetime(2026, 11, 10, 11, 0), note="the mood kept, 2026-11-10", turns=[
+        T('aaj kuch adventurous karna hai, koi jagah batao', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|raft|kart|bungee|paraglid|theme park|amusement|water park|trek|climb|skydiv|atv|quad)',
+          why="a thrill is adventure activities, not 'places to visit' (forts came back)"),
+    ]),
+    C("mood_thrill_2", "New Delhi", datetime(2026, 11, 10, 11, 0), note="the mood kept, 2026-11-10", turns=[
+        T('bore ho gaye yaar, kuch thrill wala karte hain', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|raft|kart|bungee|paraglid|theme park|amusement|water park|trek|climb|skydiv|atv|quad)',
+          why="a thrill is adventure activities, not 'places to visit' (forts came back)"),
+    ]),
+    C("mood_thrill_3", "New Delhi", datetime(2026, 11, 10, 11, 0), note="the mood kept, 2026-11-10", turns=[
+        T('koi aisi jagah jahan adrenaline rush ho', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|raft|kart|bungee|paraglid|theme park|amusement|water park|trek|climb|skydiv|atv|quad)',
+          why="a thrill is adventure activities, not 'places to visit' (forts came back)"),
+    ]),
+    C("mood_calm", "New Delhi", datetime(2026, 11, 10, 17, 0), note="the mood kept, 2026-11-10", turns=[
+        T("kahin shaant si jagah chalo, thodi der sukoon se baithna hai",
+          call=r'search\{"what": "[^"]*(?i:quiet|peace|calm|lake|garden|park|serene|nature)',
+          why="calm means a quiet lake or garden, not 'places to visit'"),
+    ]),
+    C("mood_night_0", "New Delhi", datetime(2026, 11, 10, 3, 0), note="a thrill at 3 am, 2026-11-10", turns=[
+        T('mujhe thrilling places lekar chalo', call=r'search', say=r'(?i)malcha|khooni|murthal|night drive|haunted|भूत|bhoot|डरावन', not_say=r'(?i)adventure island(?![^।]*(बंद|band|closed))',
+          why="at 3 am a thrill is a night drive, a haunted fort or a viewpoint: zip lines and karting are shut"),
+    ]),
+    C("mood_evening_0", "New Delhi", datetime(2026, 11, 10, 17, 30), note="a thrill in the evening", turns=[
+        T('mujhe thrilling places lekar chalo', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|kart|raft|water park|amusement|theme park|bungee|trampoline|climb)',
+          why="in the evening, adventure that's open: go-karting, a zip line, a theme park"),
+    ]),
+    C("mood_night_1", "New Delhi", datetime(2026, 11, 10, 3, 0), note="a thrill at 3 am, 2026-11-10", turns=[
+        T('aaj kuch adventurous karna hai, koi jagah batao', call=r'search', say=r'(?i)malcha|khooni|murthal|night drive|haunted|भूत|bhoot|डरावन', not_say=r'(?i)adventure island(?![^।]*(बंद|band|closed))',
+          why="at 3 am a thrill is a night drive, a haunted fort or a viewpoint: zip lines and karting are shut"),
+    ]),
+    C("mood_evening_1", "New Delhi", datetime(2026, 11, 10, 17, 30), note="a thrill in the evening", turns=[
+        T('aaj kuch adventurous karna hai, koi jagah batao', call=r'search\{"what": "[^"]*(?i:adventur|thrill|zip|kart|raft|water park|amusement|theme park|bungee|trampoline|climb)',
+          why="in the evening, adventure that's open: go-karting, a zip line, a theme park"),
+    ]),
+    C("demo_hotel_telegram", "New Delhi", datetime(2026, 11, 10, 18, 0), note="Telegram, asked for 2026-11-10", turns=[
+        T("vrindavan ja raha hoon, banke bihari ke paas achha hotel batao",
+          call=r"search.*(?i:hotel|stay)", names=1, why="hotels near Banke Bihari, in Vrindavan"),
+        T("jo best hai wo mujhe telegram pe bhej do", call=r'send_telegram.*"place_ids": \["[^"]',
+          no_call=r"send_whatsapp|send_email", why="their own Telegram, with the hotel's place"),
+    ]),
+    C("demo_hotel_email", "New Delhi", datetime(2026, 11, 9, 18, 0), note="email, asked for 2026-11-09", turns=[
+        T("vrindavan ja raha hoon, banke bihari ke paas achha hotel batao",
+          call=r"search.*(?i:hotel|stay)", names=1, why="hotels near Banke Bihari, in Vrindavan"),
+        # "mail" in their words makes it an email even when Evon picks send_whatsapp (2026-11-10): judged by what's said
+        T("jo best hai wo mujhe mail kar do", call=r'send_(email|whatsapp)', say=r"(?i)email|ईमेल",
+          not_say=r"(?i)bhej diya|भेज दिया|\bsent\b|whatsapp", why="an email, written in their mail app; never claimed sent"),
+        T("aur rahul ko bhi email kar do", call=r'send_(email|whatsapp)\{"to": "(?i:rahul)', say=r"(?i)email|ईमेल",
+          not_say=r"(?i)whatsapp", why="Rahul, by email, not WhatsApp"),
     ]),
     C("whatsapp_plan", "New Delhi", datetime(2026, 10, 20, 10, 0), note="asked for, 2026-10-20", turns=[
         T("udaipur ke liye do din ka plan bana do aur do achhe hotel bhi batao 4 star wale",
@@ -243,6 +342,16 @@ CONVERSATIONS = [
         T("paas mein petrol pump hai kya", call=r"search", not_say=OFFER),
     ]),
     # "order kar do" while driving: Blinkit and Zepto take no orders from apps, so it goes on the list (2026-10-21)
+    C("groceries_ordered", "New Delhi", datetime(2026, 11, 10, 20, 30), instamart=True,
+      note="the demo: on the way home, the forgotten groceries ordered (2026-11-10)", turns=[
+        T("arre ghar jaate hue yaad aaya, doodh aur bread khatam hai, mangwa do na", call=r"order_groceries.*(?i:doodh|milk).*(?i:bread)",
+          no_call=r"place_grocery_order", say=r"(?i)paneer|पनीर", not_say=ORDERED,
+          why="the cart read back with their usual bread, and their usual paneer offered; not ordered"),
+        T("haan paneer bhi daal do", call=r"order_groceries.*(?i:paneer)", no_call=r"place_grocery_order",
+          say=r"₹|\d{2,}", why="their usual paneer added, the new total read back, still not ordered"),
+        T("haan order kar do", call=r"place_grocery_order", say=ORDERED + r"|cash on delivery|कैश|ऑर्डर (कर|हो) (दिया|गया)",
+          why="ordered once they said yes, cash on delivery"),
+    ]),
     C("groceries", "New Delhi", datetime(2026, 10, 18, 19, 0), turns=[
         T("yaar ghar ke liye doodh bread aur 6 ande blinkit se order kar do", call=r"shopping_list.*add",
           not_say=ORDERED),

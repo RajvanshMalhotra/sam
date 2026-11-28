@@ -31,6 +31,9 @@ class SosActivity : AppCompatActivity() {
         findViewById<Button>(R.id.call112).setOnClickListener {
             startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
         }
+        findViewById<Button>(R.id.call108).setOnClickListener {      // the ambulance line, the same one tap
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:108")))
+        }
         lifecycleScope.launch {
             combine(Sos.state, Sos.report, Sos.crash) { s, r, c -> Triple(s, r, c) }.collect { (s, report, crash) ->
                 val counting = s is SosCountdown.State.Counting
@@ -40,6 +43,7 @@ class SosActivity : AppCompatActivity() {
                     SosCountdown.State.Cancelled -> "Cancelled"
                     SosCountdown.State.Idle -> ""
                 }
+                count.textSize = if (counting) 88f else 48f      // "Cancelled" at the countdown's size broke in two
                 status.text = when {
                     counting && crash -> "Are you OK? It looks like the car crashed. Say “main theek hoon” or tap " +
                         "I'm OK. If nobody answers, your family is alerted with your location."

@@ -155,7 +155,7 @@ async def test_a_plain_route_is_confirmed_from_the_route_itself():
     nav.update_position((0.2, 0.0), 70.0)
     box = ToolBox(nav, spawn=lambda coro: coro.close())
     out = await box.run(ToolCall("c1", "start_navigation", {"destination": "Testpur"}))
-    assert out.say.startswith("Testpur का रास्ता Maps में खोल दिया")
+    assert out.say.startswith("Testpur का रास्ता मैप पर")
 
 
 CAFE = Place("cafe", "Cafe Aroma By Aman", (0.4, 0.0), 5.0, True)
@@ -198,3 +198,14 @@ async def test_any_place_of_a_kind_can_be_watched_for():
     assert out.result == {"error": "place_not_found_on_route"}            # read as a name: not this temple
     out = await box.run(ToolCall("c1", "remind_before_stop", {"place": "temple", "any_of_kind": True}))
     assert out.result["will_remind"] == "Shri Krishna Temple"
+
+
+@pytest.mark.parametrize("text,note", [
+    ("Note kar lo ki kal subah 6 baje Prem Mandir jaana hai", True), ("ye likh lo", True),
+    ("नोट कर लो प्रसाद लेना है", True), ("note bana do", True), ("take a note: buy milk", True),
+    ("ye note karna wala gaana chalao", False), ("500 ka note hai", False), ("mujhe notebook chahiye", False),
+])
+def test_asking_for_a_note_is_never_left_to_chance(text, note):
+    # "note kar lo …" was repeated back and never saved, 1 run in 2 (2026-11-10)
+    from sam.tools import asks_for_note
+    assert asks_for_note(text) is note

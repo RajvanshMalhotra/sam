@@ -15,8 +15,11 @@ object Defaults {
             e.putString("token", BuildConfig.DEFAULT_TOKEN)
         val url = prefs.getString("url", null)
         val lastDefault = prefs.getString("url_default", null)
-        val fromBuild = url.isNullOrBlank() || url == lastDefault ||
-            (lastDefault == null && url.contains("trycloudflare.com"))   // builds before this one kept no record
+        // a quick tunnel's address dies when the tunnel restarts, so when a new build arrives an older one, even typed
+        // in, is dead and the build's is the newest (a phone kept an old one and reached no server at all, 2026-11-08);
+        // one typed in after the build arrived is kept
+        val stale = lastDefault != BuildConfig.DEFAULT_URL && url.orEmpty().contains("trycloudflare.com")
+        val fromBuild = url.isNullOrBlank() || url == lastDefault || stale
         if (BuildConfig.DEFAULT_URL.isNotBlank() && fromBuild) e.putString("url", BuildConfig.DEFAULT_URL)
         e.putString("url_default", BuildConfig.DEFAULT_URL).apply()
     }

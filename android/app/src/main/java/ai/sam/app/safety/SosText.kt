@@ -38,6 +38,17 @@ object SosText {
             "আমার লোকেশন: {link}", "আমার লোকেশন পাওয়া যায়নি, দয়া করে আমাকে কল করুন।", " ({min} মিনিট আগের)"),
     )
 
+    private val nearHospitals = mapOf("en" to "Hospitals near me: {link}", "hi" to "मेरे पास के अस्पताल: {link}",
+        "ta" to "அருகிலுள்ள மருத்துவமனைகள்: {link}", "te" to "దగ్గరలోని ఆసుపత్రులు: {link}",
+        "kn" to "ಹತ್ತಿರದ ಆಸ್ಪತ್ರೆಗಳು: {link}", "mr" to "जवळची रुग्णालये: {link}", "bn" to "কাছের হাসপাতাল: {link}")
+
+    /** A second, short SMS: the hospitals around that spot on a map, so whoever reads it can send help there. */
+    fun hospitals(lat: Double?, lng: Double?, language: String = "en"): String? {
+        if (lat == null || lng == null) return null
+        val link = String.format(Locale.US, "https://www.google.com/maps/search/hospital/@%.5f,%.5f,14z", lat, lng)
+        return (nearHospitals[language] ?: nearHospitals.getValue("en")).replace("{link}", link)
+    }
+
     fun sms(lat: Double?, lng: Double?, fixAgeMs: Long?, language: String = "en", crash: Boolean = false): String {
         val l = lines[language] ?: lines.getValue("en")
         val where = if (lat == null || lng == null) l.unknown else {

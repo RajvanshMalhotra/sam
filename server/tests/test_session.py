@@ -10,6 +10,7 @@ from sam.google_routes import Route
 from sam.modes import Mode
 from sam.navigator import Navigator
 from sam.session import Session
+from sam.protocol import Priority
 from sam.store import MemoryTripStore
 from sam.turn import DIDNT_HEAR, TOO_SLOW
 
@@ -183,6 +184,34 @@ async def test_debug_text_turn_streams_utterance_then_latency():
     await session.close()
 
 
+async def test_a_line_shows_on_screen_only_once_its_voice_is_ready():
+    # a cloned line took 3-5 s to make while its words already sat on the screen (2026-11-09)
+    class SlowTts:
+        sample_rate = 16000
+        ready = False
+
+        async def synthesize(self, text, language=None, voice=None, speed=None):
+            await asyncio.sleep(0.05)
+            SlowTts.ready = True
+            yield b"\x01\x00" * 160
+
+    wire, shown_when_ready = Wire(), []
+
+    async def text(raw):
+        if '"utterance.start"' in raw:
+            shown_when_ready.append(SlowTts.ready)
+        await wire.text(raw)
+    session = Session(text, wire.binary, stt=FakeStt(), llm=FakeLlm([[LlmEvent(text="Lalbagh teen kilometre door hai.")]]),
+                      tts=SlowTts(), store=MemoryTripStore(), navigator=Navigator(StubRoutes(), StubPlaces()),
+                      clock=lambda: 1000.0)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "lalbagh kitni door?"}')
+    await session.idle()
+    assert shown_when_ready == [True]
+    assert wire.types()[1:4] == ["utterance.start", "<pcm>", "utterance.end"]
+    await session.close()
+
+
 async def test_voice_turn_uses_transcript_and_never_keeps_audio():
     llm = FakeLlm([[LlmEvent(text="Theek hai.")]])
     session, wire = make(llm=llm, stt=FakeStt("chai kahan milegi"))
@@ -228,13 +257,16 @@ async def test_navigation_is_sent_and_destination_saved():
 async def test_resumed_trip_rebuilds_route_on_first_gps_fix():
     store, routes = MemoryTripStore(), StubRoutes()
     await store.open_trip("u1", Mode.SIMPLE, "Hubli")
-    session, _ = make(store=store, routes=routes)
+    session, wire = make(store=store, routes=routes)
     await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
     await session.handle_text('{"type": "context", "lat": 0.2, "lng": 0.0, "speed_kmh": 60}')
     await session.idle()
     await session.handle_text('{"type": "context", "lat": 0.3, "lng": 0.0, "speed_kmh": 60}')
     await session.idle()
     assert routes.calls == ["Hubli"]
+    # and the phone is given it: a restarted app showed no route while the server thought it was on one (2026-11-09)
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "navigate"]
+    assert len(sent) == 1 and sent[0]["destination"]["label"] == "Hubli"
     await session.close()
 
 
@@ -882,4 +914,121 @@ async def test_a_tapped_place_sam_never_found_is_said_not_crashed():
     await session.handle_text('{"type": "place.chosen", "place_id": "nowhere"}')
     await session.idle()
     assert "map" in spoken(wire)[-1] and not any(f.get("type") == "navigate" for f in wire.frames if isinstance(f, dict))
+    await session.close()
+
+
+# ---- WhatsApp to a contact from Sam's own number (Twilio) ------------------------------------------------------------
+
+class SamsWhatsApp:
+    reaches_contacts = True
+
+    def __init__(self, fail=None):
+        self.sent, self.fail = [], fail
+
+    async def send(self, text, to=None):
+        from sam.whatsapp import WhatsAppFailed
+        if self.fail:
+            raise WhatsAppFailed(self.fail)
+        self.sent.append((to, text))
+
+
+async def held_for_priya(session):
+    from sam.adapters.base import ToolCall
+    out = await session._tools.run(ToolCall(id="1", name="send_whatsapp",
+                                            arguments={"to": "Priya", "text": "10 minute mein pahunch raha hoon"}))
+    return out.phone.send_id
+
+
+async def test_the_phone_answers_with_the_number_and_sams_whatsapp_sends_it_once():
+    wa = SamsWhatsApp()
+    session, wire = make(whatsapp=wa)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    send_id = await held_for_priya(session)
+    for _ in range(2):                                     # a repeated reply sends nothing more
+        await session.handle_text(json.dumps({"type": "whatsapp.to", "id": send_id, "number": "98765 00000"}))
+    await session.idle()
+    assert wa.sent == [("98765 00000", "10 minute mein pahunch raha hoon")]
+    assert spoken(wire)[-1] == "Priya को WhatsApp पर भेज दिया।"
+    await session.close()
+
+
+async def test_someone_who_never_joined_gets_it_written_on_the_phone_and_sam_says_why():
+    session, wire = make(whatsapp=SamsWhatsApp(fail="not_joined"))
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    send_id = await held_for_priya(session)
+    await session.handle_text(json.dumps({"type": "whatsapp.to", "id": send_id, "number": "98765 00000"}))
+    await session.idle()
+    tap = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert tap and tap[-1]["action"] == "whatsapp" and tap[-1]["who"] == "Priya" and not tap[-1].get("send_id")
+    assert "join" in spoken(wire)[-1] and "Send" in spoken(wire)[-1]
+    await session.close()
+
+
+async def test_the_same_phone_action_asked_twice_in_one_turn_happens_once():
+    # Evon sent one alarm 3 times in a row, which would set three alarms (2026-11-10)
+    note = {"action": "note", "text": "hotel checkout 11 baje"}
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "phone", note), ToolCall("c2", "phone", dict(note))])],
+                   [LlmEvent(tool_calls=[ToolCall("c3", "phone", note | {"text": "User wants: hotel checkout 11"})])],
+                   [LlmEvent(text="Note kar liya.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "note kar lo hotel checkout 11 baje"}')
+    await session.idle()
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert len(sent) == 1 and sent[0]["action"] == "note"
+    await session.close()
+
+
+async def test_a_note_asked_for_is_a_note_even_with_a_time_in_it():
+    # "note kar lo … 11 baje" became an alarm (2026-11-10)
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "phone", {"action": "alarm", "time": "11:00",
+                                                                     "text": "hotel checkout"})])],
+                   [LlmEvent(text="Ho gaya.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "note kar lo hotel ka checkout 11 baje hai"}')
+    await session.idle()
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert [s["action"] for s in sent] == ["note"] and "11" in sent[0]["text"]
+    await session.close()
+
+
+async def test_a_note_keeps_its_time():
+    # "kal subah 6 baje Prem Mandir": the 6 o'clock went into the time field and out of the note (2026-11-10)
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "phone", {"action": "note", "time": "06:00",
+                                                                     "text": "Prem Mandir jaana hai"})])],
+                   [LlmEvent(text="Note kar liya.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "note kar lo kal subah 6 baje prem mandir jaana hai"}')
+    await session.idle()
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert sent[0]["action"] == "note" and "06:00" in sent[0]["text"] and "Prem Mandir" in sent[0]["text"]
+    await session.close()
+
+
+async def test_a_note_followed_by_an_alarm_for_it_saves_one_note():
+    # "note kar lo … 6 baje": a note, then an alarm for the same thing, made two notes (2026-11-10)
+    llm = FakeLlm([[LlmEvent(tool_calls=[ToolCall("c1", "phone", {"action": "note", "text": "Prem Mandir"})])],
+                   [LlmEvent(tool_calls=[ToolCall("c2", "phone", {"action": "alarm", "time": "06:00",
+                                                                     "text": "Prem Mandir"})])],
+                   [LlmEvent(text="Ho gaya.")]])
+    session, wire = make(llm=llm)
+    await session.handle_text('{"type": "trip.start", "user_id": "u1"}')
+    await session.handle_text('{"type": "debug.text", "text": "note kar lo kal 6 baje prem mandir"}')
+    await session.idle()
+    sent = [f for f in wire.frames if isinstance(f, dict) and f["type"] == "phone.action"]
+    assert [s["action"] for s in sent] == ["note"]
+    await session.close()
+
+
+async def test_with_a_voice_tap_each_spoken_line_is_kept_with_when_it_started(tmp_path, monkeypatch):
+    # demo recordings: the emulator's screen recorder takes no sound (2026-11-10)
+    monkeypatch.setenv("SAM_VOICE_TAP", str(tmp_path))
+    session, wire = make()
+    await session.speak("Namaste", Priority.ANSWER)
+    await session.idle()
+    kept = list(tmp_path.glob("*.wav"))
+    assert len(kept) == 1 and kept[0].stat().st_size > 1000
+    assert int(kept[0].name.split("-")[0]) > 1_700_000_000_000      # wall-clock ms the line started
     await session.close()

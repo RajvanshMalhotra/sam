@@ -48,7 +48,7 @@ object SettingsLook {
         "light" -> ColorDrawable(0xFFF2F1F6.toInt())
         "dark" -> ColorDrawable(0xFF0E0E12.toInt())
         else -> {
-            val bitmap = Wallpaper.load(context) ?: BitmapFactory.decodeResource(context.resources, R.drawable.wallpaper_day)
+            val bitmap = Wallpaper.load(context) ?: BitmapFactory.decodeResource(context.resources, R.drawable.wallpaper_star)
             val (blurred, _) = GlassBackground.blur(bitmap)
             BitmapDrawable(context.resources, blurred).apply { isFilterBitmap = true; setGravity(android.view.Gravity.FILL) }
                 .let { CenterCrop(it) }

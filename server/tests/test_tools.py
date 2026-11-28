@@ -9,7 +9,7 @@ from sam.google_places import Place
 from sam.google_routes import Route, RouteNotFound
 from sam.modes import Mode
 from sam.navigator import Navigator, NoGpsFix, NoRoute, PlaceAhead
-from sam.tools import TOOLS, ToolBox
+from sam.tools import SONG_NONE, TOOLS, ToolBox
 
 ROAD = [(i / 10, 0.0) for i in range(11)]
 ROUTE = Route("Hubli", (1.0, 0.0), 111_195, 5400, ROAD)
@@ -49,6 +49,9 @@ class StubNavigator:
     def place(self, place_id):
         return PUMP
 
+    def known_places(self):
+        return [PUMP]
+
     def add_stop(self, place_id):
         if self.route is None:
             raise NoRoute()
@@ -72,7 +75,7 @@ def call(name, **args):
 
 def test_tool_specs_are_well_formed():
     names = {t["function"]["name"] for t in TOOLS}
-    assert names == {"start_navigation", "search", "phone", "call", "music", "shopping_list", "open_booking", "send_whatsapp", "ask_back", "add_stop", "trip_status", "set_mode", "set_voice", "suit_up", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory", "save_pickup"}
+    assert names == {"start_navigation", "search", "phone", "call", "music", "shopping_list", "open_booking", "send_whatsapp", "send_email", "send_telegram", "ask_back", "add_stop", "trip_status", "set_mode", "set_voice", "suit_up", "web_search", "quote_line", "remind_before_stop", "what_i_remember", "forget_memory", "save_pickup", "song_memory", "order_groceries", "place_grocery_order", "order_food", "place_food_order"}
     assert all(t["type"] == "function" and "parameters" in t["function"] for t in TOOLS)
 
 
@@ -285,6 +288,23 @@ async def test_each_place_says_what_kind_it_is_so_a_business_matching_the_words_
     assert out.result["places"][0]["kind"] == "gym"
 
 
+async def test_an_outing_is_never_a_cafe_or_a_motel_that_matched_the_words():
+    # "thrilling places" offered "Thrilling 22", a cafe, and "haunted places" a motel, on a real drive (2026-11-09)
+    nav = StubNavigator()
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        return [(Place("c", "Thrilling 22", (0, 0), 4.9, None, types=("cafe", "food")), 1.0),
+                (Place("m", "Motel Banyan", (0, 0), 4.3, None, types=("motel", "lodging")), 2.0),
+                (Place("f", "Morni Fort", (0, 0), 4.4, None, types=("historical_landmark", "tourist_attraction")), 3.0)]
+    nav.find_near = find_near
+    toolbox, _ = box(nav)
+    for asked in ("thrilling places", "haunted places", "ghumne ki jagah"):
+        out = await toolbox.run(call("search", what=asked))
+        assert [p["name"] for p in out.result["places"]] == ["Morni Fort"], asked
+    out = await toolbox.run(call("search", what="cafe"))                    # asked for one: it stays
+    assert "Thrilling 22" in [p["name"] for p in out.result["places"]]
+
+
 async def test_the_town_the_car_is_already_in_is_not_a_destination():
     # told the car is near Thanesar, Evon filled destination="Thanesar" for "petrol pump paas mein?" and
     # "Kurukshetra mein shaant jagah" -- a route to where you already are
@@ -350,6 +370,10 @@ async def test_swiggy_is_left_out_on_the_road_and_for_things_that_are_not_food()
     ("kurukshetra university jaana hai, kuch khaane ko", "kurukshetra university"),
     ("Mysuru chalo", "Mysuru"),
     ("ghar ja raha hoon", None), ("bhook lagi hai", None), ("aage chalo", None), ("washroom jaana hai", None),
+    # a kind of place, not a place: "thrilling places lekar" was routed to a homestay (2026-11-09)
+    ("mujhe thrilling places lekar chalo", None), ("kahin ghumne le chalo", None),
+    ("koi achhi jagah le chalo", None), ("adventure wali jagah chalna hai", None),
+    ("mujhe starbucks le chalo", "starbucks"), ("Lalbagh lekar chalo", "Lalbagh"),
 ])
 def test_where_they_said_they_are_going(text, place):
     from sam.tools import going_to
@@ -512,3 +536,264 @@ async def test_a_search_puts_what_it_found_on_the_car_screen():
     assert out.show.title == "cafe"
     assert [(c.name, c.rating, c.area, c.km) for c in out.show.places] == [
         ("Blue Tokai", 4.5, "Blue Tokai, Haryana", 1.2), ("Big Chill", 4.4, "Big Chill, Haryana", 2.0)]
+
+
+@pytest.mark.parametrize("minutes,hi,en", [
+    (45, "45 minute", "45 minutes"), (60, "1 घंटा", "1 hour"), (325, "5 घंटे 25 minute", "5 h 25 min"),
+    (120, "2 घंटे", "2 hours"),
+])
+def test_a_long_drive_is_said_in_hours(minutes, hi, en):
+    # "325 km, लगभग 325 minute" on a real drive to Vrindavan (2026-11-09)
+    from sam.tools import trip_time
+    assert trip_time(minutes) == (hi, en)
+
+
+async def test_googles_daily_limit_is_said_as_that_not_as_a_place_that_doesnt_exist():
+    # every route was "destination_not_found" once Google's daily quota ran out (429), 2026-11-10
+    import httpx
+    nav = StubNavigator()
+
+    async def start(destination):
+        raise httpx.HTTPStatusError("429", request=httpx.Request("POST", "https://routes.googleapis.com"),
+                                    response=httpx.Response(429))
+    nav.start = start
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("start_navigation", destination="Vrindavan"))
+    assert out.result["error"] == "maps_busy"
+
+
+async def test_an_outing_keeps_sights_ahead_of_shops():
+    # "thrilling places" became "places to visit" and a print shop came back with the sights (2026-11-10)
+    nav, asked = StubNavigator(), []
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        asked.append(query)
+        return [(Place("p", "SR Kotla Prints", (0, 0), 4.5, None, types=("store", "point_of_interest")), 2.6),
+                (Place("q", "Purana Qila", (0, 0), 4.4, None, types=("historical_landmark", "tourist_attraction")), 1.4),
+                (Place("k", "Adventure Island", (0, 0), 4.2, None, types=("amusement_park",)), 9.0)]
+    nav.find_near = find_near
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("search", what="places to visit"))
+    # the print shop goes; which sight suits the moment (a fort at 3 am, a park by day) is Evon's to choose
+    assert [p["name"] for p in out.result["places"]] == ["Purana Qila", "Adventure Island"]
+
+
+async def test_a_place_under_a_kilometre_is_given_in_metres():
+    # "India Gate 0 km" for a place 50 m away (2026-11-10)
+    nav = StubNavigator()
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        return [(Place("g", "India Gate", (0, 0), 4.6, None, types=("tourist_attraction",)), 0.05)]
+    nav.find_near = find_near
+    toolbox, _ = box(nav)
+    place = (await toolbox.run(call("search", what="india gate"))).result["places"][0]
+    assert place.get("metres_away") == 50 and "km_away" not in place
+
+
+async def test_what_is_open_now_comes_first_and_closed_places_are_marked():
+    # at 3 am a closed theme park led the answer for "thrilling" (2026-11-10): the hour decides what's on offer
+    nav = StubNavigator()
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        return [(Place("a", "Adventure Island", (0, 0), 4.2, False, types=("amusement_park",)), 1.0),
+                (Place("m", "Malcha Mahal", (0, 0), 4.1, None, types=("historical_landmark",)), 5.8),
+                (Place("k", "Khooni Darwaza", (0, 0), 4.0, True, types=("historical_landmark",)), 2.3)]
+    nav.find_near = find_near
+    toolbox, _ = box(nav)
+    out = await toolbox.run(call("search", what="thrilling"))
+    assert [p["name"] for p in out.result["places"]] == ["Khooni Darwaza", "Malcha Mahal", "Adventure Island"]
+    assert "closed" in out.result["choose"].lower()
+
+
+class IdeasLlm:
+    """Answers the "which places do these results name" question; records it."""
+    def __init__(self, reply):
+        self.reply, self.asked = reply, []
+
+    async def stream(self, messages, tools, tool_choice=None):
+        from sam.adapters.base import LlmEvent
+        self.asked.append(messages[-1]["content"])
+        yield LlmEvent(text=self.reply)
+
+
+class Web:
+    def __init__(self):
+        self.queries = []
+
+    async def search(self, query):
+        self.queries.append(query)
+        return {"results": [{"title": "Haunted places in Delhi to visit at night",
+                             "snippet": "Malcha Mahal, an abandoned hunting lodge in the Ridge forest; Khooni Darwaza."}]}
+
+
+async def test_a_mood_asks_the_web_for_ideas_then_finds_them_on_maps():
+    # Maps matched "thrilling" in names (a cafe); the web knows Malcha Mahal is haunted (2026-11-10)
+    from datetime import datetime
+    nav, web = StubNavigator(), Web()
+    nav.position = (28.6129, 77.2295)
+    malcha = Place("m", "Malcha Mahal", (28.59, 77.17), 4.1, None, types=("historical_landmark",))
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        if "malcha" in query.lower():
+            return [(malcha, 5.8)]
+        return [(Place("a", "Adventure Island", (0, 0), 4.2, False, types=("amusement_park",)), 14.5)]
+    nav.find_near = find_near
+    llm = IdeasLlm("Malcha Mahal | abandoned, haunted hunting lodge in the forest\nSome Place Not On Maps | x")
+    toolbox = ToolBox(nav, web, llm=llm, now=lambda: datetime(2026, 11, 10, 3, 0))
+    out = await toolbox.run(call("search", what="thrilling places"))
+    assert "delhi" in web.queries[0].lower() and "night" in web.queries[0].lower()
+    first = out.result["places"][0]
+    assert first["name"] == "Malcha Mahal" and "haunted" in first["known_for"]
+    assert "Adventure Island" in [p["name"] for p in out.result["places"]]
+
+
+async def test_an_errand_never_asks_the_web():
+    nav, web = StubNavigator(), Web()
+    nav.position = (28.6129, 77.2295)
+    toolbox = ToolBox(nav, web, llm=IdeasLlm("x | y"))
+    await toolbox.run(call("search", what="petrol pump"))
+    await toolbox.run(call("search", what="hotel"))
+    assert web.queries == []
+
+
+async def test_ideas_for_another_town_say_where_they_are_not_how_far_from_its_centre():
+    # "tourist spots in Delhi" read "Khooni Darwaza 0.2 km away": 0.2 km from the town's centre, not the car (2026-11-10)
+    from datetime import datetime
+    nav, web = StubNavigator(), Web()
+    nav.position = (29.97, 76.88)
+    malcha = Place("m", "Malcha Mahal", (28.59, 77.17), 4.1, None, "Ridge forest, New Delhi",
+                   types=("historical_landmark",))
+
+    async def find_near(query, radius_km=60, limit=8, center=None):
+        return [(malcha, 0.4)] if "malcha" in query.lower() else []
+    nav.find_near = find_near
+    toolbox = ToolBox(nav, web, llm=IdeasLlm("Malcha Mahal | haunted lodge"), now=lambda: datetime(2026, 11, 10, 18, 0))
+
+    async def locate(name):
+        return (28.61, 77.21)
+    toolbox._locate = locate
+    out = await toolbox.run(call("search", what="haunted places", in_town="Delhi"))
+    place = out.result["places"][0]
+    assert place["name"] == "Malcha Mahal" and "km_away" not in place and "metres_away" not in place
+    assert place["area"] == "Ridge forest, New Delhi"
+
+
+async def test_song_memory_answers_which_song_played_where_and_offers_the_way_back(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), at=(30.45, 78.07),
+                 town="Mussoorie", place="Kempty Falls", stopped=True)
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u",
+                 now=lambda: datetime(2026, 11, 10, 9, 0))
+    out = await tb.run(call("song_memory", place="Kempty Falls", when="yesterday"))
+    song = out.result["songs"][0]
+    assert song["title"] == "Roobaroo" and song["artist"] == "A.R. Rahman" and song["when"] == "yesterday evening"
+    assert song["destination"] == "Kempty Falls, Mussoorie"
+    out = await tb.run(call("song_memory", song="roobaroo"))
+    assert out.result["songs"][0]["destination"] == "Kempty Falls, Mussoorie"
+    assert (await tb.run(call("song_memory", song="Tum Hi Ho"))).result == {"songs": [], "note": SONG_NONE}
+    assert tb.harmless(call("song_memory", song="x"))
+
+
+async def test_song_memory_without_a_song_log_says_so():
+    tb = ToolBox(StubNavigator())
+    assert (await tb.run(call("song_memory", song="x"))).result == {"error": "song_memory_unavailable"}
+
+
+async def test_forgetting_everything_also_forgets_the_songs_and_where_they_played(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), at=(30.45, 78.07))
+    taste.record("v", "Kesariya", "Arijit Singh", "t2", datetime(2026, 11, 9, 17, 40))
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u")
+    await tb.run(call("forget_memory", everything=True))
+    assert taste.plays("u") == [] and len(taste.plays("v")) == 1
+
+
+async def test_a_place_given_as_the_song_still_finds_what_played_there(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)    # Evon passed song="Lodhi" for "kal Lodhi Garden mein kaunsa gaana tha" (2026-11-10 eval)
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), at=(28.59, 77.22),
+                 town="New Delhi", place="Lodhi Garden")
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u", now=lambda: datetime(2026, 11, 10, 9, 0))
+    out = await tb.run(call("song_memory", song="Lodhi"))
+    assert out.result["songs"][0]["title"] == "Roobaroo"
+
+
+def test_a_place_row_tells_reviews_and_price_when_known():
+    rich = Place("h1", "Hotel Saffron", (29.96, 76.88), 4.5, True, reviews=2310, price="moderate")
+    row = ToolBox._place(rich, km_away=3.2)
+    assert row["reviews"] == 2310 and row["price"] == "moderate"
+    assert "reviews" not in ToolBox._place(PUMP, km_away=3.2) and "price" not in ToolBox._place(PUMP, km_away=3.2)
+
+
+async def test_asking_to_play_a_remembered_song_plays_it(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)    # Evon named the song from the fort but didn't play it (2026-11-10 eval)
+    taste.record("u", "Phir Se Ud Chala", "Mohit Chauhan", "t1", datetime(2026, 11, 9, 15, 30), place="Red Fort")
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u", now=lambda: datetime(2026, 11, 10, 9, 0))
+    tb.said_text = "ab woh gaana chalao jo kal fort pe chala tha"
+    out = await tb.run(call("song_memory", song="fort"))
+    assert out.phone.action == "play" and out.phone.query == "Phir Se Ud Chala Mohit Chauhan"
+    assert out.result["playing"] == "Phir Se Ud Chala"
+    tb.said_text = "kal fort pe kaunsa gaana chala tha"
+    assert (await tb.run(call("song_memory", song="fort"))).phone is None    # only asked which: just said
+
+
+async def test_mail_in_their_words_is_an_email_even_when_evon_picks_whatsapp():
+    tb = ToolBox(StubNavigator())    # "jo best hai wo mujhe mail kar do" went to WhatsApp once in two (2026-11-10)
+    tb.said_text = "jo best hai wo mujhe mail kar do"
+    out = await tb.run(call("send_whatsapp", to="me", text="Best hotel near Banke Bihari"))
+    assert out.phone.action == "email"
+    tb.said_text = "whatsapp kar do"
+    assert (await tb.run(call("send_whatsapp", to="me", text="hi"))).phone.action != "email"
+
+
+async def test_a_song_name_they_never_said_is_ignored_and_the_place_they_said_picks_it(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)    # Evon asked for song="Roobaroo" on "woh gaana chalao jo kal fort pe chala tha" (2026-11-10)
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), place="Lodhi Garden")
+    taste.record("u", "Phir Se Ud Chala", "Mohit Chauhan", "t1", datetime(2026, 11, 9, 15, 30), place="Red Fort")
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u", now=lambda: datetime(2026, 11, 10, 9, 0))
+    tb.said_text = "ab woh gaana chalao jo kal fort pe chala tha"
+    out = await tb.run(call("song_memory", song="Roobaroo", when="yesterday"))
+    assert out.result["playing"] == "Phir Se Ud Chala"
+
+
+async def test_an_email_naming_a_found_place_carries_its_maps_link():
+    nav = StubNavigator()
+    tb = ToolBox(nav)
+    tb.said_text = "jo best hai wo mujhe mail kar do"
+    out = await tb.run(call("send_email", to="me", subject="Best pump", text="HP Pump 4.2, on your way"))
+    assert "maps" in out.phone.text.casefold() and PUMP.id in out.phone.text
+
+
+async def test_filler_words_evon_passes_as_the_song_still_find_the_one_from_that_place(tmp_path):
+    from datetime import datetime
+    from sam.taste import Taste
+    taste = Taste(tmp_path)    # song="gaana", song="kal fort pe" (2026-11-10 eval)
+    taste.record("u", "Kesariya", "Arijit Singh", "t1", datetime(2026, 11, 9, 16, 10), town="New Delhi")
+    taste.record("u", "Roobaroo", "A.R. Rahman", "t1", datetime(2026, 11, 9, 17, 40), place="Lodhi Garden", town="New Delhi")
+    taste.record("u", "Phir Se Ud Chala", "Mohit Chauhan", "t1", datetime(2026, 11, 9, 15, 30), place="Red Fort")
+    tb = ToolBox(StubNavigator(), taste=taste, user=lambda: "u", now=lambda: datetime(2026, 11, 10, 9, 0))
+    tb.said_text = "yaar kal jo hum Lodhi Garden gaye the na, wahan ek gaana chal raha tha, kaunsa tha woh?"
+    out = await tb.run(call("song_memory", song="gaana", place="Lodhi Garden"))
+    assert [s["title"] for s in out.result["songs"]] == ["Roobaroo"]
+    tb.said_text = "ab woh gaana chalao jo kal fort pe chala tha jab hum ghoomne gaye the"
+    assert (await tb.run(call("song_memory", song="kal fort pe"))).result["playing"] == "Phir Se Ud Chala"
+    tb.said_text = "take me to the place where we played roobaroo yesterday"
+    assert (await tb.run(call("song_memory", song="Roobaroo", when="yesterday"))).result["songs"][0]["title"] == "Roobaroo"
+
+
+async def test_suit_up_only_when_they_said_it():
+    tb, _ = box(StubNavigator())    # "haan wahi! wahan wapas le chalo" got a mission briefing, not the way back (2026-11-10)
+    tb.said_text = "haan wahi! wahan wapas le chalo"
+    out = await tb.run(call("suit_up"))
+    assert out.result["error"] == "not_asked" and "start_navigation" in out.result["note"] and out.mode is None
+    tb.said_text = "suit up sam"
+    assert (await tb.run(call("suit_up"))).mode is not None

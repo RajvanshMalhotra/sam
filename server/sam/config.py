@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     eou_model_dir: str = ""  # the fine-tuned end-of-turn model (model.onnx, tokenizer.json); empty → the word rule only
     open_model_dir: str = ""  # open-request classifiers, comma-separated dirs (model.onnx, tokenizer.json); empty → Evon decides when to ask
     swiggy_token_path: str = "var/swiggy_token.json"  # from scripts/swiggy_login.py; missing → food search uses Maps
+    zomato_token_path: str = "var/zomato_token.json"  # from scripts/swiggy_login.py --zomato; missing → no food orders
     firecrawl_api_key: str = ""  # web search; empty → Sam says search is unavailable
     # WhatsApp to the driver's own number, sent by the server (sam/whatsapp.py): "twilio" or "meta"; "phone" = the
     # phone opens it in its own WhatsApp for one tap on Send (messages for other people always go that way).
@@ -57,3 +58,7 @@ class Settings(BaseSettings):
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""
     whatsapp_to: str = ""        # the driver's number with country code, e.g. 9198xxxxxxxx
+    # Telegram to the driver's own chat, from Sam's bot (sam/telegram.py): the token from @BotFather, and the chat id
+    # that `python -m sam.telegram` prints once they've sent the bot /start
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""

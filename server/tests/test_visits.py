@@ -1,5 +1,5 @@
 from sam.google_places import Place
-from sam.visits import VisitWatch
+from sam.visits import VisitWatch, place_near
 
 DHABA = Place("d1", "Suraj Dhaba", (28.70, 77.10), 3.7, True)
 PUMP = Place("p1", "HP Pump", (28.80, 77.10), 4.2, True)
@@ -57,3 +57,9 @@ def test_the_same_place_is_visited_once_per_trip():
     assert w.update(AT_DHABA, 40, [DHABA]) == ("left", DHABA)
     clock.t = 200; w.update(AT_DHABA, 0, [DHABA]); clock.t = 400
     assert w.update(AT_DHABA, 0, [DHABA]) is None
+
+
+def test_the_place_the_car_is_at_is_the_nearest_one_sam_found_within_a_car_park():
+    assert place_near(AT_DHABA, [PUMP, DHABA]) == DHABA
+    assert place_near(ELSEWHERE, [PUMP, DHABA]) is None
+    assert place_near(AT_DHABA, []) is None

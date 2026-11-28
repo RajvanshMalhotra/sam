@@ -75,3 +75,9 @@ def test_trip_log_is_off_without_a_key_and_on_with_one(tmp_path):
     assert triplog_from(Settings(_env_file=None)) is None
     log = triplog_from(Settings(_env_file=None, triplog_key="ab" * 32, triplog_dir=str(tmp_path / "t")))
     assert isinstance(log, TripLog) and (tmp_path / "t").exists()
+
+
+def test_a_phone_action_is_a_trip_event():
+    # every call and song failed to log, "not a trip event: phone_action", since 2026-10-16
+    from sam.triplog import EVENTS
+    assert "phone_action" in EVENTS

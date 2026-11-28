@@ -4,6 +4,8 @@ rules any reply must keep: answer, invent nothing, no "let me check", the user's
 
     cd server && uv run python evals/convo.py <label> [runs per conversation] [conversation ids...]
 Env: THINK=<tokens> turns thinking on, capped at that many thinking tokens; EARLY=1 starts guessed lookups early; MEM=0 runs without memory; OUT=<file.jsonl>.
+     REAL_MAPS=1 uses Google's real Routes and Places (each search is a paid call: run few); WA=1 records WhatsApp
+     messages as the Twilio path sends them, instead of the phone's tap-to-send.
 Needs the HPC services: vLLM (Evon), Laya hint, embeddings (for memory)."""
 import asyncio
 import difflib
@@ -32,10 +34,12 @@ from sam.navigator import Navigator                       # noqa: E402
 from sam.openreq import OpenRequest                       # noqa: E402
 from sam.session import Session                           # noqa: E402
 from sam.shopping import ShoppingLists                    # noqa: E402
+from sam.taste import Taste                                # noqa: E402
+from sam.instamart import Instamart                        # noqa: E402
 from sam.store import MemoryTripStore                     # noqa: E402
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW        # noqa: E402
 from scenarios import CONVERSATIONS, C, T                 # noqa: E402
-from world import PLACES, WorldPlaces, WorldRoutes, WorldWeb, town_point   # noqa: E402
+from world import PLACES, WorldInstamart, WorldPlaces, WorldRoutes, WorldWeb, town_point   # noqa: E402
 
 THINK = int(os.environ.get("THINK", 0))            # thinking on, with at most this many thinking tokens
 # well-known names that are not in the world: saying one means it was made up
@@ -151,13 +155,29 @@ async def run_conversation(conv: C, http: httpx.AsyncClient, settings: Settings,
         memory = memory_from(settings.model_copy(update={"memory_enabled": True, "memory_path": memdir}))
     else:
         memory = NoMemory()
-    places, routes, web = WorldPlaces(), WorldRoutes(), WorldWeb()
+    places, routes, web = WorldPlaces(now=sim.now), WorldRoutes(), WorldWeb()   # opening hours follow its clock
+    if os.environ.get("REAL_MAPS") == "1":
+        from sam.google_places import PlacesClient
+        from sam.google_routes import RoutesClient
+        places, routes = PlacesClient(http, settings.google_maps_api_key), RoutesClient(http, settings.google_maps_api_key)
+    taste = Taste(Path(tempfile.mkdtemp(prefix="sam-taste-")))
+    for title, artist, when, place, town, at in conv.songs:     # earlier drives' songs, with where they played
+        taste.record(f"eval-{conv.id}", title, artist, "earlier", when, at=at, town=town, place=place)
+    whatsapp = None
+    if os.environ.get("WA") == "1":
+        class RecordedWhatsApp:   # the server's own send, as through Twilio, but kept here
+            async def send(self, text):
+                print(f"  [whatsapp to me]\n{text}\n", flush=True)
+        whatsapp = RecordedWhatsApp()
     session = Session(send_text, send_bytes, stt=FakeStt(), llm=llm, tts=FakeTts(), store=MemoryTripStore(),
                       navigator=Navigator(routes, places, settings.corridor_km, clock=sim.clock), clock=sim.clock,
                       now=sim.now, search=web, memory=memory, food=None, turn_timeout=90 if THINK else 15,
                       hint=ToolHint(http, settings.laya_url) if settings.laya_url else None, open_request=open_req,
                       turn_llm=turn_llm, early_lookups=os.environ.get("EARLY") == "1",
-                      shopping=ShoppingLists(Path(tempfile.mkdtemp(prefix="sam-shopping-"))))
+                      shopping=ShoppingLists(Path(tempfile.mkdtemp(prefix="sam-shopping-"))), whatsapp=whatsapp,
+                      taste=taste)
+    if conv.instamart:
+        session._tools._groceries = Instamart(WorldInstamart())
     turn_calls: list[tuple[str, dict, dict]] = []
     real_run = session._tools.run
 

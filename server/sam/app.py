@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import base64
 
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from sam.adapters.base import LlmAdapter, SttAdapter, TtsAdapter
@@ -21,11 +21,12 @@ from sam.adapters.openai_compat import OpenAICompatLlm
 from sam.config import Settings
 from sam.google_places import PlacesClient
 from sam.memory import Mem0Memory, Memory, NoMemory
-from sam.google_routes import RoutesClient
+from sam.google_routes import RouteNotFound, RoutesClient
 from sam.navigator import Navigator
 from sam.session import Session
 from sam.store import MemoryTripStore, PgTripStore, TripStore
 from sam.swiggy import SwiggyAuth, SwiggyFood
+from sam.zomato import TOKEN_URL as ZOMATO_TOKEN_URL, Zomato
 from sam.endpointing import TurnEnd
 from sam.openreq import OpenRequest
 from sam.hint import ToolHint
@@ -35,6 +36,7 @@ from sam.shopping import ShoppingLists
 from sam.voices import CONSENT_LINE, CONSENT_LINE_F, MAX_SAMPLE_S, MIN_SAMPLE_S, RELATIONS, Voice, VoiceStore, consent_heard
 from sam.weather import Weather
 from sam.web_search import WebSearch
+from sam.telegram import Telegram
 from sam.whatsapp import TwilioWhatsApp, WhatsApp
 from sam.pickups import Pickups
 from sam.taste import Taste
@@ -68,6 +70,7 @@ class Deps:
     memory: Memory = field(default_factory=NoMemory)
     triplog: TripLog | None = None
     food: SwiggyFood | None = None
+    meals: Zomato | None = None
     wake: PersonalWake | None = None
     turn_end: TurnEnd | None = None
     open_request: OpenRequest | None = None
@@ -77,6 +80,7 @@ class Deps:
     turn_llm: LlmAdapter | None = None   # the thinking one, for turns; None = llm
     early_lookups: bool = False
     whatsapp: WhatsApp | TwilioWhatsApp | None = None
+    telegram: Telegram | None = None
     voices: VoiceStore | None = None
     cloner: GnaniCloner | None = None
     weather: Weather | None = None
@@ -86,6 +90,13 @@ class Deps:
     guardian_scale: float = 1.0
 
 
+def _latlng(s: str) -> tuple[float, float]:
+    lat, lng = (float(x) for x in s.split(","))
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise ValueError(s)
+    return lat, lng
+
+
 def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | TwilioWhatsApp | None:
     """The server's own WhatsApp sender, or None: then the phone writes the message in its WhatsApp."""
     s = settings
@@ -93,6 +104,13 @@ def whatsapp_from(settings: Settings, http: httpx.AsyncClient) -> WhatsApp | Twi
         return TwilioWhatsApp(http, s.twilio_account_sid, s.twilio_auth_token, s.whatsapp_to, s.twilio_whatsapp_from)
     if s.whatsapp_provider == "meta" and s.whatsapp_token and s.whatsapp_phone_number_id and s.whatsapp_to:
         return WhatsApp(http, s.whatsapp_token, s.whatsapp_phone_number_id, s.whatsapp_to)
+    return None
+
+
+def telegram_from(settings: Settings, http: httpx.AsyncClient) -> Telegram | None:
+    """Sam's Telegram bot, writing to the driver's chat, or None until both are set."""
+    if settings.telegram_bot_token and settings.telegram_chat_id:
+        return Telegram(http, settings.telegram_bot_token, settings.telegram_chat_id)
     return None
 
 
@@ -166,6 +184,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 memory=memory_from(settings),
                 triplog=triplog_from(settings),
                 food=SwiggyFood(http, SwiggyAuth(http, Path(settings.swiggy_token_path))),
+                meals=Zomato(SwiggyFood(http, SwiggyAuth(http, Path(settings.zomato_token_path), ZOMATO_TOKEN_URL, form=True))),
                 wake=wake_from(settings),
                 turn_end=TurnEnd(Path(settings.eou_model_dir) if settings.eou_model_dir else None),
                 open_request=OpenRequest(settings.open_model_dir or None),
@@ -174,7 +193,7 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
                 access_token=settings.access_token,
                 turn_llm=turn_llm,
                 early_lookups=settings.early_lookups,
-                whatsapp=whatsapp_from(settings, http),
+                whatsapp=whatsapp_from(settings, http), telegram=telegram_from(settings, http),
                 voices=VoiceStore(Path(settings.voices_dir)) if cloner else None,
                 cloner=cloner,
                 weather=Weather(http),
@@ -350,6 +369,33 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             raise HTTPException(404)
         return Response(status_code=204)
 
+    @app.get("/route")
+    async def route(request: Request, start: str, end: str, via: list[str] = Query(default=[])) -> dict:
+        """The drive for the map on Sam's own screen, turn by turn: one Routes call per destination (and per
+        re-route), so the driver never leaves Sam's screen for Google Maps. Points are "lat,lng"."""
+        d: Deps = request.app.state.deps
+        if not secrets.compare_digest(request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
+                                      d.access_token):
+            raise HTTPException(401)
+        if d.routes is None:
+            raise HTTPException(503, "routes are not set up on this server")
+        try:
+            a, b = _latlng(start), _latlng(end)
+            stops = [_latlng(v) for v in via][:8]
+        except ValueError:
+            raise HTTPException(400, "points are lat,lng")
+        try:
+            r = await d.routes.compute(a, b, "", via=stops, steps=True)
+        except RouteNotFound:
+            raise HTTPException(404, "no driving route")
+        except httpx.HTTPError as e:
+            log.warning("route failed: %s", e.__class__.__name__)
+            raise HTTPException(502, "Google couldn't route that just now")
+        return {"distance_m": r.distance_m, "duration_s": r.duration_s,
+                "points": [[round(p[0], 6), round(p[1], 6)] for p in r.points],
+                "steps": [{"lat": s.start[0], "lng": s.start[1], "distance_m": s.distance_m, "maneuver": s.maneuver,
+                           "instruction": s.instruction} for s in r.steps]}
+
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         d: Deps = websocket.app.state.deps
@@ -367,9 +413,9 @@ def create_app(deps: Deps | None = None, settings: Settings | None = None) -> Fa
             websocket.send_text, websocket.send_bytes,
             stt=d.stt, llm=d.llm, tts=d.tts, store=d.store,
             navigator=Navigator(d.routes, d.places, d.corridor_km), search=d.search, memory=d.memory, triplog=d.triplog,
-            food=d.food, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
+            food=d.food, meals=d.meals, turn_end=d.turn_end, hint=d.hint, open_request=d.open_request, turn_llm=d.turn_llm,
             turn_timeout=25.0 if d.turn_llm else 15.0,   # thinking: 2 turns in 198 took over 15 s under load
-            early_lookups=d.early_lookups, whatsapp=d.whatsapp, voices=d.voices, cloner=d.cloner, weather=d.weather,
+            early_lookups=d.early_lookups, whatsapp=d.whatsapp, telegram=d.telegram, voices=d.voices, cloner=d.cloner, weather=d.weather,
             shopping=d.shopping, taste=d.taste, pickups=d.pickups, guardian_scale=d.guardian_scale,
         )
         try:

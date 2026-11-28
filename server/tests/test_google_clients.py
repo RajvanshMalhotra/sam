@@ -87,3 +87,59 @@ async def test_a_wide_search_keeps_the_circle_google_accepts():
     async with httpx.AsyncClient() as http:
         await PlacesClient(http, "KEY").search_near("lake", (29.97, 76.88), radius_m=150_000)
     assert json.loads(call.calls.last.request.content)["locationBias"]["circle"]["radius"] == 50_000
+
+
+@respx.mock
+async def test_a_route_with_turns_asks_for_steps_and_keeps_them_in_order():
+    route = respx.post(ROUTES_URL).mock(return_value=httpx.Response(200, json={"routes": [{
+        "distanceMeters": 1200, "duration": "240s",
+        "polyline": {"encodedPolyline": encode_polyline(ROUTE_PTS)},
+        "legs": [
+            {"endLocation": {"latLng": {"latitude": 12.80, "longitude": 77.40}}, "steps": [
+                {"distanceMeters": 300, "startLocation": {"latLng": {"latitude": 12.97, "longitude": 77.59}},
+                 "navigationInstruction": {"maneuver": "DEPART", "instructions": "Head north"}},
+                {"distanceMeters": 500, "startLocation": {"latLng": {"latitude": 12.90, "longitude": 77.50}},
+                 "navigationInstruction": {"maneuver": "TURN_LEFT", "instructions": "Turn left onto MG Road"}}]},
+            {"endLocation": {"latLng": {"latitude": 12.30, "longitude": 76.64}}, "steps": [
+                {"distanceMeters": 400, "startLocation": {"latLng": {"latitude": 12.80, "longitude": 77.40}}}]},
+        ],
+    }]}))
+    async with httpx.AsyncClient() as http:
+        result = await RoutesClient(http, "KEY").compute((12.97, 77.59), (12.30, 76.64), "", via=[(12.80, 77.40)],
+                                                         steps=True)
+    sent = route.calls.last.request
+    assert "routes.legs.steps.navigationInstruction" in sent.headers["X-Goog-FieldMask"]
+    assert json.loads(sent.content)["intermediates"] == [{"location": {"latLng": {"latitude": 12.80, "longitude": 77.40}}}]
+    assert [(s.maneuver, s.distance_m) for s in result.steps] == [("DEPART", 300), ("TURN_LEFT", 500), ("STRAIGHT", 400)]
+    assert result.steps[1].instruction == "Turn left onto MG Road"
+    assert result.steps[1].start == (12.90, 77.50)
+
+
+@respx.mock
+async def test_a_plain_route_does_not_pay_for_steps():
+    route = respx.post(ROUTES_URL).mock(return_value=httpx.Response(200, json={"routes": [{
+        "distanceMeters": 1, "duration": "1s", "polyline": {"encodedPolyline": encode_polyline(ROUTE_PTS)},
+        "legs": [{"endLocation": {"latLng": {"latitude": 12.30, "longitude": 76.64}}}]}]}))
+    async with httpx.AsyncClient() as http:
+        result = await RoutesClient(http, "KEY").compute((12.97, 77.59), (12.30, 76.64), "x")
+    assert "steps" not in route.calls.last.request.headers["X-Goog-FieldMask"]
+    assert "intermediates" not in json.loads(route.calls.last.request.content)
+    assert result.steps == ()
+
+
+@respx.mock
+async def test_places_carry_how_many_reviewed_and_the_price_level_to_compare_hotels():
+    hotels = {"places": [
+        {"id": "h1", "displayName": {"text": "Hotel Saffron"}, "location": {"latitude": 29.96, "longitude": 76.88},
+         "rating": 4.5, "userRatingCount": 2310, "priceLevel": "PRICE_LEVEL_MODERATE"},
+        {"id": "h2", "displayName": {"text": "Noor Mahal"}, "location": {"latitude": 29.7, "longitude": 76.9},
+         "rating": 4.7, "userRatingCount": 9800, "priceLevel": "PRICE_LEVEL_VERY_EXPENSIVE"},
+        {"id": "h3", "displayName": {"text": "Guest House"}, "location": {"latitude": 29.9, "longitude": 76.8}},
+    ]}
+    call = respx.post(PLACES_URL).mock(return_value=httpx.Response(200, json=hotels))
+    async with httpx.AsyncClient() as http:
+        found = await PlacesClient(http, "KEY").search_along("hotel", ROUTE_PTS, limit=5)
+    mask = call.calls.last.request.headers["X-Goog-FieldMask"]
+    assert "places.userRatingCount" in mask and "places.priceLevel" in mask
+    assert (found[0].reviews, found[0].price) == (2310, "moderate")
+    assert found[1].price == "very expensive" and (found[2].reviews, found[2].price) == (None, None)

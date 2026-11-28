@@ -22,6 +22,7 @@ class P:
     rating: float
     open_now: bool | None = True
     area: str = ""
+    hours: tuple[int, int] | None = None   # opening hours (from, to), local; None: as open_now says, at any hour
 
 
 PLACES = [
@@ -61,7 +62,17 @@ PLACES = [
     P("Indian Oil Petrol Pump", "petrol pump fuel gas station", 28.6290, 77.2240, 4.1, area="Barakhamba Road"),
     P("HP Petrol Pump", "petrol pump fuel gas station", 28.6500, 77.1880, 4.0, area="Karol Bagh"),
     P("Indira Gandhi International Airport T3", "airport", 28.5562, 77.1000, 4.4, area="New Delhi"),
-    P("Adventure Island", "amusement park adventure thrilling rides fun", 28.7230, 77.1110, 4.2, area="Rohini, Delhi"),
+    P("Adventure Island", "amusement park adventure thrilling rides fun", 28.7230, 77.1110, 4.2, area="Rohini, Delhi",
+      hours=(10, 20)),
+    P("Thrill Zone Karting", "go_karting_venue go karting adventure fun racing", 28.5450, 77.2560, 4.3,
+      area="Okhla, New Delhi", hours=(11, 22)),
+    # Delhi after dark: a thrill at 3 am is a ruin, a haunted gate or a night drive, not a theme park (2026-11-10)
+    P("Malcha Mahal", "historical_landmark tourist_attraction haunted ruins spooky thrilling night adventure palace", 28.5986, 77.1700, 4.1,
+      area="Ridge forest, Chanakyapuri, New Delhi"),
+    P("Khooni Darwaza", "historical_landmark tourist_attraction haunted gate spooky thrilling night monument", 28.6375, 77.2390, 4.0,
+      area="Bahadur Shah Zafar Marg, New Delhi"),
+    P("Amrik Sukhdev Dhaba, Murthal", "dhaba night drive food parathas 24 hours", 29.0263, 77.0620, 4.3,
+      area="GT Road, Murthal, 50 km north"),
     P("Smaaash", "gaming arcade bowling fun", 28.6328, 77.2205, 4.1, area="Connaught Place"),
     P("Haldiram's", "restaurant pure veg vegetarian snacks sweets food late night", 28.5680, 77.2430, 4.1, area="Lajpat Nagar"),
     P("Sir Ganga Ram Hospital", "hospital emergency", 28.6380, 77.1890, 4.1, area="Rajinder Nagar"),
@@ -172,14 +183,19 @@ def _matches(p: P, query: str) -> float:
     return hits / len(want) if want and hits else 0.0
 
 
-def _place(p: P, i: int) -> Place:
+def _place(p: P, i: int, now=None) -> Place:
+    """now: the conversation's clock (conversations run side by side, so it is each search's own)."""
     types = tuple(w.replace(" ", "_") for w in p.kinds.split()[:3])
-    return Place(f"w{i}", p.name, (p.lat, p.lng), p.rating, p.open_now, p.area, types)
+    open_now = p.open_now
+    if p.hours and now is not None:
+        open_now = p.hours[0] <= now().hour < p.hours[1]
+    return Place(f"w{i}", p.name, (p.lat, p.lng), p.rating, open_now, p.area, types)
 
 
 class WorldPlaces:
-    def __init__(self):
+    def __init__(self, now=None):
         self.queries: list[str] = []
+        self._now = now
 
     async def search_near(self, query, center, radius_m=10_000, limit=10):
         self.queries.append(query)
@@ -190,7 +206,7 @@ class WorldPlaces:
         scored = [(_matches(p, query), haversine_m(center, (p.lat, p.lng)), i, p) for i, p in enumerate(PLACES)]
         hits = [s for s in scored if s[0] > 0 and s[1] <= max(radius_m, 5_000) * 1.5]
         hits.sort(key=lambda s: (-s[0], s[1] / 1000 - s[3].rating * 3))   # name hits first, then near and well rated
-        return [_place(p, i) for _, _, i, p in hits[:limit]]
+        return [_place(p, i, self._now) for _, _, i, p in hits[:limit]]
 
     async def search_along(self, query, route_points, limit=10):
         self.queries.append(f"along: {query}")
@@ -203,7 +219,7 @@ class WorldPlaces:
             if near:
                 out.append((near[0], i, p))
         out.sort()
-        return [_place(p, i) for _, i, p in out[:limit]]
+        return [_place(p, i, self._now) for _, i, p in out[:limit]]
 
 
 def _densify(points, step_m=1_000):
@@ -252,6 +268,12 @@ def town_point(name: str) -> tuple[float, float]:
 
 # web answers: (all of these words, one of these words) → results
 WEB = [
+    # one page with both: haunted spots and daytime adventure, so the hour has to choose (2026-11-10)
+    (("delhi",), ("thrill", "adventur", "haunt", "spooky", "exciting", "fun"), [
+        {"title": "Most haunted places in Delhi you can visit at night", "snippet": "Malcha Mahal, an abandoned royal "
+         "hunting lodge deep in the Ridge forest; Khooni Darwaza, the 'bloody gate' where princes were shot."},
+        {"title": "Adventure activities in Delhi NCR", "snippet": "Go-karting at Thrill Zone Karting (11 am to 10 pm); "
+         "rides and roller coasters at Adventure Island, Rohini (10 am to 8 pm)."}]),
     (("weather",), ("shimla",), [{"title": "Shimla weather tomorrow", "snippet": "Shimla tomorrow: 9°C to 17°C, light rain "
                                   "after 2 pm, 80% chance. Carry a jacket; roads to Kufri may be slippery."}]),
     (("weather",), ("delhi",), [{"title": "Delhi weather today", "snippet": "New Delhi: 31°C, hazy sunshine, AQI 212 "
@@ -319,3 +341,45 @@ class WorldWeb:
                 return {"results": results}
         return {"results": []}
 
+
+
+class WorldInstamart:
+    """Swiggy Instamart as its MCP server answers: a home address, a few packs, cash on delivery. Never orders."""
+    PACKS = {"doodh": ("Amul Taaza Milk", "1 l", "68"), "milk": ("Amul Taaza Milk", "1 l", "68"),
+             "bread": ("Harvest Gold Bread", "400 g", "50"), "maggi": ("Maggi Masala Noodles", "4 x 70 g", "60"),
+             "ande": ("Farm Eggs", "6 pcs", "54"), "egg": ("Farm Eggs", "6 pcs", "54"),
+             "paneer": ("Mother Dairy Fresh Paneer", "200 g", "100")}
+    USUAL = [("English Oven Brown Bread", "400 g", "55"), ("Mother Dairy Fresh Paneer", "200 g", "100")]
+
+    def __init__(self):
+        self.cart: list[tuple[str, str, str]] = []
+        self.orders = 0
+
+    async def tool(self, url, name, arguments):
+        if name == "get_addresses":
+            return {"addresses": [{"id": "home", "addressLine": "A-12, Lajpat Nagar, New Delhi", "addressCategory": "Home"}]}
+        if name == "search_products":
+            q = arguments["query"].casefold()
+            hit = next((v for k, v in self.PACKS.items() if k in q), None)
+            if not hit:
+                return {"products": []}
+            return {"products": [{"displayName": hit[0], "inStock": True, "isAvail": True, "variations": [
+                {"spinId": hit[0], "skuId": hit[1], "isInStockAndAvailable": True}]}]}
+        if name == "your_go_to_items":
+            return {"products": [{"displayName": u[0], "inStock": True, "isAvail": True, "variations": [
+                {"spinId": u[0], "skuId": u[1], "isInStockAndAvailable": True, "quantityDescription": u[1],
+                 "price": {"offerPrice": int(u[2])}}]} for u in self.USUAL]}
+        if name == "update_cart":
+            names = {v[0]: v for v in [*self.PACKS.values(), *self.USUAL]}
+            self.cart = [names[i["spinId"]] for i in arguments["items"]]
+            return {}
+        if name == "get_cart":
+            total = sum(int(c[2]) for c in self.cart) + 25
+            return {"items": [{"itemName": c[0], "itemVariant": c[1], "quantity": 1, "discountedFinalPrice": c[2]}
+                              for c in self.cart], "billBreakdown": {"toPay": {"value": f"₹{total}"}}}
+        if name == "get_payment_options":
+            return {"cod": {"available": True, "id": "COD"}}
+        if name == "checkout":
+            self.orders += 1
+            return {"orderId": f"IM{self.orders}", "status": "CONFIRMED", "paymentMethod": "COD"}
+        return {}

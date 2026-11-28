@@ -95,3 +95,30 @@ async def test_no_login_or_a_swiggy_error_is_unavailable_not_a_crash(tmp_path):
     failing = FakeSwiggy(result={"success": False, "error": {"message": "unserviceable"}})
     with pytest.raises(SwiggyUnavailable):
         await food(tmp_path, failing).search("salad", (29.97, 76.88))
+
+
+async def test_zomatos_token_is_refreshed_with_a_form_at_its_own_endpoint(tmp_path):
+    seen = []
+
+    def zomato(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"access_token": "Z2", "refresh_token": "ZR2", "expires_in": 2592000})
+    http = httpx.AsyncClient(transport=httpx.MockTransport(zomato))
+    auth = SwiggyAuth(http, token_file(tmp_path, expires_in=60), token_url="https://mcp-server.zomato.com/token", form=True)
+    assert await auth.token() == "Z2"
+    assert str(seen[0].url) == "https://mcp-server.zomato.com/token"
+    assert seen[0].headers["content-type"] == "application/x-www-form-urlencoded"
+    assert b"grant_type=refresh_token" in seen[0].content and b"refresh_token=R1" in seen[0].content
+
+
+async def test_a_result_wrapped_in_result_is_unwrapped(tmp_path):
+    class Wrapped(FakeSwiggy):
+        def __call__(self, request):
+            resp = super().__call__(request)
+            msg = json.loads(request.content)
+            if msg["method"] != "tools/call":
+                return resp
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": {
+                "structuredContent": {"result": {"addresses": [{"address_id": "7"}]}}, "isError": False}})
+    got = await food(tmp_path, Wrapped()).tool("https://mcp-server.zomato.com/mcp", "get_saved_addresses_for_user", {})
+    assert got == {"addresses": [{"address_id": "7"}]}

@@ -6,8 +6,11 @@ import httpx
 from sam.geo import LatLng, encode_polyline
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
-_FIELD_MASK = ("places.id,places.displayName,places.location,places.rating,"
+# reviews and price level are billed in the same tier as rating: comparing hotels costs nothing more
+_FIELD_MASK = ("places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.priceLevel,"
                "places.currentOpeningHours.openNow,places.formattedAddress,places.types")
+_PRICES = {"PRICE_LEVEL_FREE": "free", "PRICE_LEVEL_INEXPENSIVE": "cheap", "PRICE_LEVEL_MODERATE": "moderate",
+           "PRICE_LEVEL_EXPENSIVE": "expensive", "PRICE_LEVEL_VERY_EXPENSIVE": "very expensive"}
 
 CATEGORY_QUERIES: dict[str, str] = {
     "fuel": "petrol pump",
@@ -38,6 +41,8 @@ class Place:
     open_now: bool | None
     address: str | None = None
     types: tuple[str, ...] = ()
+    reviews: int | None = None       # how many rated it: 4.7 from 12 is not 4.5 from 2,300
+    price: str | None = None         # "cheap", "moderate", "expensive"...
 
 
 class PlacesClient:
@@ -77,6 +82,8 @@ class PlacesClient:
                 open_now=p.get("currentOpeningHours", {}).get("openNow"),
                 address=p.get("formattedAddress"),
                 types=tuple(p.get("types", ())),
+                reviews=p.get("userRatingCount"),
+                price=_PRICES.get(p.get("priceLevel", "")),
             )
             for p in resp.json().get("places", [])
         ]

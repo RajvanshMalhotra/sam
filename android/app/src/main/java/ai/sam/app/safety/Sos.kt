@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.update
 /**
  * SOS mode. The SOS button and a spoken SOS (sos.request) call [trigger]: the SOS screen and a 10-second
  * countdown; unless cancelled it then texts every emergency contact the location and calls the first one (see
- * SosActions). The crash detector calls [crashCheck]: the same screen, but 20 seconds of "आप ठीक हैं?" first, where
+ * SosActions). The crash detector calls [crashCheck]: the same screen, but 10 seconds of "आप ठीक हैं?" first, where
  * any sign of life cancels (a voice, a tap on "I'm OK"); unanswered, the family is alerted in their language and
  * the phone tells bystanders, loud, what happened (spec §6.5). Runs on the main thread, trip or no trip.
  */
@@ -98,8 +98,10 @@ object Sos {
             }
             return
         }
-        if (_crash.value && now is SosCountdown.State.Counting && now.secondsLeft == 10 && lastBeep != 10) {
-            announcer?.say(CHECK_HI)                // asked again halfway
+        val half = (CRASH_CHECK_MS / 2000).toInt()  // asked again halfway, when there's time to ask twice
+        if (CRASH_CHECK_MS >= 16_000 && _crash.value && now is SosCountdown.State.Counting && now.secondsLeft == half &&
+            lastBeep != half) {
+            announcer?.say(CHECK_HI)
         }
         if (now !is SosCountdown.State.Counting) return
         if (now.secondsLeft != lastBeep) {   // one beep a second, so it's heard even with the screen out of sight
@@ -109,7 +111,7 @@ object Sos {
         main.postDelayed({ tick(app) }, 200)
     }
 
-    private const val CRASH_CHECK_MS = 20_000L
+    private const val CRASH_CHECK_MS = 10_000L   // 20 s felt long for help to wait (2026-11-10)
     private const val CHECK_HI = "क्या आप ठीक हैं? ठीक हैं तो बोलिए, मैं ठीक हूँ, या screen पर I'm OK दबाइए।"
     private const val CHECK_EN = "Are you okay? Say I'm okay, or tap I'm OK."
 

@@ -59,6 +59,14 @@ class SosCountdownTest {
         assertTrue(sms.length <= 160 && sms.all { it.code < 128 })
     }
 
+    @Test fun aSecondSmsPointsToTheHospitalsAroundThatSpot() {
+        val en = SosText.hospitals(12.971599, 77.594566)!!
+        assertTrue(en, en.contains("https://www.google.com/maps/search/hospital/@12.97160,77.59457,14z"))
+        assertTrue(en.length <= 160 && en.all { it.code < 128 })
+        assertTrue(SosText.hospitals(12.9, 77.5, "hi")!!.contains("अस्पताल"))
+        assertNull(SosText.hospitals(null, null))
+    }
+
     @Test fun smsSaysWhenTheFixIsOldOrMissing() {
         assertTrue(SosText.sms(12.9, 77.5, 5 * 60_000).contains("as of 5 min ago"))
         val none = SosText.sms(null, null, null)

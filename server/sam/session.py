@@ -1,10 +1,13 @@
 import asyncio
 import logging
+import os
 import re
 import time
 import uuid
+import wave
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from datetime import datetime
+from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
@@ -18,9 +21,11 @@ from sam.protocol import (
     AudioEnd, Barge, BargeVerdict, Context, DebugText, ListenMore, ListenOpen, ErrorMsg, Latency, ModeChanged, Navigate, NowPlaying,
     Overheard, PhoneAction, PhoneResult, PlaceCard, PlaceChosen, Places, Priority, SetMode, Briefing, VoiceChanged, VoiceSet,
     DisplaySet, UtteranceText,
-    SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, parse_phone_message,
+    SosRequest, Stop, Transcript, Trigger, TripEnd, TripStart, UtteranceEnd, UtteranceStart, Wake, WhatsAppTo,
+    parse_phone_message,
 )
 from sam.endpointing import TurnEnd
+from sam.geo import haversine_m
 from sam.guardian import TURN_HOLD_S, MEAL_HI, Guardian, hours_said, is_no, is_yes, km_said, meal_time
 from sam.pickups import Pickups, PickupWatch
 from sam.taste import Taste
@@ -28,8 +33,9 @@ from sam.openreq import OpenRequest
 from sam.hint import ToolHint, hint_note
 from sam.speech import TurnTimer
 from sam.swiggy import SwiggyFood
+from sam.zomato import Zomato
 from sam.store import Trip, TripStore
-from sam.tools import ToolBox, asks_for_reminder, asks_to_suit_up, going_to, speakable, spoken_minutes
+from sam.tools import ToolBox, asks_for_note, asks_for_reminder, asks_to_suit_up, going_to, speakable, spoken_minutes
 from sam.towns import nearest_town
 from sam.memory import FORGOT_ALL, Memory, NoMemory, forgets_everything
 from sam.triplog import TripLog
@@ -38,12 +44,13 @@ from sam.safety import DROWSY, DROWSY_HINT, SOS, is_drowsy, is_sos
 from sam.speller import Speller, all_english
 from sam.shopping import ShoppingLists
 from sam.turn import DIDNT_HEAR, FILLERS, TOO_SLOW, TurnRunner, is_backchannel, is_hush, trim_history
-from sam.visits import VisitWatch
+from sam.visits import NEAR_M, STOPPED_KMH, VisitWatch, place_near
+from sam.instamart import Instamart
 from sam.voices import Cloner, Voice, VoicedTts, VoiceStore, voice_note, voices_note
 from sam.weather import Weather
 from sam.display import Display, needs_rendering
 from sam.web_search import WebSearch
-from sam.whatsapp import TwilioWhatsApp, WhatsApp
+from sam.whatsapp import TwilioWhatsApp, WhatsApp, WhatsAppFailed
 
 log = logging.getLogger(__name__)
 REMINDER = "{name} बस {minutes} minute दूर है, वहाँ रुकना है।"
@@ -102,7 +109,8 @@ def phone_problem(msg: PhoneResult, english: bool = False) -> str:
         "no_contact": (f"{who} isn't in your contacts.", f"Contacts में {who} नहीं मिला।"),
         "no_permission": ("I need permission for that: allow it in the Sam app.",
                           "इसके लिए permission चाहिए: Sam app में allow कर दीजिए।"),
-        "no_app": (f"{app} isn't on this phone.", f"इस phone पर {app} नहीं है।"),
+        "no_app": ("There's no mail app on this phone.", "इस phone पर कोई mail app नहीं है।") if msg.action == "email"
+                  else (f"{app} isn't on this phone.", f"इस phone पर {app} नहीं है।"),
         "failed": ("The phone couldn't do that.", "Phone से ये नहीं हो पाया।"),
     }
     en, hi = lines[msg.reason]
@@ -118,10 +126,10 @@ class Session:
                  stt_timeout: float = 20.0, turn_timeout: float = 15.0, search: WebSearch | None = None,
                  memory: Memory | None = None, triplog: TripLog | None = None, food: SwiggyFood | None = None,
                  turn_end: TurnEnd | None = None, hint: ToolHint | None = None, open_request: OpenRequest | None = None,
-                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None,
+                 turn_llm: LlmAdapter | None = None, early_lookups: bool = False, whatsapp: WhatsApp | TwilioWhatsApp | None = None, telegram=None,
                  voices: VoiceStore | None = None, cloner: Cloner | None = None, weather: Weather | None = None,
                  shopping: ShoppingLists | None = None, taste: Taste | None = None,
-                 pickups: Pickups | None = None, guardian_scale: float = 1.0):
+                 pickups: Pickups | None = None, guardian_scale: float = 1.0, meals: Zomato | None = None):
         self._send_text, self._send_bytes = send_text, send_bytes
         self._voices = voices
         self._voiced = VoicedTts(tts, cloner if voices else None)   # Sam's own voice, or one they added
@@ -153,10 +161,12 @@ class Session:
         self._overhearing: asyncio.Task | None = None
         self._barging: asyncio.Task | None = None
         self._triplog = triplog
-        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp,
+        self._whatsapp = whatsapp
+        self._tools = ToolBox(navigator, search, memory=self._memory, food=food, llm=llm, now=now, whatsapp=whatsapp, telegram=telegram,
                               user=lambda: self.trip.user_id if self.trip else "", weather=weather,
                               voices=lambda: [v.name for v in self._voice_list()], shopping=shopping,
-                              pickups=pickups)
+                              pickups=pickups, taste=taste,
+                              groceries=Instamart(food) if isinstance(food, SwiggyFood) else None, meals=meals)
         self._watching: asyncio.Task | None = None
         self._songs: list[tuple[str, bool]] = []      # recent songs, newest first, and whether the newest still plays
         # the turn itself may think (turn_llm); the quick side calls (spelling, search topic, barge-in) never do
@@ -228,6 +238,8 @@ class Session:
             await self._on_phone_result(msg)
         elif isinstance(msg, PlaceChosen):
             await self._on_place_chosen(msg.place_id)
+        elif isinstance(msg, WhatsAppTo):
+            await self._whatsapp_to(msg)
         elif isinstance(msg, SetMode):
             await self.mode_changed(msg.mode)
         elif isinstance(msg, VoiceSet):
@@ -274,6 +286,10 @@ class Session:
             await self._nav.start(destination)
         except Exception:
             log.exception("could not rebuild route to %s", destination)
+            return
+        # the phone shows it too: a restarted app showed no route while the server thought it was on one, so "X ja
+        # raha hoon" never routed again (2026-11-09)
+        await self._send(self._tools._navigate())
 
     async def _on_visit(self, kind: str, place) -> None:
         """Learnt by watching, with nobody telling Sam: a stop at a place it found is remembered, and on
@@ -601,6 +617,7 @@ class Session:
             async with asyncio.timeout(self._turn_timeout):
                 # a reminder request: Evon must set it first, or it plans the route and then just promises it
                 force = "remind_before_stop" if asks_for_reminder(text) else None   # a promise: never left to chance
+                force = "phone" if not force and asks_for_note(text) else force   # a note asked for is kept
                 force = "suit_up" if asks_to_suit_up(text) else force       # the briefing is the demo: always it
                 # A read of the words alone, so advice, not an order: forced, "awesome chalo yahi chalte hain" after
                 # Le Petit Chef was asked about a Vrindavan homestay (2026-10-17). Evon, thinking with the whole
@@ -670,6 +687,32 @@ class Session:
         await self.speak(line, Priority.ANSWER)
         await self._speech.put(_ANSWERED)              # "किसे call करूँ?": the name is the reply, no "Hey Sam"
 
+    async def _whatsapp_to(self, msg: WhatsAppTo) -> None:
+        """The contact's number for a held WhatsApp message: sent from Sam's WhatsApp, or, if it can't reach them (they
+        never joined Sam's number), written on the phone for a tap on Send. Sam says which."""
+        held = self._tools.take_whatsapp(msg.id)
+        if held is None or self._whatsapp is None:
+            return
+        text, who = held
+        try:
+            await self._whatsapp.send(text, to=msg.number)
+            log.info("whatsapp sent to a contact")
+            en, hi = f"Sent it to {who} on WhatsApp.", f"{who} को WhatsApp पर भेज दिया।"
+        except WhatsAppFailed as e:
+            log.info("whatsapp to a contact failed: %s", e.reason)
+            await self._send(PhoneAction(action="whatsapp", who=who, text=text))
+            if e.reason in ("not_joined", "window_closed"):
+                en = (f"{who} hasn't joined Sam's WhatsApp yet, so it's written in your WhatsApp: open the "
+                      f"notification and tap Send.")
+                hi = (f"{who} ने Sam का WhatsApp अभी join नहीं किया है, इसलिए message आपके WhatsApp में तैयार है: "
+                      f"notification खोलकर Send दबा दीजिए।")
+            else:
+                en = f"Sam's WhatsApp couldn't send it, so it's written in yours: open the notification and tap Send."
+                hi = "Sam के WhatsApp से नहीं गया, message आपके WhatsApp में तैयार है: notification खोलकर Send दबा दीजिए।"
+        line = en if self._english else hi
+        self.history = trim_history(self.history + [{"role": "assistant", "content": line}])
+        await self.speak(line, Priority.ANSWER)
+
     def _on_song(self, msg: NowPlaying) -> None:
         song = f'"{msg.title}"' + (f" by {msg.artist}" if msg.artist else "") + (f" ({msg.app})" if msg.app else "")
         if not msg.title:
@@ -677,10 +720,17 @@ class Session:
                 self._songs[0] = (self._songs[0][0], False)    # paused or stopped
             return
         self._songs = [(song, msg.playing)] + [(s, False) for s, _ in self._songs if s != song][:2]
-        if msg.playing and self._taste and self.trip:     # learnt for next time: what plays, when, and with whom
+        if msg.playing and self._taste and self.trip:     # learnt for next time: what plays, when, where, with whom
+            pos = self._nav.position
+            here = place_near(pos, self._nav.known_places()) if pos else None
+            name = here.name if here else None
+            route = self._nav.route        # arrived where they drove to ("Red Fort"): that place, by its own name
+            if pos and not name and route and haversine_m(pos, route.destination) <= NEAR_M:
+                name = route.label
             try:
                 self._taste.record(self.trip.user_id, msg.title, msg.artist, self.trip.id, self._now(),
-                                   tuple(self.companions))
+                                   tuple(self.companions), at=pos, town=nearest_town(*pos) if pos else None,
+                                   place=name, stopped=bool(pos) and self._nav.speed_kmh <= STOPPED_KMH)
             except OSError:
                 log.exception("song not kept")
 
@@ -790,17 +840,37 @@ class Session:
                         await asyncio.sleep(0.5)
                 self._guardian.spoke()
                 uid = uuid.uuid4().hex[:8]
+                epoch = self._epoch
+                # the words go on the screen with the voice, not before it: a cloned line takes 3-5 s to make and sat
+                # on the screen that long, silent (2026-11-09)
+                stream = self._tts.synthesize(text, **(cast or {})).__aiter__()
+                try:
+                    first = await stream.__anext__()
+                except StopAsyncIteration:
+                    first = None
+                except Exception:
+                    log.exception("tts failed for %r", text)
+                    first, stream = None, None
+                if self._epoch != epoch:                       # stopped or talked over while it was being made
+                    self._last_line = None
+                    continue
                 await self._send(UtteranceStart(id=uid, priority=priority, expires_at=self._clock() + ANSWER_TTL_S,
                                                 text=text, sample_rate=self._tts.sample_rate))
                 if needs_rendering(text, self.display):        # the screen's copy follows; the voice doesn't wait
                     self._later(self._show_line(uid, text, self.display))
-                epoch = self._epoch
+                said: list[bytes] = []
                 try:
-                    async for chunk in self._tts.synthesize(text, **(cast or {})):
-                        if self._epoch != epoch:
-                            break
+                    if first is not None and self._epoch == epoch:
                         self.timer.mark("first_audio")
-                        await self._send_bytes(chunk)
+                        started = time.time()
+                        said.append(first)
+                        await self._send_bytes(first)
+                        async for chunk in stream:
+                            if self._epoch != epoch:
+                                break
+                            said.append(chunk)
+                            await self._send_bytes(chunk)
+                        _tap_voice(said, self._tts.sample_rate, started, uid)
                 except Exception:
                     log.exception("tts failed for %r", text)
                 await self._send(UtteranceEnd(id=uid))
@@ -852,3 +922,20 @@ class Session:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _tap_voice(chunks: list[bytes], sample_rate: int, started: float, uid: str) -> None:
+    """SAM_VOICE_TAP=<folder>: each line Sam says, as a WAV named by the wall-clock ms it started. For demo recordings:
+    the emulator's screen recorder takes no sound (2026-11-10). Off unless set."""
+    folder = os.environ.get("SAM_VOICE_TAP")
+    if not folder or not chunks:
+        return
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        with wave.open(str(Path(folder) / f"{int(started * 1000)}-{uid}.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes(b"".join(chunks))
+    except OSError:
+        log.exception("voice tap failed")

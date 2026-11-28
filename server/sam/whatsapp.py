@@ -4,6 +4,8 @@ Only to their own number: writing to anyone else needs that person's opt-in and 
 
 WhatsApp delivers free text only within 24 h of the driver's last message to Sam's number, so they send it a "hi"
 before the drive. Outside that window the send is still accepted here and only fails later, on Meta's side."""
+import asyncio
+
 import httpx
 
 GRAPH_URL = "https://graph.facebook.com/v21.0"
@@ -21,6 +23,8 @@ class WhatsAppFailed(Exception):
 
 
 class WhatsApp:
+    reaches_contacts = False    # Meta: their own number only, until templates are approved
+
     def __init__(self, http: httpx.AsyncClient, token: str, phone_number_id: str, to: str):
         self._http, self._token, self._from = http, token, phone_number_id
         self._to = "".join(c for c in to if c.isdigit())   # "+91 98xxx" → "9198xxx", as the API wants
@@ -52,26 +56,58 @@ _TWILIO_REASONS = {20003: "login_failed", 21608: "number_not_allowed", 63015: "n
                    21211: "number_not_allowed", 21654: "window_closed"}
 
 
+def _whatsapp_number(number: str) -> str:
+    digits = "".join(c for c in number if c.isdigit()).lstrip("0")
+    return "whatsapp:+" + ("91" + digits if len(digits) == 10 else digits)   # a 10-digit Indian number gets 91
+
+
 class TwilioWhatsApp:
     """The same messages through Twilio (2026-10-20): Meta won't let an unverified business send at all, and Twilio's
-    sandbox needs no verification. The driver joins it once from WhatsApp ("join <code>" to the sandbox number)."""
+    sandbox needs no verification. Whoever gets them joins it once from WhatsApp ("join <code>" to the sandbox number).
+    It reaches their contacts too (2026-11-09): from Sam's WhatsApp, never their own."""
+    reaches_contacts = True
 
     def __init__(self, http: httpx.AsyncClient, account_sid: str, auth_token: str, to: str,
-                 sender: str = TWILIO_SANDBOX):
+                 sender: str = TWILIO_SANDBOX, poll_s: float = 1.0, polls: int = 8):
         self._http, self._sid, self._token = http, account_sid, auth_token
         self._from = "whatsapp:+" + "".join(c for c in sender if c.isdigit())
-        self._to = "whatsapp:+" + "".join(c for c in to if c.isdigit())
+        self._to = _whatsapp_number(to)
+        self._poll_s, self._polls = poll_s, polls
 
-    async def send(self, text: str) -> None:
+    async def send(self, text: str, to: str | None = None) -> None:
+        """To the driver, or to another number; returns once WhatsApp has it, or raises why not."""
         try:
             response = await self._http.post(
                 TWILIO_URL.format(sid=self._sid), auth=(self._sid, self._token), timeout=10.0,
-                data={"From": self._from, "To": self._to, "Body": text[:TWILIO_MAX_CHARS]})
+                data={"From": self._from, "To": _whatsapp_number(to) if to else self._to,
+                      "Body": text[:TWILIO_MAX_CHARS]})
         except httpx.HTTPError:
             raise WhatsAppFailed("unavailable") from None
         if response.status_code >= 400:
             try:
-                code = response.json().get("code")
+                body = response.json()
             except ValueError:
-                code = None
-            raise WhatsAppFailed(_TWILIO_REASONS.get(code, "unavailable"))
+                body = {}
+            # 20003 is also Twilio's answer until its KYC is done: "Primary compliance profile is not approved"
+            if body.get("code") == 20003 and "compliance" in str(body.get("message", "")).lower():
+                raise WhatsAppFailed("not_verified")
+            raise WhatsAppFailed(_TWILIO_REASONS.get(body.get("code"), "unavailable"))
+        sid = response.json().get("sid")
+        if sid:
+            await self._delivered(sid)
+
+    async def _delivered(self, sid: str) -> None:
+        """Twilio takes a message for someone who never joined the sandbox, then fails it a second later: "sent" is
+        said only once WhatsApp has it. Still queued after a few seconds counts as on its way."""
+        url = TWILIO_URL.format(sid=self._sid).replace(".json", f"/{sid}.json")
+        for _ in range(self._polls):
+            await asyncio.sleep(self._poll_s)
+            try:
+                r = await self._http.get(url, auth=(self._sid, self._token), timeout=10.0)
+                m = r.json()
+            except (httpx.HTTPError, ValueError):
+                return
+            if m.get("status") in ("sent", "delivered", "read"):
+                return
+            if m.get("status") in ("failed", "undelivered"):
+                raise WhatsAppFailed(_TWILIO_REASONS.get(m.get("error_code"), "unavailable"))

@@ -141,6 +141,8 @@ def _same_lookup(call: ToolCall) -> str:
     """'search{"what": "Cafe", "near": "delhi "}' and 'search{"near": "Delhi", "what": "cafe"}' are one lookup."""
     args = {k: " ".join(v.casefold().split()) if isinstance(v, str) else v
             for k, v in call.arguments.items() if v not in (None, "", [])}
+    if call.name == "phone" and isinstance(args.get("action"), str):   # one note (or alarm…) a turn, however worded:
+        args = {"action": args["action"]}                               # "note kar lo" saved two (2026-11-10)
     if call.name == "web_search" and isinstance(args.get("query"), str):   # same words, any order
         args["query"] = " ".join(sorted(set(args["query"].split())))
     return call.name + json.dumps(args, sort_keys=True, ensure_ascii=False)
@@ -210,6 +212,10 @@ class TurnRunner:
         self._last_answer = {_norm(x) for x in re.split(r"(?<=[.!?।])\s+", last) if x.strip()}
         self._repeated = self._spoke = self._borrowed = False
         retried = False
+        # each lookup or action runs once a turn: Evon sent one alarm 3 times in a row (2026-11-10); a repeat gets the
+        # first result, and what it sent to the phone or the map is not sent again
+        ran: dict[str, Any] = {}
+        sent: set[int] = set()
         for round_no in range(self._max_rounds + 1):
             last = round_no == self._max_rounds   # out of lookups: answer from what was found
             if last:   # with tools gone and no word why, Evon said nothing at all (2026-10-17, convo eval)
@@ -243,7 +249,14 @@ class TurnRunner:
                 continue
             if not calls:
                 return new
-            lookups = asyncio.gather(*((early or self._toolbox).run(c) for c in calls))
+            keys = [_same_lookup(c) for c in calls]
+            fresh = {k: c for k, c in reversed(list(zip(keys, calls))) if k not in ran}
+
+            async def run_once(fresh=fresh, keys=keys, early=early):
+                got = await asyncio.gather(*((early or self._toolbox).run(c) for c in fresh.values()))
+                ran.update(zip(fresh.keys(), got))
+                return [ran[k] for k in keys]
+            lookups = asyncio.ensure_future(run_once())
             if early:
                 lookups.add_done_callback(lambda _, e=early: e.close())
             lookups.add_done_callback(lambda _: self._timer.mark("tools_done"))
@@ -257,20 +270,26 @@ class TurnRunner:
                 outcomes = await lookups
             if all(o.say for o in outcomes):        # e.g. a reminder: confirmed in the result's own words, no LLM round
                 for call, outcome in zip(calls, outcomes):
-                    if outcome.navigate:
+                    once = id(outcome) not in sent
+                    sent.add(id(outcome))
+                    if once and outcome.navigate:
                         await sink.navigate(outcome.navigate)
-                    if outcome.phone:
+                    if once and outcome.phone:
                         await sink.phone(outcome.phone)
                     messages.append(tool_message := {"role": "tool", "tool_call_id": call.id,
                                                      "content": json.dumps(outcome.result, ensure_ascii=False)})
                     new.append(tool_message)
-                    await sink.speak(self._in_their_language(outcome), Priority.ANSWER)
-                new.append({"role": "assistant", "content": " ".join(self._in_their_language(o) for o in outcomes)})
+                    if once:
+                        await sink.speak(self._in_their_language(outcome), Priority.ANSWER)
+                spoken = list({id(o): o for o in outcomes}.values())
+                new.append({"role": "assistant", "content": " ".join(self._in_their_language(o) for o in spoken)})
                 return new
             for call, outcome in zip(calls, outcomes):
-                if outcome.navigate:
+                once = id(outcome) not in sent
+                sent.add(id(outcome))
+                if once and outcome.navigate:
                     await sink.navigate(outcome.navigate)
-                if outcome.phone:
+                if once and outcome.phone:
                     await sink.phone(outcome.phone)
                 if outcome.show:
                     await sink.show(outcome.show)

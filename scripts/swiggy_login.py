@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Log Sam in to your Swiggy account once (phone + OTP in the browser), then copy the token to the HPC.
+"""Log Sam in to your Swiggy (or Zomato) account once (phone + OTP in the browser), then copy the token to the HPC.
 
     python3 scripts/swiggy_login.py            # log in, save server/var/swiggy_token.json, copy it to the HPC
+    python3 scripts/swiggy_login.py --zomato   # the same for Zomato's MCP: server/var/zomato_token.json
     python3 scripts/swiggy_login.py --no-copy  # log in and keep the token on this Mac only
 
 Swiggy's MCP lets unapproved apps log in with a localhost redirect, so this has to run on your Mac, not the
@@ -23,21 +24,26 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-BASE = "https://mcp.swiggy.com"
-PORT = 8765
+ZOMATO = "--zomato" in sys.argv
+# Zomato's OAuth server (Ory Hydra) takes form-encoded token requests and wants an 8+ character state
+NAME, BASE, AUTH, FORM = (("Zomato", "https://mcp-server.zomato.com", "", True) if ZOMATO
+                          else ("Swiggy", "https://mcp.swiggy.com", "/auth", False))
+PORT = 8766 if ZOMATO else 8765
 REDIRECT = f"http://localhost:{PORT}/callback"
 ROOT = Path(__file__).resolve().parents[1]
-TOKEN = ROOT / "server" / "var" / "swiggy_token.json"
+TOKEN = ROOT / "server" / "var" / f"{NAME.lower()}_token.json"
 
 
-def post_json(url: str, body: dict) -> dict:
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+def post_json(url: str, body: dict, form: bool = False) -> dict:
+    data, kind = ((urllib.parse.urlencode(body).encode(), "application/x-www-form-urlencoded") if form
+                  else (json.dumps(body).encode(), "application/json"))
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": kind})
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read())
 
 
 def main() -> None:
-    client = post_json(f"{BASE}/auth/register", {
+    client = post_json(f"{BASE}{AUTH}/register", {
         "client_name": "Sam co-passenger (dev)", "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none",
         "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "scope": "mcp:tools"})
     verifier = secrets.token_urlsafe(48)
@@ -54,7 +60,7 @@ def main() -> None:
             self.send_response(200 if ok else 400)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(("<h2>Sam is connected to Swiggy. You can close this tab.</h2>" if ok
+            self.wfile.write((f"<h2>Sam is connected to {NAME}. You can close this tab.</h2>" if ok
                               else "<h2>Login didn't complete. Run the script again.</h2>").encode())
 
         def log_message(self, *args):
@@ -62,10 +68,10 @@ def main() -> None:
 
     server = http.server.HTTPServer(("127.0.0.1", PORT), Callback)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"{BASE}/auth/authorize?" + urllib.parse.urlencode({
+    url = f"{BASE}{AUTH}/authorize?" + urllib.parse.urlencode({
         "response_type": "code", "client_id": client["client_id"], "redirect_uri": REDIRECT, "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256", "scope": "mcp:tools"})
-    print("Opening Swiggy login in your browser. If it doesn't open, paste this:\n" + url)
+    print(f"Opening {NAME} login in your browser. If it doesn't open, paste this:\n" + url)
     webbrowser.open(url)
     deadline = time.time() + 300
     while "code" not in got and time.time() < deadline:
@@ -74,9 +80,9 @@ def main() -> None:
     if "code" not in got:
         sys.exit("No login within 5 minutes.")
 
-    token = post_json(f"{BASE}/auth/token", {"grant_type": "authorization_code", "code": got["code"],
-                                              "code_verifier": verifier, "redirect_uri": REDIRECT,
-                                              "client_id": client["client_id"]})
+    token = post_json(f"{BASE}{AUTH}/token", {"grant_type": "authorization_code", "code": got["code"],
+                                                 "code_verifier": verifier, "redirect_uri": REDIRECT,
+                                                 "client_id": client["client_id"]}, form=FORM)
     TOKEN.parent.mkdir(parents=True, exist_ok=True)
     TOKEN.write_text(json.dumps({"access_token": token["access_token"], "refresh_token": token.get("refresh_token", ""),
                                  "client_id": client["client_id"],
@@ -87,10 +93,10 @@ def main() -> None:
         return
     env = dict(line.split("=", 1) for line in (ROOT / "scripts/hpc.env").read_text().split()
                if "=" in line and not line.startswith("#"))
-    dest = f"{env['HPC_USER']}@{env['HPC_HOST']}:{env['HPC_DIR']}/server/var/swiggy_token.json"
+    dest = f"{env['HPC_USER']}@{env['HPC_HOST']}:{env['HPC_DIR']}/server/var/{TOKEN.name}"
     subprocess.run(["scp", "-q", "-P", env.get("HPC_PORT", "22"), "-i", os.path.expanduser(env["HPC_KEY"]),
                     str(TOKEN), dest], check=True)
-    print("Copied to the HPC. Sam's food search now uses Swiggy (no restart needed).")
+    print(f"Copied to the HPC. Sam now uses {NAME} (no restart needed).")
 
 
 if __name__ == "__main__":

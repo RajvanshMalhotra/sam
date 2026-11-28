@@ -3,7 +3,9 @@ package ai.sam.app.phone
 import ai.sam.app.core.SamState
 import ai.sam.app.media.MusicPlayer
 import ai.sam.app.net.PhoneAction
+import ai.sam.app.net.PhoneMsg
 import ai.sam.app.net.PhoneResult
+import ai.sam.app.net.WhatsAppTo
 import ai.sam.app.safety.CallAudio
 import android.Manifest
 import android.app.NotificationChannel
@@ -38,11 +40,11 @@ object PhoneActions {
     private const val LINKS = "links"
 
     /** [later]: what turned out not to work after all, e.g. a song that never started. */
-    fun run(context: Context, a: PhoneAction, later: (PhoneResult) -> Unit = {}): PhoneResult? {
+    fun run(context: Context, a: PhoneAction, later: (PhoneMsg) -> Unit = {}): PhoneResult? {
         try {
             when (a.action) {
                 "call" -> return call(context, a.who.orEmpty())
-                "play" -> return MusicPlayer.play(context, a.query.orEmpty(), a.app, later)
+                "play" -> return MusicPlayer.play(context, a.query.orEmpty(), a.app) { later(it) }
                 "pause", "resume", "next", "previous" -> mediaKey(context, a.action)
                 "alarm" -> start(context, Intent(AlarmClock.ACTION_SET_ALARM)
                     .putExtra(AlarmClock.EXTRA_HOUR, a.hour ?: return null)
@@ -56,7 +58,8 @@ object PhoneActions {
                 "calendar" -> addEvent(context, a.text, startMillis(a.start ?: return null), (a.minutes ?: 60) * 60_000L)
                 "note" -> Notes.add(context, a.text)
                 "open_link" -> linkToTap(context, a.url ?: return null, a.text)
-                "whatsapp" -> return whatsapp(context, a.who, a.text)
+                "whatsapp" -> return whatsapp(context, a.who, a.text, a.sendId, later)
+                "email" -> return email(context, a.who, a.subject.orEmpty(), a.text)
                 "shopping" -> ShoppingList.show(context, a.items)
             }
             SamState.log("phone: ${a.action} ${a.text}${a.who ?: ""}${a.query ?: ""}")
@@ -80,7 +83,7 @@ object PhoneActions {
     }
 
     /** Straight through, on speaker unless a car kit or headset is connected, as SOS calls do. */
-    private fun dial(context: Context, contact: Contact) {
+    fun dial(context: Context, contact: Contact) {
         val uri = Uri.fromParts("tel", contact.number, null)
         if (!granted(context, Manifest.permission.CALL_PHONE)) {
             start(context, Intent(Intent.ACTION_DIAL, uri))     // the dialer, filled in: one tap
@@ -90,6 +93,26 @@ object PhoneActions {
         context.getSystemService(TelecomManager::class.java).placeCall(
             uri, Bundle().apply { putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, speaker) })
         SamState.log("calling ${contact.name}")
+    }
+
+    /** Who a driver calls: their starred contacts, then whoever they called or who called them lately. Empty without
+     *  permission to read contacts. */
+    fun favourites(context: Context, max: Int = 8): List<Contact> {
+        if (!granted(context, Manifest.permission.READ_CONTACTS)) return emptyList()
+        val starred = context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+            "${ContactsContract.CommonDataKinds.Phone.STARRED} = 1", null, null,
+        )?.use { c -> buildList { while (c.moveToNext()) add(Contact(c.getString(0).orEmpty(), c.getString(1).orEmpty())) } }.orEmpty()
+        val recent = if (!granted(context, Manifest.permission.READ_CALL_LOG)) emptyList() else runCatching {
+            context.contentResolver.query(
+                android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(android.provider.CallLog.Calls.CACHED_NAME, android.provider.CallLog.Calls.NUMBER),
+                null, null, "${android.provider.CallLog.Calls.DATE} DESC",
+            )?.use { c -> buildList { while (c.moveToNext() && size < 40) add(Contact(c.getString(0) ?: c.getString(1).orEmpty(), c.getString(1).orEmpty())) } }
+        }.getOrNull().orEmpty()
+        return (starred + recent).filter { it.number.isNotBlank() }
+            .distinctBy { it.number.filter(Char::isDigit).takeLast(10) }.take(max)
     }
 
     private fun contacts(context: Context): List<Contact> = context.contentResolver.query(
@@ -108,9 +131,12 @@ object PhoneActions {
      * Written in the phone's own WhatsApp, for them to tap Send: a notification opens the chat (or, for themselves,
      * WhatsApp's chat picker) with the message filled in. No business account; the contact is found on the phone.
      */
-    private fun whatsapp(context: Context, who: String?, text: String): PhoneResult? {
+    private fun whatsapp(context: Context, who: String?, text: String, sendId: String? = null,
+                         later: (PhoneMsg) -> Unit = {}): PhoneResult? {
         val pm = context.packageManager
-        if (WHATSAPPS.none { pm.getLaunchIntentForPackage(it) != null }) return PhoneResult("whatsapp", "no_app", who.orEmpty())
+        // Sam's own WhatsApp sends it: only the number is needed from here, and their WhatsApp app isn't
+        if (sendId == null && WHATSAPPS.none { pm.getLaunchIntentForPackage(it) != null })
+            return PhoneResult("whatsapp", "no_app", who.orEmpty())
         var name = ""
         val number = if (who.isNullOrBlank()) null else {
             val canRead = granted(context, Manifest.permission.READ_CONTACTS)
@@ -119,6 +145,11 @@ object PhoneActions {
                 is Pick.Several -> return PhoneResult("whatsapp", "several", who, pick.names)
                 Pick.None -> return PhoneResult("whatsapp", if (canRead) "no_contact" else "no_permission", who)
             }
+        }
+        if (sendId != null && number != null) {
+            later(WhatsAppTo(sendId, number))
+            SamState.log("whatsapp: number for $name sent to Sam")
+            return null
         }
         linkToTap(context, waLink(number, text), if (number == null) "Your WhatsApp message from Sam" else "WhatsApp message for $name",
             "Tap to open it in WhatsApp, then tap Send")
@@ -132,14 +163,49 @@ object PhoneActions {
         return "https://wa.me/$intl?text=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
     }
 
+    /**
+     * Written in their mail app, for them to tap Send: a notification opens it with the address, subject and message
+     * filled in. A contact's address is found on the phone; for themselves the "To" is left for their mail app.
+     */
+    private fun email(context: Context, who: String?, subject: String, text: String): PhoneResult? {
+        var name = ""
+        val address = if (who.isNullOrBlank()) "" else {
+            val canRead = granted(context, Manifest.permission.READ_CONTACTS)
+            when (val pick = ContactMatch.pick(who, if (canRead) emails(context) else emptyList())) {
+                is Pick.One -> { name = pick.contact.name; pick.contact.number }
+                is Pick.Several -> return PhoneResult("email", "several", who, pick.names)
+                Pick.None -> return PhoneResult("email", if (canRead) "no_contact" else "no_permission", who)
+            }
+        }
+        val compose = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(address)))
+            .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)
+        if (compose.resolveActivity(context.packageManager) == null) return PhoneResult("email", "no_app", who.orEmpty())
+        tapToOpen(context, compose, ("email:$address$subject").hashCode(),
+            if (name.isEmpty()) "Your email from Sam" else "Email for $name", "Tap to open it, then tap Send")
+        return null
+    }
+
+    /** Contacts with an email address, the address in place of the number. */
+    private fun emails(context: Context): List<Contact> = context.contentResolver.query(
+        ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Email.DISPLAY_NAME_PRIMARY, ContactsContract.CommonDataKinds.Email.ADDRESS),
+        null, null, null,
+    )?.use { c ->
+        buildList { while (c.moveToNext()) add(Contact(c.getString(0).orEmpty(), c.getString(1).orEmpty())) }
+    } ?: emptyList()
+
     private fun linkToTap(context: Context, url: String, title: String, detail: String = "Tap to open, check and pay") {
         if (!url.startsWith("https://")) return
+        tapToOpen(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)), url.hashCode(), title, detail)
+    }
+
+    /** A notification that opens [intent] when tapped: nothing is thrown on the screen while they drive. */
+    private fun tapToOpen(context: Context, intent: Intent, id: Int, title: String, detail: String) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(LINKS, "Pages from Sam", NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(context, url.hashCode(),
-            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        val open = PendingIntent.getActivity(context, id, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(url.hashCode(), NotificationCompat.Builder(context, LINKS)
+        nm.notify(id, NotificationCompat.Builder(context, LINKS)
             .setSmallIcon(android.R.drawable.ic_menu_agenda)
             .setContentTitle(title.ifBlank { "From Sam" })
             .setContentText(detail)
@@ -207,11 +273,31 @@ object PhoneActions {
 /** Notes Sam was asked to keep: on this phone only, newest first, shown in the app. */
 object Notes {
     private const val KEY = "notes"
+    private const val CHANNEL = "sam_notes"   // default importance, posted silent: a low one was folded into an icon
+    private const val ID = 4207
 
     fun add(context: Context, text: String) {
         val prefs = context.getSharedPreferences("sam", Context.MODE_PRIVATE)
         val all = listOf(text) + (prefs.getString(KEY, "") ?: "").split('\n').filter { it.isNotBlank() }
         prefs.edit().putString(KEY, all.take(100).joinToString("\n") { it.replace('\n', ' ') }).apply()
+        show(context, all)
+    }
+
+    /** The latest notes in a notification, newest first: a note kept where nobody could see it was no use
+     *  (2026-11-10). Silent: no sound or pop-up while they drive, but readable in full when they look. */
+    private fun show(context: Context, notes: List<String>) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sam's notes", NotificationManager.IMPORTANCE_DEFAULT))
+        val lines = NotificationCompat.InboxStyle().also { st -> notes.take(6).forEach { st.addLine(it) } }
+        if (notes.size > 6) lines.setSummaryText("and ${notes.size - 6} more")
+        nm.notify(ID, NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setContentTitle("Sam's notes: ${notes.size}")
+            .setContentText(notes.first())
+            .setStyle(lines)
+            .setSilent(true)
+            .setGroup(CHANNEL)
+            .build())
     }
 
     fun all(context: Context): List<String> =

@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 
 class SwiggyUnavailable(Exception):
-    """Not logged in, token refused, network trouble or a tool error: Sam falls back to Maps."""
+    """Not logged in, token refused, network trouble or a tool error: Sam falls back to Maps. Zomato's too."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +45,11 @@ class Restaurant:
 
 
 class SwiggyAuth:
-    def __init__(self, http: httpx.AsyncClient, path: Path):
+    """The saved login, refreshed before it runs out. Zomato's MCP logs in the same way (scripts/swiggy_login.py
+    --zomato), at its own token endpoint, which takes a form rather than JSON."""
+    def __init__(self, http: httpx.AsyncClient, path: Path, token_url: str = f"{BASE}/auth/token", form: bool = False):
         self._http, self._path = http, Path(path)
+        self._token_url, self._form = token_url, form
         self._lock = asyncio.Lock()
 
     async def token(self) -> str:
@@ -61,9 +64,9 @@ class SwiggyAuth:
 
     async def _refresh(self, saved: dict) -> dict:
         try:
-            resp = await self._http.post(f"{BASE}/auth/token", timeout=10.0, json={
-                "grant_type": "refresh_token", "refresh_token": saved["refresh_token"],
-                "client_id": saved.get("client_id", "swiggy-mcp")})
+            body = {"grant_type": "refresh_token", "refresh_token": saved["refresh_token"],
+                    "client_id": saved.get("client_id", "swiggy-mcp")}
+            resp = await self._http.post(self._token_url, timeout=10.0, **({"data": body} if self._form else {"json": body}))
             resp.raise_for_status()
             fresh = resp.json()
         except (httpx.HTTPError, KeyError, ValueError) as e:
@@ -98,6 +101,10 @@ class SwiggyFood:
         # open ones first, nearest first: "kaun se khule hain" is the usual question
         found.sort(key=lambda r: (r.open_now is not True, r.km_away if r.km_away is not None else 1e9))
         return found[:limit]
+
+    async def tool(self, url: str, name: str, arguments: dict) -> dict:
+        """Any tool on any of Swiggy's MCP servers (Instamart too), with this login."""
+        return await self._call(url, name, arguments)
 
     async def _call(self, url: str, tool: str, arguments: dict) -> dict:
         token = await self._auth.token()
@@ -157,9 +164,11 @@ def _from_sse(text: str, rpc_id: int) -> dict:
 
 
 def _payload(result: dict) -> dict:
-    """Swiggy wraps every result as {success, data, message}, as structured content or as JSON text."""
+    """Swiggy wraps every result as {success, data, message}, as structured content or as JSON text; Zomato as
+    {"result": ...}."""
     if isinstance(result.get("structuredContent"), dict):
-        return result["structuredContent"]
+        content = result["structuredContent"]
+        return content["result"] if list(content) == ["result"] and isinstance(content["result"], dict) else content
     for part in result.get("content") or []:
         if part.get("type") == "text":
             try:

@@ -33,6 +33,11 @@
 
     <!-- "Arijit ke gaane chalao": Spotify, or any music app that plays from a search -->
     <queries>
+        <!-- "mail kar do": their mail app, opened with the email written -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
         <!-- "gaana chalao": their music app, played through its media session (MusicApps.KNOWN) -->
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
@@ -71,6 +76,8 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Sam"
         android:usesCleartextTraffic="true">
+        <!-- Google's map on Sam's screen: the key comes from local.properties (sam.mapsKey), never from git -->
+        <meta-data android:name="com.google.android.geo.API_KEY" android:value="${mapsKey}" />
         <!-- Settings: opened from the gear on Sam's screen -->
         <!-- the shopping list, opened from its notification once parked -->
         <activity android:name=".phone.ShoppingActivity" android:exported="false" android:label="Shopping list"
@@ -105,6 +112,7 @@
             android:name=".safety.SosActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:screenOrientation="fullSensor"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
         <!-- In the manifest (not registered by the service) so post-SOS callbacks are answered with no trip running.
              Exported because the system sends it; a fake broadcast can at most pause Sam or answer a real ringing call. -->

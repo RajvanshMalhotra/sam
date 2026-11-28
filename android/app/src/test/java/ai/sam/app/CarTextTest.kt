@@ -44,7 +44,7 @@ class CarTextTest {
 
     @Test fun whatSamDidIsSaidAsDoneAndFailuresSayWhy() {
         val nav = ai.sam.app.net.Navigate(ai.sam.app.net.NavPoint(1.0, 2.0, "Big Chill"), emptyList())
-        assertEquals("Route to Big Chill opened in Maps", CarText.routeLine(nav))
+        assertEquals("Route to Big Chill on the map", CarText.routeLine(nav))
         assertEquals("Calling Mummy", CarText.actionLine(ai.sam.app.net.PhoneAction("call", who = "Mummy"), null))
         assertEquals("Couldn't call Rahul: more than one match", CarText.actionLine(
             ai.sam.app.net.PhoneAction("call", who = "Rahul"), ai.sam.app.net.PhoneResult("call", "several")))

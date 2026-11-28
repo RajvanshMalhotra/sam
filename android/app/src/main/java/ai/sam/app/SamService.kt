@@ -12,7 +12,6 @@ import ai.sam.app.core.SamStatus
 import ai.sam.app.car.CarText
 import ai.sam.app.car.SaidSoFar
 import ai.sam.app.media.MusicPlayer
-import ai.sam.app.nav.MapsLauncher
 import ai.sam.app.phone.PhoneActions
 import ai.sam.app.net.*
 import ai.sam.app.safety.CallGuard
@@ -46,6 +45,8 @@ import java.util.concurrent.TimeUnit
 
 class SamService : Service(), SamSocket.Listener {
     companion object {
+        /** After Stop, lines already sent before the server heard it are dropped for this long. */
+        private const val HUSH_GRACE_MS = 1_500L
         const val EXTRA_URL = "url"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_USER = "user"
@@ -164,6 +165,13 @@ class SamService : Service(), SamSocket.Listener {
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
+        if (SamState.hush.getAndSet(false)) {          // Stop tapped: quiet now, no reply awaited, nothing more said
+            hushedAt = System.currentTimeMillis()
+            gate.cancel(); player.stop(); controller.reset()
+            socket.send(StopTalking)
+            SamState.status.value = SamStatus.WAITING
+            SamState.log("stopped by a tap")
+        }
         val talked = SamState.talk.getAndSet(false)   // "Talk to Sam" tapped on a screen: same as "Hey Sam"
         if (talked && SamState.muted.value) SamState.muted.value = false
         if (SamState.muted.value) {                  // nothing heard; a request half-said when muted is closed
@@ -212,6 +220,7 @@ class SamService : Service(), SamSocket.Listener {
     @Volatile private var newAnswer = true       // the next line Sam says starts a new answer on the screens
     @Volatile private var lastSpokeAt = 0L
     @Volatile private var playing: String? = null   // the utterance Sam is saying (not one dropped as stale)
+    @Volatile private var hushedAt = 0L             // when Stop was last tapped
 
     /** Speaking ends when the player goes quiet; a turn Sam doesn't answer stops showing "thinking" after 20 s. */
     private fun showStatus() {
@@ -266,6 +275,9 @@ class SamService : Service(), SamSocket.Listener {
             is UtteranceStart -> if (onCall) {
                 gate.cancel()
                 SamState.log("held back (on a call): ${msg.text}")
+            } else if (System.currentTimeMillis() - hushedAt < HUSH_GRACE_MS) {
+                gate.cancel()                                  // already on its way when Stop was tapped
+                SamState.log("dropped after stop: ${msg.text}")
             } else if (gate.onStart(msg)) {
                 controller.saysMore()
                 playing = msg.id
@@ -290,7 +302,14 @@ class SamService : Service(), SamSocket.Listener {
                 if (i >= 0) { answer[i] = msg.id to msg.text; SamState.said.value = answer.joinToString(" ") { it.second } }
             }
             is Navigate -> {
-                MapsLauncher.launch(this, msg)
+                // the route goes on the map on Sam's own screen, brought to the front, as Android Auto keeps the
+                // drive on one screen; Google Maps is a tap away there for its voice guidance
+                // a new destination brings Sam's screen up; the same one again (the server resuming the trip after a
+                // reconnect) just goes on the map, never over whatever app they're in
+                val fresh = SamState.drive.value?.destination != msg.destination
+                SamState.drive.value = msg
+                if (fresh && !SamState.homeVisible.value) startActivity(Intent(this, ai.sam.app.car.CarActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                 SamState.lastAction.value = CarText.routeLine(msg, SamState.display.value)
             }
             is PhoneAction -> {

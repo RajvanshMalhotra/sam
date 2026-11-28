@@ -3,11 +3,14 @@ package ai.sam.app.car
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -18,21 +21,21 @@ import android.widget.ImageView
 class GlassSource(val blurred: Bitmap, val scale: Float, val wallpaper: ImageView, val dim: ColorFilter?)
 
 /**
- * Frosted white glass, like the panels on Apple's latest devices: the part of the wallpaper behind the panel, blurred,
- * under a white veil, with a bright edge that catches the light along the top. It reads the same over clouds or
- * night: the veil is strong enough for dark ink text on anything. Without a wallpaper behind it (over Maps), it is a
- * plain near-white panel.
+ * Clear glass, like a Mac's: the wallpaper behind the panel, blurred and a little richer, under a faint frost; a
+ * mirror's sheen across the top corner; and a bright rim that catches the light along the top-left edge and again,
+ * softer, at the bottom-right. Light text reads on it over the dark velvet. Without a wallpaper behind it (over Maps),
+ * it is a plain near-white panel.
  */
 class GlassBackground(
     private val host: View,
     private val source: () -> GlassSource?,
     private val radius: Float,
-    private val veil: Int = 0xA6FFFFFF.toInt(),
 ) : Drawable() {
     private val d = host.resources.displayMetrics.density
     private val image = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * host.resources.displayMetrics.density }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * host.resources.displayMetrics.density }
+    private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * host.resources.displayMetrics.density; color = 0x26000000 }
     private val path = Path()
     private val rect = RectF()
     private val here = IntArray(2)
@@ -53,19 +56,34 @@ class GlassBackground(
             canvas.translate((there[0] - here[0]).toFloat(), (there[1] - here[1]).toFloat())
             canvas.concat(src.wallpaper.imageMatrix)
             canvas.scale(1 / src.scale, 1 / src.scale)
-            image.colorFilter = src.dim
+            image.colorFilter = src.dim ?: RICHER
             canvas.drawBitmap(src.blurred, 0f, 0f, image)
             canvas.restore()
-            fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, veil or 0x14000000, veil, Shader.TileMode.CLAMP)
+            // a faint frost, lighter at the top
+            fill.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0x2EFFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP)
+            canvas.drawRect(rect, fill)
+            // the mirror's sheen: a soft diagonal reflection from the top-left corner
+            val reach = maxOf(rect.width(), rect.height()) * 0.7f
+            fill.shader = LinearGradient(rect.left, rect.top, rect.left + reach, rect.top + reach,
+                intArrayOf(0x47FFFFFF, 0x14FFFFFF, 0x00FFFFFF, 0x0AFFFFFF), floatArrayOf(0f, 0.28f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRect(rect, fill)
+            // and a glint where the light first strikes
+            fill.shader = RadialGradient(rect.left + r * 0.9f, rect.top + r * 0.5f, r * 2.2f,
+                0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+            canvas.drawRect(rect, fill)
         } else {
             fill.shader = null; fill.color = 0xF5FFFFFF.toInt()
+            canvas.drawRoundRect(rect, r, r, fill)
         }
-        canvas.drawRoundRect(rect, r, r, fill)
         canvas.restore()
-        // the lit edge: bright along the top, fading down the sides
-        edge.shader = LinearGradient(0f, rect.top, 0f, rect.bottom, 0xE6FFFFFF.toInt(), 0x33FFFFFF, Shader.TileMode.CLAMP)
+        // the rim: bright along the top-left, fading, then catching the light again at the bottom-right
+        edge.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(0xF2FFFFFF.toInt(), 0x40FFFFFF, 0x1AFFFFFF, 0x99FFFFFF.toInt()), floatArrayOf(0f, 0.35f, 0.7f, 1f), Shader.TileMode.CLAMP)
         rect.inset(edge.strokeWidth / 2, edge.strokeWidth / 2)
         canvas.drawRoundRect(rect, r, r, edge)
+        // a dark hairline just inside it: the glass has a thickness
+        rect.inset(edge.strokeWidth, edge.strokeWidth)
+        canvas.drawRoundRect(rect, r - edge.strokeWidth, r - edge.strokeWidth, inner)
     }
 
     override fun getOutline(outline: Outline) { outline.setRoundRect(bounds, minOf(radius, bounds.height() / 2f)) }
@@ -74,6 +92,12 @@ class GlassBackground(
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     companion object {
+        /** Through the glass the wallpaper looks a little richer and brighter, as through a lens. */
+        private val RICHER = ColorMatrixColorFilter(ColorMatrix().apply {
+            setSaturation(1.35f)
+            postConcat(ColorMatrix(floatArrayOf(1.08f, 0f, 0f, 0f, 10f, 0f, 1.08f, 0f, 0f, 10f, 0f, 0f, 1.08f, 0f, 12f, 0f, 0f, 0f, 1f, 0f)))
+        })
+
         /** A small, soft copy of the wallpaper (about 120 px wide, three box-blur passes): enough for frosted glass. */
         fun blur(src: Bitmap): Pair<Bitmap, Float> {
             val scale = 120f / src.width

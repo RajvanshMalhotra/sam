@@ -45,15 +45,23 @@ class Dock(
     private val onOpened: () -> Unit = {},
     /** Ends the trip; shown at the dock's foot only while Sam runs (Sam's own desktop, not over other apps). */
     private val onEndTrip: (() -> Unit)? = null,
+    /** Along the foot of an upright screen instead of down its side. */
+    private val horizontal: Boolean = false,
+    /** On Sam's own screen the map is right there: its Maps icon shows it instead of leaving for Google Maps. */
+    private val onMaps: (() -> Unit)? = null,
+    /** On Sam's dark glass: light icons and dividers. */
+    private val onDark: Boolean = false,
+    /** Sam's own screen takes an app first (music plays behind it, calls open in Sam's card); true when it did. */
+    private val inSam: ((app: String, pkg: String) -> Boolean)? = null,
 ) : LinearLayout(context) {
     private val prefs = context.getSharedPreferences("sam", Context.MODE_PRIVATE)
     private val pm = context.packageManager
     private val d = resources.displayMetrics.density
-    val sam = SamAtom(context)
+    val sam = SamAtom(context).apply { onDark = this@Dock.onDark }
 
     init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
+        orientation = if (horizontal) HORIZONTAL else VERTICAL
+        gravity = if (horizontal) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
         background = GradientDrawable().apply { setColor(SURFACE); cornerRadius = 28 * d; setStroke((1 * d).toInt(), 0x33000000) }
         setPadding((6 * d).toInt(), (8 * d).toInt(), (6 * d).toInt(), (8 * d).toInt())
         elevation = 12 * d
@@ -99,14 +107,15 @@ class Dock(
         }
     }
 
-    private fun divider() = View(context).apply { setBackgroundColor(0x26000000) }.also {
-        it.layoutParams = LayoutParams((28 * d).toInt(), (1 * d).toInt()).apply { topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt() }
+    private fun divider() = View(context).apply { setBackgroundColor(if (onDark) 0x33FFFFFF else 0x26000000) }.also {
+        it.layoutParams = if (horizontal) LayoutParams((1 * d).toInt(), (28 * d).toInt()).apply { marginStart = (6 * d).toInt(); marginEnd = (6 * d).toInt() }
+            else LayoutParams((28 * d).toInt(), (1 * d).toInt()).apply { topMargin = (6 * d).toInt(); bottomMargin = (6 * d).toInt() }
     }
 
     private fun slot(icon: Drawable?, description: String, icon2: Int = R.drawable.ic_apps, onTap: () -> Unit): View = ImageView(context).apply {
         if (icon != null) setImageDrawable(icon) else {
             setImageResource(icon2)
-            imageTintList = ColorStateList.valueOf(0xFF15121A.toInt())
+            imageTintList = ColorStateList.valueOf(if (onDark) 0xFFF4F6FB.toInt() else 0xFF15121A.toInt())
         }
         val pad = ((if (icon == null) 14 else 6) * d).toInt()
         setPadding(pad, pad, pad, pad)
@@ -114,10 +123,14 @@ class Dock(
         contentDescription = description
         isClickable = true; isFocusable = true
         setOnClickListener { onTap() }
-        layoutParams = LayoutParams((60 * d).toInt(), (60 * d).toInt()).apply { topMargin = (2 * d).toInt(); bottomMargin = (2 * d).toInt() }
+        layoutParams = LayoutParams((60 * d).toInt(), (60 * d).toInt()).apply {
+            if (horizontal) { marginStart = (2 * d).toInt(); marginEnd = (2 * d).toInt() } else { topMargin = (2 * d).toInt(); bottomMargin = (2 * d).toInt() }
+        }
     }
 
     private fun launch(app: String, pkg: String) {
+        if (pkg == MAPS && onMaps != null) return onMaps.invoke()
+        if (inSam?.invoke(app, pkg) == true) return
         val intent = if (app == RailApps.DIALER) Intent(Intent.ACTION_DIAL) else pm.getLaunchIntentForPackage(pkg) ?: return
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         onOpened()
@@ -144,6 +157,7 @@ class Dock(
     }
 
     companion object {
+        const val MAPS = "com.google.android.apps.maps"
         val SURFACE = 0xF5FFFFFF.toInt()      // over other apps there's no wallpaper to frost: near-white; on Sam's desktop it's glass
     }
 }

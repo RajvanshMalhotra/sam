@@ -66,10 +66,12 @@ class NowPlayingListener : NotificationListenerService() {
             SamState.nowPlaying.value = SamState.nowPlaying.value?.copy(playing = false)
             return
         }
+        SamState.nowPlayingArt.value = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
         SamState.nowPlaying.value = Song(title.take(200), artist.take(200), appName(c.packageName),
-            c.playbackState?.state == PlaybackState.STATE_PLAYING)
+            c.playbackState?.state == PlaybackState.STATE_PLAYING, c.packageName)
     }
 
     private fun appName(pkg: String): String = try {

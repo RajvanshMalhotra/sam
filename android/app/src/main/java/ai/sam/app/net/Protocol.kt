@@ -22,6 +22,8 @@ data class TripStart(
 @Serializable @SerialName("event.wake")
 data class Wake(@SerialName("follow_up") val followUp: Boolean = false) : PhoneMsg
 @Serializable @SerialName("audio.end") data object AudioEnd : PhoneMsg
+/** Stop tapped while Sam speaks: he goes quiet, the rest of his answer is dropped, and no new turn starts. */
+@Serializable @SerialName("event.stop") data object StopTalking : PhoneMsg
 
 @Serializable @SerialName("context")
 data class Context(
@@ -38,6 +40,9 @@ data class Context(
 /** What the phone's media app is playing, sent when it changes. */
 @Serializable @SerialName("now_playing")
 data class NowPlaying(val title: String, val artist: String = "", val app: String = "", val playing: Boolean = true) : PhoneMsg
+
+/** A contact's number, found on this phone, for the WhatsApp message the server holds under [id]. */
+@Serializable @SerialName("whatsapp.to") data class WhatsAppTo(val id: String, val number: String) : PhoneMsg
 
 /** A phone action that couldn't be done as asked (no_contact, several, no_permission, no_app, failed): Sam says so. */
 @Serializable @SerialName("phone.result")
@@ -118,6 +123,9 @@ data class PhoneAction(
     val url: String? = null,
     val app: String? = null,       // play: the music app they named, if they did
     val items: List<String> = emptyList(),   // shopping: the whole list after the change
+    // whatsapp to a contact through Sam's own WhatsApp: answer with their number under this id, write nothing
+    @SerialName("send_id") val sendId: String? = null,
+    val subject: String? = null,   // email: written in their mail app for a tap on Send
 ) : ServerMsg
 @Serializable @SerialName("debug.transcript") data class Transcript(val text: String) : ServerMsg
 @Serializable @SerialName("debug.latency") data class Latency(val stages: Map<String, Int>) : ServerMsg
